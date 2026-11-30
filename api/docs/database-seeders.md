@@ -102,7 +102,9 @@ api/src/main/database/seeders/mongo/
 **Collection:** `users`
 **Model:** `UserMongoose.ts`
 
-All 4 users share the same password: `faked` (bcrypt hash with salt rounds 5).
+All 4 users share the same password: `4dm1n` (bcrypt hash with salt rounds 5, stored in `users/users.json`).
+
+The quick-start stack (`docker/testing`) is the exception: on its first start, `docker/testing/seed-demo.ts` sets the password of every user to `faked`, the one the README gives.
 
 | Field | admin | sphere | testuser | faked |
 |---|---|---|---|---|
