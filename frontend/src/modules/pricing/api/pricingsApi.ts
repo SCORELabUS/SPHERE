@@ -19,6 +19,20 @@ function ifMatchHeader(etag?: string | null): Record<string, string> {
   return etag ? { 'If-Match': etag } : {};
 }
 
+/**
+ * The body of an upload's answer. A refused upload throws its error with the
+ * HTTP status, so the upload checklist can tell which of SPHERE's checks failed.
+ */
+async function readUploadAnswer(response: Response) {
+  const parsedResponse = await response.json().catch((error: Error) => {
+    throw Object.assign(error, { status: response.status });
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error(parsedResponse.error), { status: response.status });
+  }
+  return parsedResponse;
+}
+
 /** The body of a successful change, with the pricing's new ETag; the error of a failed one. */
 async function readPricingChange(response: Response) {
   const body = await response.json().catch(() => ({}));
@@ -189,15 +203,7 @@ export function usePricingsApi() {
       },
       body: formData,
     })
-      .then(async response => {
-        const parsedResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(parsedResponse.error);
-        }
-
-        return parsedResponse;
-      })
+      .then(readUploadAnswer)
       .catch((error: Error) => {
         setErrors([error.message]);
         throw error;
@@ -211,16 +217,7 @@ export function usePricingsApi() {
         Authorization: `Bearer ${token}`,
       },
       body: formData,
-    })
-      .then(async response => {
-        const parsedResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(parsedResponse.error);
-        }
-
-        return parsedResponse;
-      });
+    }).then(readUploadAnswer);
   }, [fetchWithInterceptor, token]);
 
   const addPricingToCollection = useCallback(async (organizationId: string, pricingSlug: string, collectionSlug: string) => {

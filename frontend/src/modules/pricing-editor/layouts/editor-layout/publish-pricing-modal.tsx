@@ -20,6 +20,9 @@ import customConfirm from '../../../core/utils/custom-confirm';
 import { useEditorValue } from '../../hooks/useEditorValue';
 import { stampVersionMetadata, toDatetimeLocalValue } from '../../utils/publish-metadata';
 import { visibilityFormFields } from '../../../core/utils/pricing-visibility';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { pricingUploadChecks, runPricingUpload } from '../../../core/utils/upload-checklist-run';
 
 interface PublishPricingModalProps {
   yaml: string;
@@ -71,6 +74,7 @@ const sameName = (pricing: AccessiblePricing, name?: string) =>
 export default function PublishPricingModal({ yaml, onClose }: PublishPricingModalProps) {
   const router = useRouter();
   const { createPricing, createPricingVersion, getPermissionBasedUserPricings, getPricingBySlug } = usePricingsApi();
+  const checklist = useUploadChecklist();
   const { sourcePricing } = useEditorValue();
   const { getMyOrganizations } = useOrganizationsApi();
   const parsedPricing = useMemo(() => {
@@ -288,48 +292,73 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
     const publishedAt = releaseDate ?? new Date();
     const versionYaml =
       destination === 'version' ? stampVersionMetadata(yaml, trimmedVersionName, publishedAt) : yaml;
+    const fileName = `${parsedPricing.pricing.saasName || 'pricing'}.yaml`;
     const formData = new FormData();
-    formData.append(
-      'yaml',
-      new File([versionYaml], `${parsedPricing.pricing.saasName || 'pricing'}.yaml`, {
-        type: 'application/x-yaml',
-      })
-    );
+    formData.append('yaml', new File([versionYaml], fileName, { type: 'application/x-yaml' }));
+    const targetPricing = destination === 'version' ? selectedPricing : null;
+    const targetOrganization = selectedOrg;
+    const draft = parsedPricing.pricing;
+    const newPricingName = pricingName.trim();
+
+    // The draft is checked as it was when the button was enabled; SPHERE's
+    // checks come from its answer to the upload.
+    const run = checklist.begin({
+      title: targetPricing ? 'Publishing a new version' : 'Publishing to SPHERE',
+      subject: fileName,
+      checks: pricingUploadChecks({ readsFile: false }),
+    });
     try {
-      if (destination === 'version' && selectedPricing) {
-        // Multer needs the text fields before the file to place it, so the
-        // file is re-appended last.
-        const file = formData.get('yaml') as File;
-        formData.delete('yaml');
-        formData.append('private', versionVisibility === 'Private' ? 'true' : 'false');
-        formData.append('createdAt', publishedAt.toISOString());
-        formData.append('yaml', file);
-        await createPricingVersion(
-          formData,
-          selectedPricing.organization.id,
-          selectedPricing.slug,
-          trimmedVersionName
-        );
-        onClose();
-        router.push(`/pricings/${selectedPricing.organization.id}/${selectedPricing.slug}`);
-      } else if (selectedOrg) {
-        formData.append('name', pricingName.trim());
-        formData.append('saasName', parsedPricing.pricing.saasName);
-        formData.append('version', parsedPricing.pricing.version);
-        const fields = visibilityFormFields(visibility);
-        formData.append('private', fields.private);
-        formData.append('unlisted', fields.unlisted);
-        const createdPricing = await createPricing(formData, selectedOrg.id, publishErrors =>
-          setErrors(publishErrors.map(formatPublishError))
-        );
-        if (!createdPricing) return;
-        onClose();
-        router.push(`/pricings/${selectedOrg.id}/${createdPricing.slug}`);
+      const outcome = await runPricingUpload(run, {
+        text: yaml,
+        upload: async (): Promise<string | null> => {
+          if (targetPricing) {
+            // Multer needs the text fields before the file to place it, so the
+            // file is re-appended last.
+            const file = formData.get('yaml') as File;
+            formData.delete('yaml');
+            formData.append('private', versionVisibility === 'Private' ? 'true' : 'false');
+            formData.append('createdAt', publishedAt.toISOString());
+            formData.append('yaml', file);
+            await createPricingVersion(
+              formData,
+              targetPricing.organization.id,
+              targetPricing.slug,
+              trimmedVersionName
+            );
+            return `/pricings/${targetPricing.organization.id}/${targetPricing.slug}`;
+          }
+          if (!targetOrganization) return null;
+          formData.append('name', newPricingName);
+          formData.append('saasName', draft.saasName);
+          formData.append('version', draft.version);
+          const fields = visibilityFormFields(visibility);
+          formData.append('private', fields.private);
+          formData.append('unlisted', fields.unlisted);
+          const createdPricing = await createPricing(formData, targetOrganization.id, publishErrors =>
+            setErrors(publishErrors.map(formatPublishError))
+          );
+          return createdPricing ? `/pricings/${targetOrganization.id}/${createdPricing.slug}` : null;
+        },
+        success: path => ({
+          summary: targetPricing
+            ? `Version ${trimmedVersionName} was added to ${targetPricing.name}.`
+            : `${newPricingName} is published.`,
+          done: path
+            ? {
+                label: 'Open pricing',
+                onDone: () => {
+                  onClose();
+                  router.push(path);
+                },
+              }
+            : { label: 'Close' },
+        }),
+      });
+      if (!outcome.ok && outcome.stage === 'sphere') {
+        const message =
+          outcome.cause instanceof Error ? outcome.error : 'The pricing could not be published.';
+        setErrors(current => (current.length ? current : [formatPublishError(message)]));
       }
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'The pricing could not be published.';
-      setErrors(current => (current.length ? current : [formatPublishError(message)]));
     } finally {
       setIsPublishing(false);
     }
@@ -630,6 +659,7 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
             </button>
           </div>
         </footer>
+        <UploadChecklistModal checklist={checklist} />
       </motion.div>
     </motion.div>
   );

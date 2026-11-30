@@ -39,6 +39,10 @@ import ForkPricingModal from '../../components/fork-pricing-modal';
 import type { VersionData, Tab, TreeAnalytics } from '../../types/card';
 import { hasAnalytics } from '../../../core/utils/pricing-analytics';
 import { pricingVersionNameMatches } from './pricing-version-validation';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { pricingUploadChecks, runPricingUpload } from '../../../core/utils/upload-checklist-run';
+import type { CheckDefinition } from '../../../core/utils/upload-checks';
 import { pickRequestedVersion } from './requested-version';
 import RobotsMeta from '../../components/robots-meta';
 import AnonymousLinkDialog from '../../components/anonymous-link-dialog';
@@ -49,6 +53,12 @@ import {
   visibilityChangeBody,
   type PricingVisibilityChoice,
 } from '../../../core/utils/pricing-visibility';
+
+/** What this page checks of an imported version before uploading it. */
+const IMPORT_VERSION_CHECKS: CheckDefinition[] = [
+  { id: 'version', label: 'Version not published yet', group: 'file' },
+  { id: 'name', label: 'Same name as this pricing', group: 'file' },
+];
 
 export default function CardPage() {
   const { organizationId, slug } = useParams<{ organizationId: string; slug: string }>();
@@ -75,6 +85,7 @@ export default function CardPage() {
   const { listAnonymousLinks } = useAnonymousLinksApi();
   const { authUser } = useAuth();
   const { addRecentPricing } = useRecentItems();
+  const importChecklist = useUploadChecklist();
 
   const [versions, setVersions] = useState<VersionData[]>([]);
   // null until known: the button stays hidden for guests and while the status loads.
@@ -556,73 +567,74 @@ export default function CardPage() {
       .catch(() => {});
   };
 
-  const handleImportVersion = async (file: File) => {
+  // The checks of an imported version run in a checklist: the file, then this
+  // pricing's own (the version is new, the name matches), then SPHERE's answer.
+  const handleImportVersion = (file: File) => {
     if (!slug || !organizationId) return;
+    const pricingSlug = slug;
+    const pricingOrganizationId = organizationId;
+    const currentName = pricingName || pricingSlug;
 
-    try {
-      const text = await file.text();
-      let uploadedPricing: Pricing;
-      try {
-        uploadedPricing = retrievePricingFromYaml(text);
-      } catch {
-        customAlert('The uploaded file is not a valid Pricing2Yaml file.', 'error');
-        return;
-      }
-
-      const versionExists = versions.some(v => v.version === uploadedPricing.version);
-      if (versionExists) {
-        customAlert(
-          `Version "${uploadedPricing.version}" already exists. Please upload a file with a different version.`,
-          'error'
+    const run = importChecklist.begin({
+      title: 'Adding a new version',
+      subject: file.name,
+      checks: pricingUploadChecks({ readsFile: true, preflightChecks: IMPORT_VERSION_CHECKS }),
+    });
+    void runPricingUpload(run, {
+      file,
+      invalidFileSummary: 'The uploaded file is not a valid Pricing2Yaml file. Nothing was published.',
+      preflight: async (uploadedPricing, checks) => {
+        const versionTaken = versions.some(v => v.version === uploadedPricing.version);
+        const versionMessage = `Version "${uploadedPricing.version}" already exists. Please upload a file with a different version.`;
+        await checks.run('version', () =>
+          versionTaken
+            ? { id: 'version', status: 'failed', message: versionMessage }
+            : { id: 'version', status: 'passed', detail: uploadedPricing.version }
         );
-        return;
-      }
+        if (versionTaken) return { stop: 'failed', error: versionMessage };
 
-      if (!pricingVersionNameMatches(uploadedPricing.saasName, pricingName)) {
-        await customConfirm(
-          `The uploaded pricing is named "${uploadedPricing.saasName}", which does not match the current pricing name "${pricingName || slug}". Do you want to proceed?`,
-          { danger: true }
-        );
-        await _createPricingVersion(file, organizationId, slug, uploadedPricing.version);
-      } else {
-        await _createPricingVersion(file, organizationId, slug, uploadedPricing.version);
-      }
-    } catch (err) {
-      customAlert(`Error adding version: ${(err as Error).message}`, 'error');
-    }
-  };
-
-  async function _createPricingVersion(
-    file: File,
-    organizationId: string,
-    slug: string,
-    version: string
-  ) {
-    try {
-      const formData = new FormData();
-      // Multer chooses the file path while parsing multipart data, so these fields
-      // must precede the file.
-      formData.append('saasName', pricingName || slug);
-      formData.append('version', version);
-      formData.append('yaml', file);
-      formData.append('private', 'false');
-
-      await createPricingVersion(formData, organizationId, slug, version);
-      customAlert('New version added successfully', 'success');
-      setShowImportModal(false);
-
-      getPricingBySlug(slug, organizationId, collectionSlug).then(async data => {
-        setEtag(data.etag);
-        const vers = (data.versions ?? []) as VersionData[];
-        setVersions(vers);
-        if (vers.length > 0) {
-          setCurrentVersion(vers[0]);
+        if (pricingVersionNameMatches(uploadedPricing.saasName, pricingName)) {
+          await checks.run('name', () => ({ id: 'name', status: 'passed', detail: uploadedPricing.saasName }));
+          return;
         }
-      });
-    } catch (error) {
-      customAlert(`Error adding version: ${(error as Error).message}`, 'error');
-    }
-  }
+        const proceed = await checks.ask('name', {
+          message: `The uploaded pricing is named "${uploadedPricing.saasName}", which does not match the current pricing name "${currentName}".`,
+          text: `Add it to ${currentName} anyway?`,
+          confirmLabel: 'Add anyway',
+          cancelLabel: 'Cancel',
+        });
+        return proceed ? undefined : { stop: 'cancelled' };
+      },
+      upload: uploadedPricing => {
+        const formData = new FormData();
+        // Multer chooses the file path while parsing multipart data, so these fields
+        // must precede the file.
+        formData.append('saasName', currentName);
+        formData.append('version', uploadedPricing.version);
+        formData.append('yaml', file);
+        formData.append('private', 'false');
+        return createPricingVersion(formData, pricingOrganizationId, pricingSlug, uploadedPricing.version);
+      },
+      success: (_created, uploadedPricing) => ({
+        summary: `Version ${uploadedPricing.version} was added to ${currentName}.`,
+        done: {
+          label: 'Done',
+          onDone: () => {
+            customAlert('New version added successfully', 'success');
+            setShowImportModal(false);
+            getPricingBySlug(pricingSlug, pricingOrganizationId, collectionSlug).then(async data => {
+              setEtag(data.etag);
+              const vers = (data.versions ?? []) as VersionData[];
+              setVersions(vers);
+              if (vers.length > 0) {
+                setCurrentVersion(vers[0]);
+              }
+            });
+          },
+        },
+      }),
+    });
+  };
 
   const handleFork = async (targetOrganizationId: string, name?: string) => {
     if (!organizationId || !slug || !currentVersion) throw new Error('Pricing not loaded yet');
@@ -1059,6 +1071,7 @@ export default function CardPage() {
           />
         )}
       </AnimatePresence>
+      <UploadChecklistModal checklist={importChecklist} />
 
       {/* FORK MODAL */}
       <AnimatePresence>
