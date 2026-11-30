@@ -871,6 +871,11 @@ describe('Pricing Collections API integration', () => {
         .attach('zip', zipPath);
 
       expect(res.status).toBe(201);
+      // The fixture's broken YAML comes back with why, as a message the upload checklist can show.
+      expect(res.body.pricingsWithErrors).toHaveLength(1);
+      expect(res.body.pricingsWithErrors[0].name).toBe('invalid/invalid.yml');
+      expect(typeof res.body.pricingsWithErrors[0].error).toBe('string');
+      expect(res.body.pricingsWithErrors[0].error.length).toBeGreaterThan(0);
       if (res.body._id) collectionIdsToDelete.add(res.body._id);
       await removeTempPaths(tempPaths);
     });

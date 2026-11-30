@@ -386,8 +386,10 @@ class PricingCollectionService {
           pricingDatas.push(pricingData);
         } catch (err) {
           pricingsWithErrors.push({
-            name: `${pricing.split('/')[pricing.split('/').length - 2]}/${pricing.split('/')[pricing.split('/').length - 1]}`,
-            error: err,
+            // `<folder>/<file>` inside the ZIP, also where paths use backslashes (Windows).
+            name: pricing.split(/[\\/]/).slice(-2).join('/'),
+            // The message, as documented: an Error object would reach the client as `{}`.
+            error: err instanceof Error ? err.message : String(err),
           });
         }
       }
