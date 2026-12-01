@@ -5392,13 +5392,16 @@ paths:
                     $ref: '#/components/schemas/PricingCollection'
                   pricingsWithErrors:
                     type: array
+                    description: The YAML files of the ZIP that could not be added, with why.
                     items:
                       type: object
                       properties:
-                        pricingName:
+                        name:
                           type: string
+                          description: The file, as `<folder>/<file>` inside the ZIP.
                         error:
                           type: string
+                          description: Why it could not be added (the parser's or SPHERE's message).
         '403':
           description: Insufficient permissions
         '404':
