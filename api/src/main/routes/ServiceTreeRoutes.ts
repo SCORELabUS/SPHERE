@@ -12,6 +12,14 @@ const loadFileRoutes = function (app: express.Application) {
     .route(baseUrl + '/orgs/:organizationId/services')
     .get(requireBetaFeatures, serviceTreeController.show)
     .put(requireBetaFeatures, serviceTreeController.replace);
+
+  // The Markdown files of consumption terms, uploaded before the tree that names them is saved.
+  app
+    .route(baseUrl + '/orgs/:organizationId/services/documents')
+    .post(requireBetaFeatures, serviceTreeController.uploadDocument);
+  app
+    .route(baseUrl + '/orgs/:organizationId/services/documents/:documentId')
+    .get(requireBetaFeatures, serviceTreeController.showDocument);
 };
 
 export default loadFileRoutes;

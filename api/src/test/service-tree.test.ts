@@ -11,6 +11,10 @@ import { createMembership } from './utils/organizations';
 import PricingMongoose from '../main/repositories/mongoose/models/PricingMongoose';
 import OrganizationMembershipMongoose from '../main/repositories/mongoose/models/OrganizationMembershipMongoose';
 import ServiceTreeMongoose from '../main/repositories/mongoose/models/ServiceTreeMongoose';
+import MarkdownDocumentMongoose from '../main/repositories/mongoose/models/MarkdownDocumentMongoose';
+import { MARKDOWN_LIMITS } from '../main/utils/markdown-document';
+import { SERVICE_TREE_LIMITS } from '../main/services/ServiceTreeService';
+import ServiceTreeRepository from '../main/repositories/mongoose/ServiceTreeRepository';
 
 dotenv.config();
 
@@ -394,5 +398,142 @@ describe('Service tree (beta) API integration', () => {
     await request(app).put(`${BASE_PATH}/orgs/${organizationId}`)
       .set('Authorization', `Bearer ${token}`).send({ servicesPublic: false });
     expect((await request(app).get(servicesPath(organizationId)).set('Authorization', `Bearer ${outsider.token}`)).status).toBe(403);
+  });
+
+  describe('Consumption terms', () => {
+    const MARKDOWN = '# Fair use\n\nAt most **100** requests per minute.\n';
+    const documentsPath = (organizationId: string) => `${servicesPath(organizationId)}/documents`;
+    const uploadFile = (token: string, organizationId: string, body: object) =>
+      request(app).post(documentsPath(organizationId)).set('Authorization', `Bearer ${token}`).send(body);
+    const readFile = (token: string, organizationId: string, documentId: string) =>
+      request(app).get(`${documentsPath(organizationId)}/${documentId}`).set('Authorization', `Bearer ${token}`);
+    const term = (documentId: string, overrides: Record<string, unknown> = {}) => ({
+      type: 'markdown',
+      title: 'Fair use',
+      documentId,
+      ...overrides,
+    });
+
+    afterEach(async () => {
+      await MarkdownDocumentMongoose.deleteMany({ purpose: 'service-term', fileName: /^test-/ });
+    });
+
+    it('Uploads a Markdown file and saves a term naming it, with the name and size of the file.', async () => {
+      const { token, organizationId } = await betaOwner();
+
+      const uploaded = await uploadFile(token, organizationId, { fileName: 'test-fair-use.md', content: MARKDOWN });
+      expect(uploaded.status).toBe(201);
+      expect(uploaded.body).toMatchObject({ fileName: 'test-fair-use.md', size: Buffer.byteLength(MARKDOWN) });
+      expect(uploaded.body.content).toBeUndefined();
+
+      const saved = await save(token, organizationId, {
+        revision: 0,
+        nodes: [node('api', { consumptionTerms: [term(uploaded.body.id, { fileName: 'lies.md', size: 1, audience: 'students' })] })],
+      });
+      expect(saved.status).toBe(200);
+      expect(saved.body.nodes[0].consumptionTerms).toEqual([
+        {
+          type: 'MARKDOWN',
+          title: 'Fair use',
+          description: '',
+          documentId: uploaded.body.id,
+          fileName: 'test-fair-use.md',
+          size: Buffer.byteLength(MARKDOWN),
+          audience: 'students',
+        },
+      ]);
+
+      const file = await readFile(token, organizationId, uploaded.body.id);
+      expect(file.status).toBe(200);
+      expect(file.body).toMatchObject({ id: uploaded.body.id, fileName: 'test-fair-use.md', content: MARKDOWN });
+    });
+
+    it('Refuses uploads that are not Markdown text or are too large.', async () => {
+      const { token, organizationId } = await betaOwner();
+
+      const invalid = [
+        { fileName: 'test-terms.txt', content: MARKDOWN },
+        { fileName: 'dir/test-terms.md', content: MARKDOWN },
+        { fileName: 'test-terms.md', content: '' },
+        { fileName: 'test-terms.md', content: 'a\u0000b' },
+        { fileName: 'test-terms.md', content: 'x'.repeat(MARKDOWN_LIMITS.bytes + 1) },
+        { fileName: 'test-terms.md' },
+      ];
+      for (const body of invalid) {
+        const response = await uploadFile(token, organizationId, body);
+        expect(response.status, JSON.stringify(body).slice(0, 80)).toBe(422);
+      }
+    });
+
+    it('Refuses terms that name no file of the organization, or have bad fields.', async () => {
+      const { token, organizationId } = await betaOwner();
+      const { user: other, organizationId: otherOrganizationId } = await createAndLoginUser('USER');
+      await enableBeta(other.token);
+      const foreign = await uploadFile(other.token, otherOrganizationId, { fileName: 'test-foreign.md', content: MARKDOWN });
+      const own = await uploadFile(token, organizationId, { fileName: 'test-own.md', content: MARKDOWN });
+      expect(foreign.status).toBe(201);
+
+      const invalid = [
+        { not: 'a list' },
+        [term(foreign.body.id)],
+        [term('0123456789abcdef01234567')],
+        [term('not-an-id')],
+        [term(own.body.id, { title: '  ' })],
+        [term(own.body.id, { type: 'link' })],
+        [term(own.body.id, { description: 42 })],
+        [term(own.body.id, { '1st': true })],
+        Array.from({ length: SERVICE_TREE_LIMITS.termsPerNode + 1 }, () => term(own.body.id)),
+      ];
+      for (const consumptionTerms of invalid) {
+        const response = await save(token, organizationId, { revision: 0, nodes: [node('a', { consumptionTerms })] });
+        expect(response.status, JSON.stringify(consumptionTerms).slice(0, 120)).toBe(422);
+      }
+      expect((await readFile(token, organizationId, foreign.body.id)).status).toBe(404);
+    });
+
+    it('Lets members read only the files the saved tree names, and not upload any.', async () => {
+      const { token, organizationId } = await betaOwner();
+      const named = await uploadFile(token, organizationId, { fileName: 'test-named.md', content: MARKDOWN });
+      const draft = await uploadFile(token, organizationId, { fileName: 'test-draft.md', content: '# Draft' });
+      await save(token, organizationId, { revision: 0, nodes: [node('a', { consumptionTerms: [term(named.body.id)] })] }).expect(200);
+      const { user: member } = await createAndLoginUser('USER');
+      await createMembership(member.id, organizationId, 'MEMBER');
+      await enableBeta(member.token);
+      const { user: outsider } = await createAndLoginUser('USER');
+      await enableBeta(outsider.token);
+
+      expect((await readFile(member.token, organizationId, named.body.id)).body.content).toBe(MARKDOWN);
+      expect((await readFile(member.token, organizationId, draft.body.id)).status).toBe(404);
+      expect((await readFile(token, organizationId, draft.body.id)).status).toBe(200);
+      expect((await readFile(outsider.token, organizationId, named.body.id)).status).toBe(403);
+      expect((await uploadFile(member.token, organizationId, { fileName: 'test-member.md', content: MARKDOWN })).status).toBe(403);
+    });
+
+    it('Keeps a file the tree stops naming for a day, then deletes it on a later save.', async () => {
+      const { token, organizationId } = await betaOwner();
+      const file = await uploadFile(token, organizationId, { fileName: 'test-dropped.md', content: MARKDOWN });
+      await save(token, organizationId, { revision: 0, nodes: [node('a', { consumptionTerms: [term(file.body.id)] })] }).expect(200);
+      expect(await MarkdownDocumentMongoose.findById(file.body.id).lean()).toMatchObject({ attached: true, detachedAt: null });
+
+      await save(token, organizationId, { revision: 1, nodes: [node('a')] }).expect(200);
+      expect(await MarkdownDocumentMongoose.findById(file.body.id).lean()).toMatchObject({ attached: false });
+
+      await MarkdownDocumentMongoose.updateOne(
+        { _id: file.body.id },
+        { $set: { detachedAt: new Date(Date.now() - SERVICE_TREE_LIMITS.detachedGraceMs - 1000) } }
+      );
+      await save(token, organizationId, { revision: 2, nodes: [node('a', { name: 'Renamed' })] }).expect(200);
+      expect(await MarkdownDocumentMongoose.findById(file.body.id).lean()).toBeNull();
+    });
+
+    it('Deletes the files of the consumption terms with the tree of the organization.', async () => {
+      const { token, organizationId } = await betaOwner();
+      const file = await uploadFile(token, organizationId, { fileName: 'test-org.md', content: MARKDOWN });
+      await save(token, organizationId, { revision: 0, nodes: [node('a', { consumptionTerms: [term(file.body.id)] })] }).expect(200);
+
+      await new ServiceTreeRepository().deleteByOrganizationId(organizationId);
+
+      expect(await MarkdownDocumentMongoose.findById(file.body.id).lean()).toBeNull();
+    });
   });
 });

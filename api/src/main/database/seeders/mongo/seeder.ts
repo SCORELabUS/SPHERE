@@ -3,6 +3,7 @@ import { up as initializeOAuth } from '../../../migrations/mongo/20261024120000-
 import { up as assignPricingIdentities } from '../../../migrations/mongo/2026092005000-pricing-identities';
 import { up as initializeServiceTrees } from '../../../migrations/mongo/20261104120000-create-service-trees';
 import { up as initializeAnonymousLinks } from '../../../migrations/mongo/20261117120000-create-pricing-anonymous-links';
+import { up as initializeMarkdownDocuments } from '../../../migrations/mongo/20261130120000-create-markdown-documents';
 import { up as stampPricingAddedAt } from '../../../migrations/mongo/20261106120000-pricing-added-at';
 import { up as initializeOrganizationVisibility } from '../../../migrations/mongo/20261120120000-organization-visibility';
 import { Seeder } from 'mongo-seeding';
@@ -37,6 +38,8 @@ export const seedDatabase = async () => {
     await initializeServiceTrees(mongoose.connection);
     // Nor are anonymous links of pricings: only their empty indexed collection.
     await initializeAnonymousLinks(mongoose.connection);
+    // Nor are uploaded Markdown files (consumption terms, datasheets): only their empty indexed collection.
+    await initializeMarkdownDocuments(mongoose.connection);
     await assignPricingIdentities(mongoose.connection);
     await stampPricingAddedAt(mongoose.connection);
     await initializeOrganizationVisibility(mongoose.connection);

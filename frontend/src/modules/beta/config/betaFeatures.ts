@@ -25,6 +25,12 @@ export const BETA_FEATURES = {
     name: 'Services',
     description: 'A Services tab with the tree of services an organization offers and the pricings of each one.',
   },
+  'pricing-datasheet': {
+    area: 'Pricings',
+    name: 'Datasheet',
+    description:
+      'A Datasheet tab on pricings whose YAML says custom.type: api-product, with a Markdown document about the API, such as its capacity curves.',
+  },
 } satisfies Record<string, BetaFeature>;
 
 export type BetaFeatureKey = keyof typeof BETA_FEATURES;

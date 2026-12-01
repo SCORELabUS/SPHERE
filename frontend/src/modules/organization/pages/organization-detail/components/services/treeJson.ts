@@ -1,6 +1,7 @@
 import type { ServiceNode } from '../../../../api/serviceTreeApi';
 import { KNOWN_CHANNELS, interfaceExtras, normalizeInterface } from './interfaces';
 import { isWebAddress, linkExtras, normalizeLink } from './links';
+import { TERM_TYPES, termExtras, normalizeTerm } from './consumptionTerms';
 import { childrenOf, newServiceId } from './tree';
 
 // The JSON view writes the tree nested, as it is read: each service holds the
@@ -19,6 +20,7 @@ import { childrenOf, newServiceId } from './tree';
 //       "description": "Code hosting",
 //       "pricings": ["github"],
 //       "interfaces": [{ "name": "REST API", "channel": "programmatic", "mechanisms": ["HTTPS"] }],
+//       "consumptionTerms": [{ "type": "markdown", "title": "Fair use", "documentId": "<id of an uploaded file>" }],
 //       "customers": ["Acme"],
 //       "services": [{ "name": "Actions", "kind": "dependent", "dependency": "functional" }]
 //     }
@@ -34,6 +36,7 @@ const SERVICE_KEYS = [
   'dependency',
   'pricings',
   'interfaces',
+  'consumptionTerms',
   'links',
   'services',
 ];
@@ -73,6 +76,7 @@ export function treeToJson(
     if (node.description) out.description = node.description;
     if (node.pricingIds.length) out.pricings = node.pricingIds.map(pricingLabel);
     if (node.interfaces.length) out.interfaces = node.interfaces.map(writeInterface);
+    if (node.consumptionTerms.length) out.consumptionTerms = node.consumptionTerms.map(writeTerm);
     if (node.links.length) out.links = node.links.map(writeLink);
     Object.assign(out, node.attributes);
     const children = childrenOf(nodes, node.id);
@@ -90,6 +94,22 @@ function writeInterface(item: ServiceNode['interfaces'][number]): Record<string,
   if (item.description) out.description = item.description;
   if (item.mechanisms.length) out.mechanisms = item.mechanisms;
   return Object.assign(out, Object.fromEntries(interfaceExtras(item)));
+}
+
+/**
+ * A consumption term as written by hand: known types in lowercase, empty fields
+ * left out. The file's name and size come from the stored file on save.
+ */
+function writeTerm(term: ServiceNode['consumptionTerms'][number]): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    type: labelToJson(term.type, TERM_TYPES),
+    title: term.title,
+  };
+  if (term.description) out.description = term.description;
+  out.documentId = term.documentId;
+  out.fileName = term.fileName;
+  out.size = term.size;
+  return Object.assign(out, Object.fromEntries(termExtras(term)));
 }
 
 /** A link as written by hand: empty fields left out. */
@@ -229,6 +249,31 @@ export function parseTreeJson(
         });
     }
 
+    const consumptionTerms: ServiceNode['consumptionTerms'] = [];
+    if (raw.consumptionTerms !== undefined) {
+      if (!Array.isArray(raw.consumptionTerms))
+        fail(`The "consumptionTerms" of ${where} must be a list`);
+      else
+        raw.consumptionTerms.forEach((item, index) => {
+          const at = `consumption term #${index + 1} of ${where}`;
+          if (!isObject(item))
+            return fail(`${at} must be an object with a "title" and the "documentId" of a file`);
+          if (typeof item.title !== 'string' || !item.title.trim()) fail(`${at} needs a "title"`);
+          if (typeof item.documentId !== 'string' || !/^[0-9a-f]{24}$/i.test(item.documentId.trim())) {
+            fail(`${at} needs the "documentId" of an uploaded file (upload it in the tree)`);
+          }
+          if (
+            item.type !== undefined &&
+            (typeof item.type !== 'string' || !TERM_TYPES.includes(item.type.trim().toUpperCase()))
+          ) {
+            fail(`The "type" of ${at} must be "markdown"`);
+          }
+          if (item.description !== undefined && typeof item.description !== 'string')
+            fail(`The "description" of ${at} must be text`);
+          consumptionTerms.push(normalizeTerm(item));
+        });
+    }
+
     const attributes: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(raw)) {
       if (SERVICE_KEYS.includes(key)) continue;
@@ -253,6 +298,7 @@ export function parseTreeJson(
       pricingIds,
       attributes,
       interfaces,
+      consumptionTerms,
       links,
     });
 

@@ -18,6 +18,8 @@ import ServiceTreeNode, {
   TreeContext,
 } from './services/ServiceTreeNode';
 import { isWebAddress } from './services/links';
+import { termForDocument } from './services/consumptionTerms';
+import type { MarkdownFile } from '../../../../core/utils/markdown-file';
 import { rowButtonClass } from './services/rowStyles';
 import ServiceDetail from './services/ServiceDetail';
 import ServiceKindBadge from './services/ServiceKindBadge';
@@ -92,7 +94,13 @@ interface Props {
  * edited as an outline or as JSON, with undo and redo, and saved in one go.
  */
 export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicView = false }: Props) {
-  const { getServiceTree, getMemberServiceTree, saveServiceTree } = useServiceTreeApi();
+  const {
+    getServiceTree,
+    getMemberServiceTree,
+    saveServiceTree,
+    uploadServiceDocument,
+    getServiceDocument,
+  } = useServiceTreeApi();
   const { getOrgPricings } = useOrganizationsApi();
 
   const [tree, setTree] = useState<ServiceTreeView | null>(null);
@@ -101,10 +109,13 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
   const [draft, setDraft] = useState<Draft>(freshDraft([]));
   const [selected, setSelected] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('classification');
-  /** The interface or link picked in the tree, by its place in the list of the tab shown. */
+  /** The interface, term or link picked in the tree, by its place in the list of the tab shown. */
   const [selectedItem, setSelectedItem] = useState<number | null>(null);
   const selectedInterface = detailTab === 'interfaces' ? selectedItem : null;
+  const selectedTerm = detailTab === 'terms' ? selectedItem : null;
   const selectedLink = detailTab === 'links' ? selectedItem : null;
+  // The text of the consumption terms' files, read once each (uploads are kept as sent).
+  const documents = useRef(new Map<string, Promise<string>>());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
@@ -151,7 +162,10 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
   );
   const dirty = editing && tree !== null && !sameTree(draft.nodes, tree.nodes);
   const unnamed = draft.nodes.some(
-    node => !node.name.trim() || node.interfaces.some(item => !item.name.trim())
+    node =>
+      !node.name.trim() ||
+      node.interfaces.some(item => !item.name.trim()) ||
+      node.consumptionTerms.some(term => !term.title.trim())
   );
   const badLinks = draft.nodes.some(node => node.links.some(link => !isWebAddress(link.url)));
   const selectedNode = nodes.find(node => node.id === selected) ?? null;
@@ -221,6 +235,30 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
       };
     },
     [tree, orgPricingsById, org.id]
+  );
+
+  // ─── The Markdown files of consumption terms ───
+  const loadDocument = useCallback(
+    (documentId: string) => {
+      const key = `${org.id}:${documentId}`;
+      const cached = documents.current.get(key);
+      if (cached) return cached;
+      const loading = getServiceDocument(org.id, documentId, publicView).then(doc => doc.content);
+      documents.current.set(key, loading);
+      // A failed read is tried again next time.
+      loading.catch(() => documents.current.delete(key));
+      return loading;
+    },
+    [getServiceDocument, org.id, publicView]
+  );
+
+  const uploadTerm = useCallback(
+    async (file: MarkdownFile) => {
+      const uploaded = await uploadServiceDocument(org.id, file);
+      documents.current.set(`${org.id}:${uploaded.id}`, Promise.resolve(file.content));
+      return termForDocument(uploaded, file.content);
+    },
+    [uploadServiceDocument, org.id]
   );
 
   // ─── JSON: pricings are written by slug when the slug names only one pricing ───
@@ -480,6 +518,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
         field === 'name' ||
           field === 'description' ||
           field.startsWith('interface:') ||
+          field.startsWith('term:') ||
           field.startsWith('link:')
           ? `${id}:${field}`
           : null
@@ -504,6 +543,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
     },
     remove: handleDelete,
     togglePricing: (id, pricingId) => edit(current => togglePricing(current, id, pricingId)),
+    uploadTerm,
   };
 
   const handleSave = async () => {
@@ -577,6 +617,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
     nodes,
     selected: showingJson ? null : selected,
     selectedInterface: showingJson ? null : selectedInterface,
+    selectedTerm: showingJson ? null : selectedTerm,
     selectedLink: showingJson ? null : selectedLink,
     // Next to the JSON, picking a service opens it in the outline.
     onSelect: showingJson ? id => id && switchShape('tree', () => setFocusId(id)) : selectFromTree,
@@ -786,7 +827,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
                   jsonInvalid
                     ? 'Fix the JSON first'
                     : unnamed
-                      ? 'Every service and interface needs a name'
+                      ? 'Every service and interface needs a name, and every consumption term a title'
                       : badLinks
                         ? 'Every link needs a full address starting with https:// or http://'
                         : undefined
@@ -840,6 +881,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
                 orgPricings={orgPricings}
                 orgPricingsError={orgPricingsError}
                 actions={outlineActions}
+                loadDocument={loadDocument}
                 focusId={focusId}
                 onFocused={onFocused}
               />
@@ -932,8 +974,11 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
                     }}
                     highlightedInterface={selectedInterface}
                     highlightedLink={selectedLink}
+                    highlightedTerm={selectedTerm}
+                    onSelectTerm={index => setSelectedItem(index)}
                     onSelect={select}
                     linkedPricing={linkedPricing}
+                    loadDocument={loadDocument}
                   />
                 </div>
               </div>

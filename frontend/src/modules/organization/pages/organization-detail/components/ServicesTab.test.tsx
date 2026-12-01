@@ -23,7 +23,7 @@ vi.mock('./services/ServiceJsonEditor', () => ({ default: () => null }));
 
 const tree: ServiceTreeView = {
   nodes: [{ id: 'service', parentId: null, name: 'Original', description: '', kind: null,
-    dependency: null, pricingIds: [], attributes: {}, interfaces: [], links: [] }],
+    dependency: null, pricingIds: [], attributes: {}, interfaces: [], consumptionTerms: [], links: [] }],
   revision: 1, updatedAt: null, pricings: {}, canEdit: true,
 };
 const org = { id: 'org', displayName: 'Organization' } as Organization;

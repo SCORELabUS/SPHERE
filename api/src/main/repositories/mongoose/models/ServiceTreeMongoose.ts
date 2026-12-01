@@ -18,6 +18,9 @@ const serviceNodeSchema = new Schema(
     attributes: { type: Schema.Types.Mixed, default: undefined },
     // The ways the service is used; loosely typed so the taxonomy of channels and fields can grow.
     interfaces: { type: [Schema.Types.Mixed], default: undefined },
+    // How the service's API is consumed: cards naming uploaded Markdown files
+    // (markdownDocuments) by id, never their text; loosely typed like the interfaces.
+    consumptionTerms: { type: [Schema.Types.Mixed], default: undefined },
     // Pages about the terms of the service; loosely typed like the interfaces.
     links: { type: [Schema.Types.Mixed], default: undefined },
   },

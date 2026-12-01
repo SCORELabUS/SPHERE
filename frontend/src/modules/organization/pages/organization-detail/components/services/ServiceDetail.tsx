@@ -5,6 +5,7 @@ import type { ServiceNode } from '../../../../api/serviceTreeApi';
 import ServiceInterfaces from './ServiceInterfaces';
 import ServiceKindBadge from './ServiceKindBadge';
 import ServiceLinks from './ServiceLinks';
+import ServiceConsumptionTerms, { type DocumentLoader } from './ServiceConsumptionTerms';
 import { interfaceCounts } from './interfaces';
 import type { DetailTab, LinkedPricing } from './ServiceTreeNode';
 import { ancestorsOf, attributeText, childrenOf } from './tree';
@@ -19,8 +20,14 @@ interface Props {
   highlightedInterface: number | null;
   /** The link picked in the tree, highlighted in the Links tab. */
   highlightedLink: number | null;
+  /** The consumption term picked in the tree, shown in the Consumption terms tab. */
+  highlightedTerm: number | null;
+  /** Picks a consumption term of the service shown. */
+  onSelectTerm: (index: number) => void;
   onSelect: (id: string | null) => void;
   linkedPricing: (pricingId: string) => LinkedPricing | null;
+  /** Reads the Markdown of a consumption term's file. */
+  loadDocument: DocumentLoader;
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -109,7 +116,8 @@ function Overview({ orgName, nodes, onSelect }: Pick<Props, 'orgName' | 'nodes' 
         </div>
       )}
       <p className="text-sm text-tp-steel">
-        Pick a service in the tree to see what it is, its pricings and its links.
+        Pick a service in the tree to see what it is, its pricings, how it is consumed and its
+        links.
       </p>
     </div>
   );
@@ -124,8 +132,11 @@ export default function ServiceDetail({
   onTab,
   highlightedInterface,
   highlightedLink,
+  highlightedTerm,
+  onSelectTerm,
   onSelect,
   linkedPricing,
+  loadDocument,
 }: Props) {
   if (!node) return <Overview orgName={orgName} nodes={nodes} onSelect={onSelect} />;
 
@@ -141,12 +152,14 @@ export default function ServiceDetail({
     classification: null,
     interfaces: `${confirmed}${pending ? ` +${pending}` : ''}`,
     pricings: String(node.pricingIds.length),
+    terms: String(node.consumptionTerms.length),
     links: String(node.links.length),
   };
   const labels: Record<DetailTab, string> = {
     classification: 'Classification',
     interfaces: 'Interfaces',
     pricings: 'Pricing',
+    terms: 'Consumption terms',
     links: 'Links',
   };
 
@@ -178,16 +191,17 @@ export default function ServiceDetail({
       <div
         role="tablist"
         aria-label="Service"
-        className="inline-flex justify-self-start overflow-hidden rounded-lg border border-tp-hairline"
+        // On a phone the tabs wrap onto lines of their own; from sm up they are one segmented control.
+        className="flex max-w-full flex-wrap gap-1 justify-self-start sm:flex-nowrap sm:gap-0 sm:overflow-x-auto sm:rounded-lg sm:border sm:border-tp-hairline"
       >
-        {(['classification', 'interfaces', 'pricings', 'links'] as DetailTab[]).map(option => (
+        {(['classification', 'interfaces', 'pricings', 'terms', 'links'] as DetailTab[]).map(option => (
           <button
             key={option}
             type="button"
             role="tab"
             aria-selected={tab === option}
             onClick={() => onTab(option)}
-            className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-l border-tp-hairline px-3 sm:px-3.5 py-1.5 text-xs font-medium transition-colors first:border-l-0 ${
+            className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-tp-hairline px-3 py-1.5 text-xs font-medium transition-colors sm:rounded-none sm:border-0 sm:border-l sm:px-3.5 sm:first:border-l-0 ${
               tab === option
                 ? 'bg-tp-primary/10 text-tp-primary'
                 : 'text-tp-steel hover:text-tp-ink'
@@ -201,6 +215,13 @@ export default function ServiceDetail({
 
       {tab === 'links' ? (
         <ServiceLinks links={node.links} highlighted={highlightedLink} />
+      ) : tab === 'terms' ? (
+        <ServiceConsumptionTerms
+          terms={node.consumptionTerms}
+          selected={highlightedTerm}
+          onSelect={onSelectTerm}
+          loadDocument={loadDocument}
+        />
       ) : tab === 'interfaces' ? (
         <ServiceInterfaces interfaces={node.interfaces} highlighted={highlightedInterface} />
       ) : tab === 'classification' ? (

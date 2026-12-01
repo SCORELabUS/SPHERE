@@ -62,8 +62,11 @@ import {
   MdDataObject,
   MdMoreHoriz,
   MdDevices,
+  MdOutlineDescription,
+  MdOutlineUploadFile,
+  MdOutlineFileDownload,
 } from 'react-icons/md';
-import { TbBinaryTree2, TbCurrencyDollar } from 'react-icons/tb';
+import { TbBinaryTree2, TbCurrencyDollar, TbMarkdown } from 'react-icons/tb';
 import { FaCrown, FaMicrosoft, FaShareAlt, FaWhatsapp } from 'react-icons/fa';
 import { IconType } from 'react-icons';
 
@@ -144,6 +147,10 @@ const iconMap: Record<string, IconType> = {
   'tabler:currency-dollar': TbCurrencyDollar,
   'tabler:binary-tree-2-right': ThreeIntoOne,
   'mdi:open-in-new': MdOpenInNew,
+  'mdi:file-document-outline': MdOutlineDescription,
+  'mdi:file-upload-outline': MdOutlineUploadFile,
+  'mdi:download': MdOutlineFileDownload,
+  'mdi:language-markdown-outline': TbMarkdown,
 };
 
 type IconifyProps = {
