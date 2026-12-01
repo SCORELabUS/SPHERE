@@ -47,6 +47,9 @@ type AuthContext = {
 
 const isAuthError = (status: number) => status === 401 || status === 403;
 
+/** Public endpoints of beta features: open to everyone, but 403 for users without beta features. */
+const BETA_PUBLIC_ENDPOINTS = new Set(['/orgs/*/services', '/orgs/*/services/documents/*']);
+
 const buildRequestPath = (pattern: string, ctx: AuthContext) => {
   switch (pattern) {
     case '/users/login':
@@ -345,7 +348,7 @@ describe('Auth Middleware - Integration Tests', () => {
                 : undefined;
 
           const response = await requestWithAuth(app, method, path, undefined, body);
-          if (endpoint.path === '/orgs/*/services') {
+          if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
             expect(response.status).toBe(403);
             expect(response.body.error).toBe('PERMISSION ERROR: Beta features are not enabled for this user');
             continue;
@@ -367,7 +370,7 @@ describe('Auth Middleware - Integration Tests', () => {
         const response = await requestWithAuth(app, endpoint.methods[0], path, {
           token: adminUser.token,
         });
-        if (endpoint.path === '/orgs/*/services') {
+        if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
           expect(response.status).toBe(403);
           expect(response.body.error).toBe('PERMISSION ERROR: Beta features are not enabled for this user');
           continue;
