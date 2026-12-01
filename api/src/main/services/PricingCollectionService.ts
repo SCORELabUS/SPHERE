@@ -4,7 +4,8 @@ import PricingRepository from '../repositories/mongoose/PricingRepository';
 import { RetrievedCollection } from '../types/database/PricingCollection';
 import { CollectionIndexQueryParams } from '../types/services/PricingCollection';
 import { decompressZip } from '../utils/zip-manager';
-import { PricingService as PricingAnalytics, retrievePricingFromPath } from 'pricing4ts/server';
+import { PricingService as PricingAnalytics } from 'pricing4ts/server';
+import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
 import fs from 'fs';
 import { analyticsMetric, calculateAnalyticsForPricings, withAnalytics } from '../utils/pricing-collections-utils';
 import { LeanUser } from '../types/models/User';
@@ -357,7 +358,7 @@ class PricingCollectionService {
           continue;
         }
         try {
-          const uploadedPricing = retrievePricingFromPath(pricing);
+          const uploadedPricing = retrievePricingKeepingCustom(pricing);
           const pricingAnalytics = new PricingAnalytics(uploadedPricing);
 
           const normalizedPath = pricing.replace(/\\/g, '/');

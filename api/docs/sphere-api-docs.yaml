@@ -3422,7 +3422,13 @@ paths:
         **Validation**: at most 500 services, nested at most 12 levels, unique node ids, every
         `parentId` in the tree and no cycles; names of 1 to 120 characters, descriptions of at
         most 1000; `dependency` only for `DEPENDENT` services; at most 50 pricings per service,
-        each a live pricing (`pricingId`) of the organization.
+        each a live pricing (`pricingId`) of the organization; at most 20 consumption terms per
+        service, each naming a Markdown file uploaded to the organization with
+        `POST /orgs/{organizationId}/services/documents` (its `fileName` and `size` are copied
+        from the file).
+
+        **Files of consumption terms**: a save attaches the files the tree names. A file the saved
+        tree stops naming, or an upload no save took, is deleted a day later, on a later save.
       tags: [Organizations]
       security: [{ ApiKeyAuth: [] }]
       parameters:
@@ -3481,6 +3487,104 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: The tree is not valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orgs/{organizationId}/services/documents:
+    post:
+      summary: Upload the Markdown file of a consumption term (beta)
+      description: |
+        Stores a Markdown file for a consumption term of a service, before the tree that names
+        it is saved (`PUT /orgs/{organizationId}/services`, with the returned `id` as the term's
+        `documentId`). Editing the tree never sends file contents. The text is kept in its own
+        document (`markdownDocuments`), never inline in the tree.
+
+        **Authentication**: User token
+
+        **Permission**: OWNER or ADMIN of the organization. Requires beta features.
+
+        **Validation**: `fileName` ends in `.md` or `.markdown` (at most 120 characters, no
+        slashes); `content` is text (no NUL characters, a leading byte order mark is dropped) of
+        1 byte to 256 KB in UTF-8. At most 50 uploads of an organization may wait for a save
+        (409 past that).
+      tags: [Organizations]
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkdownUpload'
+      responses:
+        '201':
+          description: The stored file, without its text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownDocumentSummary'
+        '401': { description: Authentication required }
+        '403':
+          description: Not an OWNER or ADMIN of the organization, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Too many uploads wait for the services to be saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The file is not Markdown text, or is too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orgs/{organizationId}/services/documents/{documentId}:
+    get:
+      summary: Read the Markdown file of a consumption term (beta)
+      description: |
+        Returns the text of a consumption term's file, to render it. Read like the tree
+        (`GET /orgs/{organizationId}/services`): members, or any beta user when `servicesPublic`
+        is true. Members and visitors only read the files the saved tree names; OWNER and ADMIN
+        also read the files of a draft they are editing. Clients render it as Markdown without
+        raw HTML.
+
+        **Authentication**: User token
+
+        **Permission**: as `GET /orgs/{organizationId}/services`. Requires beta features.
+      tags: [Organizations]
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      responses:
+        '200':
+          description: The file with its text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownDocument'
+        '401': { description: Authentication required }
+        '403':
+          description: Services are not public and the caller is not a member, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such file in the organization, or one the saved tree does not name (for members)
           content:
             application/json:
               schema:
@@ -4928,6 +5032,123 @@ paths:
           description: The pricing does not exist, or the caller may not read it
         default:
           description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /pricing-datasheets/{organizationId}/{pricingSlug}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PricingSlug'
+      - name: collection
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Collection slug selecting the pricing when the same slug exists in multiple collections. A hidden collection answers 404.
+    get:
+      summary: Get the datasheet of a pricing (beta)
+      description: |
+        The datasheet of an API product: a Markdown document about the API behind the pricing
+        (e.g. its capacity curves). A pricing has at most one, kept by its identity (`pricingId`),
+        so it outlives new versions, renames and collection moves, and goes with the pricing when
+        its last version is deleted. The web app offers it for pricings whose version shown says
+        `custom.type: api-product`.
+
+        **Read rule**: whoever may read the pricing (`GET /pricings/{organizationId}/{pricingSlug}`):
+        when every version is private, only who may read private versions (OWNER/ADMIN of the
+        organization, a global ADMIN with a token, or GET on the pricing or its collection, with
+        API keys limited by their scope). Anyone else gets 404.
+
+        **Authentication**: User token. Requires beta features.
+      tags: [Pricings]
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        '200':
+          description: The datasheet (null when there is none) and whether the caller may change it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingDatasheetView'
+        '401': { description: Authentication required }
+        '403':
+          description: Beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The pricing does not exist, or the caller may not read it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      summary: Upload or replace the datasheet of a pricing (beta)
+      description: |
+        Stores a Markdown file as the pricing's datasheet, replacing the one it had.
+
+        **Permission**: PUT on the pricing, as for any other edit (`PermissionService.checkPricingPut`):
+        OWNER/ADMIN, an explicit PUT on the pricing, or the PUT of its collection; never a VIEW
+        API key. Requires beta features.
+
+        **Validation**: as `POST /orgs/{organizationId}/services/documents` (a `.md` or
+        `.markdown` name and at most 256 KB of text), and some version of the pricing must say
+        `custom.type: api-product` in its YAML (422 otherwise).
+      tags: [Pricings]
+      security: [{ ApiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkdownUpload'
+      responses:
+        '200':
+          description: The saved datasheet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingDatasheetView'
+        '401': { description: Authentication required }
+        '403':
+          description: No PUT on the pricing, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The pricing does not exist, or the caller may not read it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The file is not Markdown text, is too large, or the pricing is not an api-product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Remove the datasheet of a pricing (beta)
+      description: |
+        Removes the datasheet; its versions stay as they are. Answers 204 also when there was none.
+
+        **Permission**: PUT on the pricing, as for `PUT`. Requires beta features.
+      tags: [Pricings]
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        '204': { description: Removed }
+        '401': { description: Authentication required }
+        '403':
+          description: No PUT on the pricing, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The pricing does not exist, or the caller may not read it
           content:
             application/json:
               schema:
@@ -7705,7 +7926,7 @@ components:
             Free fields of the service (e.g. `customers`), stored as given: any JSON values, at most 4000
             characters and 5 levels deep. Names start with a letter followed by letters, digits, `-` or `_`,
             and cannot be `id`, `parentId`, `name`, `description`, `kind`, `dependency`, `pricingIds`,
-            `pricings`, `services`, `attributes`, `interfaces` or `links`; nested keys cannot start with `$` or contain a dot.
+            `pricings`, `services`, `attributes`, `interfaces`, `consumptionTerms` or `links`; nested keys cannot start with `$` or contain a dot.
             Always returned, `{}` when there are none.
           example:
             customers: [Acme, Globex]
@@ -7717,6 +7938,15 @@ components:
             named ones first and free ones after, in their order.
           items:
             $ref: '#/components/schemas/ServiceInterface'
+        consumptionTerms:
+          type: array
+          maxItems: 20
+          description: >-
+            How the service's API is consumed (quotas, rate limits, capacity, fair use...): cards shown between
+            its pricings and its links. Returned with every field, named ones first and free ones after, in their
+            order; `[]` when there are none.
+          items:
+            $ref: '#/components/schemas/ServiceConsumptionTerm'
         links:
           type: array
           maxItems: 50
@@ -7801,6 +8031,109 @@ components:
         title: Additional product terms
         topic: Terms
         description: Which extra terms apply to Copilot, Actions or Packages?
+
+    ServiceConsumptionTerm:
+      type: object
+      required: [title, documentId]
+      additionalProperties: true
+      description: >-
+        A card about how the service's API is consumed. Its text lives in an uploaded Markdown file
+        (`POST /orgs/{organizationId}/services/documents`), named by `documentId`, never in the tree. Any field
+        besides the named ones is kept as given, with the same rules as the free fields of an interface; the
+        term takes at most 4000 characters as JSON.
+      properties:
+        type:
+          type: string
+          enum: [MARKDOWN]
+          default: MARKDOWN
+          description: The kind of term, sent in any case and stored in capitals. Only MARKDOWN so far.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 1000
+          description: What it covers; empty when not given.
+        documentId:
+          type: string
+          pattern: '^[0-9a-fA-F]{24}$'
+          description: The id of a Markdown file uploaded to the organization.
+        fileName:
+          type: string
+          readOnly: true
+          description: The name of the file, copied from it on save.
+        size:
+          type: integer
+          readOnly: true
+          description: Bytes of the file's text (UTF-8), copied from it on save.
+      example:
+        type: MARKDOWN
+        title: Rate limits
+        description: Requests per minute of each plan
+        documentId: 674b1c2f9e1d4a0012345678
+        fileName: rate-limits.md
+        size: 1834
+
+    MarkdownUpload:
+      type: object
+      required: [fileName, content]
+      properties:
+        fileName:
+          type: string
+          maxLength: 120
+          description: The name of the file, ending in .md or .markdown, without slashes.
+        content:
+          type: string
+          description: The text of the file, at most 256 KB in UTF-8, without NUL characters.
+      example:
+        fileName: capacity.md
+        content: "# Capacity\n\n| Users | p95 latency |\n| --- | --- |\n| 100 | 120 ms |\n"
+
+    MarkdownDocumentSummary:
+      type: object
+      required: [id, fileName, size, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        fileName: { type: string }
+        size:
+          type: integer
+          description: Bytes of the text (UTF-8)
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    MarkdownDocument:
+      allOf:
+        - $ref: '#/components/schemas/MarkdownDocumentSummary'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: string
+              description: The Markdown text, to render without raw HTML.
+
+    PricingDatasheetView:
+      type: object
+      required: [pricingId, datasheet, canEdit]
+      properties:
+        pricingId:
+          type: string
+          description: The pricing identity the datasheet belongs to.
+        datasheet:
+          nullable: true
+          description: Null while the pricing has none.
+          allOf:
+            - type: object
+              required: [fileName, content, size, createdAt, updatedAt]
+              properties:
+                fileName: { type: string }
+                content: { type: string }
+                size: { type: integer }
+                createdAt: { type: string, format: date-time }
+                updatedAt: { type: string, format: date-time }
+        canEdit:
+          type: boolean
+          description: Whether the caller may upload, replace or remove it (PUT on the pricing).
 
     ServiceTreeView:
       type: object

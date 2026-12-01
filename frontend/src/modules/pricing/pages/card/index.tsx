@@ -27,6 +27,9 @@ import HarveyChat from '../../../core/components/harvey-chat';
 import type { SuggestedQuestion } from '../../../core/components/harvey-chat';
 import type { EntityPermissions } from '../../../organization/types/permissions';
 import PricingAnalyticsTab from '../../components/pricing-analytics-tab';
+import PricingDatasheetTab from '../../components/pricing-datasheet-tab';
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
+import { isApiProduct } from '../../utils/api-product';
 import PricingVersionsTab from '../../components/pricing-versions-tab';
 import PricingVersionGraph from '../../components/pricing-version-graph';
 import PricingSettingsTab from '../../components/pricing-settings-tab';
@@ -91,6 +94,8 @@ export default function CardPage() {
   const [yamlText, setYamlText] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [tab, setTab] = useState<Tab>('overview');
+  // Beta: API products (custom.type: api-product in the version shown) get a Datasheet tab.
+  const datasheetEnabled = useBetaFeature('pricing-datasheet');
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingYaml, setIsLoadingYaml] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
@@ -641,6 +646,7 @@ export default function CardPage() {
   };
 
   const showSettingsTab = entityPermissions?.PUT || entityPermissions?.DELETE;
+  const showDatasheet = datasheetEnabled && isApiProduct(pricing);
   const isPrivateNoAccess = !entityPermissions?.GET && !currentVersion;
 
   const pricingSuggestions: SuggestedQuestion[] = useMemo(() => {
@@ -688,6 +694,11 @@ export default function CardPage() {
       },
     ];
   }, [a, pricingName]);
+
+  // A version that is no API product, or beta features turned off, leaves the Datasheet tab.
+  useEffect(() => {
+    if (tab === 'datasheet' && !showDatasheet && !isLoadingYaml) setTab('overview');
+  }, [tab, showDatasheet, isLoadingYaml]);
 
   if (isLoading) return <PricingCardSkeleton />;
 
@@ -856,10 +867,15 @@ export default function CardPage() {
           ))}
         </motion.div>
 
-        <PricingCardTabs tab={tab} setTab={setTab} showSettingsTab={!!showSettingsTab} />
+        <PricingCardTabs tab={tab} setTab={setTab} showSettingsTab={!!showSettingsTab} showDatasheet={showDatasheet} />
 
         <AnimatePresence mode="wait">
           {tab === 'overview' && <PricingCardOverview isPrivateNoAccess={isPrivateNoAccess} isLoadingYaml={isLoadingYaml} pricing={pricing} errors={errors} handleApplyVariables={handleApplyVariables} aSafe={aSafe} yamlText={yamlText} hasVersion={!!currentVersion} />}
+
+          {/* DATASHEET (beta) */}
+          {tab === 'datasheet' && showDatasheet && organizationId && slug && (
+            <PricingDatasheetTab organizationId={organizationId} slug={slug} collectionSlug={collectionSlug} />
+          )}
 
           {/* ANALYTICS */}
           {tab === 'analytics' && (

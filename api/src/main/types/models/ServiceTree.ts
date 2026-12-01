@@ -43,6 +43,30 @@ export interface ServiceLink {
   [field: string]: unknown;
 }
 
+/**
+ * The kinds of consumption term: MARKDOWN is the only one so far. The field
+ * leaves room for others (e.g. a link to a page) without changing the shape.
+ */
+export type ConsumptionTermType = 'MARKDOWN' | (string & {});
+
+/**
+ * A card about how the service's API is consumed (quotas, rate limits, capacity,
+ * fair use...). A MARKDOWN term names an uploaded Markdown file
+ * (`markdownDocuments`, purpose `service-term`) by `documentId`; its text is
+ * never stored in the tree. The named fields are the ones the UI shows; any
+ * other is kept as given.
+ */
+export interface ServiceConsumptionTerm {
+  type: ConsumptionTermType;
+  title: string;
+  description: string;
+  documentId: string;
+  /** Copied from the stored file on every save, so they cannot disagree with it. */
+  fileName: string;
+  size: number;
+  [field: string]: unknown;
+}
+
 export interface ServiceNode {
   id: string;
   parentId: string | null;
@@ -61,6 +85,8 @@ export interface ServiceNode {
   attributes: Record<string, unknown>;
   /** The ways the service is used, in the order given. */
   interfaces: ServiceInterface[];
+  /** How the service's API is consumed, in the order given (shown between its pricings and its links). */
+  consumptionTerms: ServiceConsumptionTerm[];
   /** Pages answering questions about the service's terms, in the order given. */
   links: ServiceLink[];
 }

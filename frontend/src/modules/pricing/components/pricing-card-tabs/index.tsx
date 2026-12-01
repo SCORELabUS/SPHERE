@@ -1,7 +1,21 @@
 import { motion } from 'framer-motion';
+import BetaBadge from '../../../beta/components/beta-badge';
 import type { Tab } from '../../types/card';
 
-export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVersions = true }: { tab: Tab; setTab: (tab: Tab) => void; showSettingsTab: boolean; showVersions?: boolean }) {
+export default function PricingCardTabs({
+  tab,
+  setTab,
+  showSettingsTab,
+  showVersions = true,
+  showDatasheet = false,
+}: {
+  tab: Tab;
+  setTab: (tab: Tab) => void;
+  showSettingsTab: boolean;
+  showVersions?: boolean;
+  /** The Datasheet tab of API products (beta): the caller decides it from the pricing and the user's beta switch. */
+  showDatasheet?: boolean;
+}) {
   return (
         <div className="mb-6 border-b border-tp-hairline">
           <div
@@ -15,6 +29,7 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
             {(
               [
                 ['overview', 'Overview'],
+                ...(showDatasheet ? [['datasheet', 'Datasheet'] as const] : []),
                 ['analytics', 'Analytics'],
                 ['config-space', 'Config Space'],
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
@@ -32,6 +47,7 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
                 }`}
               >
                 {l}
+                {k === 'datasheet' && <BetaBadge className="ml-1.5" />}
               </button>
             ))}
           </div>
@@ -39,6 +55,7 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
             {(
               [
                 ['overview', 'Overview'],
+                ...(showDatasheet ? [['datasheet', 'Datasheet'] as const] : []),
                 ['analytics', 'Analytics'],
                 ['config-space', 'Configuration Space'],
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
@@ -52,6 +69,7 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
                 className={`relative cursor-pointer whitespace-nowrap px-4 py-2.5 text-sm font-medium transition-colors ${tab === k ? 'text-tp-primary' : 'text-tp-steel hover:text-tp-ink'}`}
               >
                 {l}
+                {k === 'datasheet' && <BetaBadge className="ml-1.5" />}
                 {tab === k && (
                   <motion.div
                     layoutId="pricing-tab"

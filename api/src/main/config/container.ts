@@ -46,6 +46,8 @@ import ServiceTreeService from '../services/ServiceTreeService';
 import OrganizationMemberViewService from '../services/OrganizationMemberViewService';
 import PricingAnonymousLinkRepository from '../repositories/mongoose/PricingAnonymousLinkRepository';
 import PricingAnonymousLinkService from '../services/PricingAnonymousLinkService';
+import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumentRepository';
+import PricingDatasheetService from '../services/PricingDatasheetService';
 
 dotenv.config();
 
@@ -79,6 +81,8 @@ function initContainer(databaseType: string): AwilixContainer {
     serviceTreeService: asClass(ServiceTreeService).singleton(),
     pricingAnonymousLinkRepository: asValue(new PricingAnonymousLinkRepository()),
     pricingAnonymousLinkService: asClass(PricingAnonymousLinkService).singleton(),
+    markdownDocumentRepository: asValue(new MarkdownDocumentRepository()),
+    pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),

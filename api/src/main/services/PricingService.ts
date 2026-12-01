@@ -7,11 +7,11 @@ import container from '../config/container';
 import { processFileUris } from './FileService';
 import { sanitizePathSegment } from '../utils/path-utils';
 import { requirePricingFile, resolvePricingFile } from '../utils/pricing-files';
+import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
 import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
   PricingService as PricingAnalytics,
-  retrievePricingFromPath,
   retrievePricingFromText,
 } from 'pricing4ts/server';
 import { PricingIndexQueryParams } from '../types/services/PricingService';
@@ -558,7 +558,7 @@ class PricingService {
       configurationSpace = cachedConfigurationSpace;
     } else {
       // Configuariton space calculation
-      const pricingInfo: Pricing = retrievePricingFromPath(requirePricingFile(retrievedPricing.versions[0].yaml));
+      const pricingInfo: Pricing = retrievePricingKeepingCustom(requirePricingFile(retrievedPricing.versions[0].yaml));
       const pricingAnalytics = new PricingAnalytics(pricingInfo);
       configurationSpace = await pricingAnalytics.getConfigurationSpace();
       await this.cacheService.set(key, configurationSpace, 60 * 60 * 24);
@@ -796,7 +796,8 @@ class PricingService {
       );
 
       const filePath = typeof pricingFile === 'string' ? pricingFile : pricingFile.path;
-      uploadedPricing = retrievePricingFromPath(filePath);
+      // Like retrievePricingFromPath, without losing `custom` when an older syntax is rewritten.
+      uploadedPricing = retrievePricingKeepingCustom(filePath);
 
       // A fork already knows which pricing (if any) it should attach a new version to,
       // resolved by origin rather than by name/slug: skip the usual name-based lookup.
