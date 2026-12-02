@@ -1,3 +1,5 @@
+import { pricingYamlRequestInit } from '../../core/utils/pricing-yaml';
+
 /**
  * Where the browser can read a version's YAML. The API stamps absolute URLs
  * with its own `SERVER_HOST`, which the browser cannot always reach (local
@@ -18,4 +20,12 @@ export function versionYamlUrl(yaml: string): string {
   } catch {
     return yaml;
   }
+}
+
+/** The YAML of a version, read with the session token when SPHERE serves it. */
+export async function readVersionYaml(yaml: string, token?: string | null): Promise<string> {
+  const url = versionYamlUrl(yaml);
+  const response = await fetch(url, pricingYamlRequestInit(url, token));
+  if (!response.ok) throw new Error(`the server answered ${response.status}.`);
+  return response.text();
 }

@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { PricingGraph } from '../types/graph';
+import type { EntityPermissions } from '../../organization/types/permissions';
 import { useAuth } from '../../auth/hooks/useAuth';
 
 export const PRICINGS_BASE_PATH = import.meta.env.VITE_API_URL + '/pricings';
@@ -15,7 +16,7 @@ export function isPricingChangedError(error: unknown): boolean {
   return (error as { status?: number } | null)?.status === 412;
 }
 
-function ifMatchHeader(etag?: string | null): Record<string, string> {
+export function ifMatchHeader(etag?: string | null): Record<string, string> {
   return etag ? { 'If-Match': etag } : {};
 }
 
@@ -143,6 +144,26 @@ export function usePricingsApi() {
         return Promise.reject({message: body.error});
       });
   }, [basicHeaders]);
+
+  /**
+   * What the caller may do with a pricing: CREATE publishes versions of it (the
+   * "POST" permission), PUT edits it and DELETE removes it.
+   */
+  const getPricingPermissions = useCallback(
+    async (organizationId: string, slug: string, collectionSlug?: string | null): Promise<EntityPermissions> => {
+      const query = collectionSlug ? `?collection=${encodeURIComponent(collectionSlug)}` : '';
+      const response = await fetchWithInterceptor(`${PRICINGS_BASE_PATH}/${organizationId}/${slug}/permissions${query}`, {
+        method: 'GET',
+        headers: basicHeaders,
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        return Promise.reject({ status: response.status, message: body.error });
+      }
+      return response.json();
+    },
+    [fetchWithInterceptor, basicHeaders]
+  );
 
   const USERS_BASE_PATH = import.meta.env.VITE_API_URL + '/users';
 
@@ -397,6 +418,7 @@ export function usePricingsApi() {
     () => ({
       getPricings,
       getPricingBySlug,
+      getPricingPermissions,
       getPermissionBasedUserPricings,
       getConfigurationSpace,
       createPricing,
@@ -417,6 +439,7 @@ export function usePricingsApi() {
     [
       getPricings,
       getPricingBySlug,
+      getPricingPermissions,
       getPermissionBasedUserPricings,
       getConfigurationSpace,
       createPricing,

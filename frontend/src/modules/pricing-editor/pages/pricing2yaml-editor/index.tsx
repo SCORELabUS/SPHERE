@@ -310,7 +310,7 @@ export default function EditorPage() {
           const collectionSlug = queryParams.get('collection');
           const requestedVersion = queryParams.get('version');
           const data = await getPricingBySlug(slug, organizationId, collectionSlug);
-          const versions: { version: string; yaml: string }[] = data.versions ?? [];
+          const versions: { id: string; version: string; yaml: string }[] = data.versions ?? [];
           const sourceVersion = versions.find(v => v.version === requestedVersion) ?? versions[0];
           if (!sourceVersion) throw new Error('The pricing to edit has no versions.');
           const yamlUrl = sourceVersion.yaml.startsWith('http') ? sourceVersion.yaml : `${import.meta.env.VITE_API_URL}${sourceVersion.yaml}`;
@@ -321,6 +321,9 @@ export default function EditorPage() {
             collectionSlug: collectionSlug && collectionSlug !== 'undefined' ? collectionSlug : null,
             name: data.name ?? slug,
             version: sourceVersion.version,
+            pricingId: data.pricingId,
+            versionId: sourceVersion.id,
+            baseYaml: templatePricing,
           });
           if (queryParams.get('mode') === 'visual') {
             templatePricing = ensureSyntaxVersion31(templatePricing);

@@ -185,6 +185,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  // Pull requests of pricings. PricingPullRequestService checks who may read the pricing,
+  // propose to it and maintain it, and only web sessions are served; this only requires login.
+  {
+    path: '/pricing-pull-requests',
+    methods: ['GET', 'POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/pricing-pull-requests/**',
+    methods: ['GET', 'POST', 'PUT'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // What an anonymous link shows, to anyone (its credentials are dropped before
   // authentication). PricingAnonymousLinkService answers alike for every token
   // that shows nothing.
