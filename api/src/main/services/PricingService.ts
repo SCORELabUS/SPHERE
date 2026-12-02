@@ -7,11 +7,11 @@ import container from '../config/container';
 import { processFileUris } from './FileService';
 import { sanitizePathSegment } from '../utils/path-utils';
 import { requirePricingFile, resolvePricingFile } from '../utils/pricing-files';
+import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
 import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
   PricingService as PricingAnalytics,
-  retrievePricingFromPath,
   retrievePricingFromText,
 } from 'pricing4ts/server';
 import { PricingIndexQueryParams } from '../types/services/PricingService';
@@ -32,14 +32,24 @@ import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
 import mongoose from 'mongoose';
+import { parseBooleanField } from '../utils/boolean-field';
+import { assertOrganizationReadable, canReadOrganization, scopeOrganizationIds } from '../policies/organizationVisibility';
 
 /**
  * What a client may change with `PUT /pricings/{organizationId}/{slug}`. The
  * rest of a version is the server's: its file (`yaml`), organization,
  * collection (moved through the collection endpoints, which check the
- * collection's permissions), identity, label, dates and analytics.
+ * collection's permissions), identity, label, dates and analytics. `private`
+ * changes every version and `unlisted` whether the pricing is listed: neither
+ * changes the other.
  */
-export const CLIENT_PRICING_FIELDS = ['name', 'private', 'url'] as const;
+export const CLIENT_PRICING_FIELDS = ['name', 'private', 'unlisted', 'url'] as const;
+
+/** How a pricing is created when an upload creates one (a new version takes its pricing's). */
+export interface CreatePricingOptions {
+  /** Left out of listings for who may not read its private versions. */
+  unlisted?: boolean;
+}
 
 interface RevisionReader {
   reqUser: LeanUser;
@@ -85,7 +95,11 @@ class PricingService {
         isGlobalAdmin: isAdmin ?? false,
         adminOrgIds: [],
       },
-      await this.permissionService.visiblePrivateCollections(reqUser)
+      // The context above keeps private versions and unlisted pricings out of
+      // the search for everyone but a global ADMIN. Who may read an unlisted
+      // pricing finds it on its organization's page and in its collections.
+      await this.permissionService.visiblePrivateCollections(reqUser),
+      true
     );
     return pricings;
   }
@@ -95,6 +109,7 @@ class PricingService {
     reqUser?: LeanUser,
     queryParams?: PricingIndexQueryParams
   ) {
+    await assertOrganizationReadable(organizationId, reqUser);
     // An API key acts within its scopes (a VIEW key as a plain member), as
     // when reading one pricing.
     const access = await this.permissionService.actingAccess(reqUser, organizationId);
@@ -128,6 +143,19 @@ class PricingService {
     return pricings;
   }
 
+  /**
+   * The organization's pricings as any plain member lists them: with no
+   * permission of their own they see no private version and no private collection.
+   */
+  async indexByOrganizationIdAsPlainMember(organizationId: string, queryParams?: PricingIndexQueryParams) {
+    return this.pricingRepository.findByOrganizationId(
+      organizationId,
+      this.permissionService.plainMemberContext(),
+      queryParams ?? { limit: 10, offset: 0 },
+      []
+    );
+  }
+
   async indexByUser(username: string, reqUser: LeanUser, queryParams?: PricingIndexQueryParams) {
     const viaKey = Boolean((reqUser as any).apiKey);
     if (username !== reqUser.username && (reqUser.role !== 'ADMIN' || viaKey)) {
@@ -146,7 +174,7 @@ class PricingService {
       treeFormat: false,
       pagination: { limit: Number.MAX_SAFE_INTEGER, offset: 0 },
     });
-    const userOrganizationsIds = userOrganizations.items.map((org: Organization) => org.id);
+    const userOrganizationsIds = await scopeOrganizationIds(reqUser, userOrganizations.items.map((org: Organization) => org.id));
     // With an API key, only what the key reaches and as it acts there.
     const permissions = await this.permissionService.narrowListingToCaller(
       reqUser,
@@ -177,6 +205,7 @@ class PricingService {
     reqUser?: LeanUser,
     queryParams: { collection?: string; collectionId?: string; includePrivate?: boolean } = {}
   ) {
+    await assertOrganizationReadable(organizationId, reqUser);
     const { collection: collectionFilter, collectionId: collectionIdFilter, ...lookup } = queryParams;
     const pricing: {
       pricingId?: string;
@@ -197,6 +226,7 @@ class PricingService {
     if (!pricing || !this._matchesCollectionFilter(pricing, collectionVisible, collectionFilter, collectionIdFilter)) {
       throw new Error('NOT FOUND: Pricing not found');
     }
+    if (!collectionVisible) throw new Error('NOT FOUND: Pricing not found');
 
     if (!(await this._canSeePrivateVersions(reqUser, organizationId, slug, pricing.collection?.slug))) {
       pricing.versions = pricing.versions.filter(version => !version.private);
@@ -378,7 +408,7 @@ class PricingService {
   ): Promise<boolean> {
     if (!pricing.collection?.id) return true;
     const collection = await this.pricingCollectionService.findRef(pricing.collection.id);
-    if (!collection) return true;
+    if (!collection) return false;
     return this.permissionService.canViewCollection(reqUser, { ...collection, organizationId });
   }
 
@@ -452,12 +482,16 @@ class PricingService {
   private async _hideForkSourceCollections(versions: Array<{ forkedFrom?: any }>, reqUser?: LeanUser) {
     for (const version of versions) {
       const origin = version.forkedFrom;
-      if (!origin?.collectionId) continue;
+      if (!origin) continue;
+      if (origin.organizationId && !await canReadOrganization(String(origin.organizationId), reqUser)) {
+        version.forkedFrom = undefined;
+        continue;
+      }
+      if (!origin.collectionId) continue;
       const collection = await this.pricingCollectionService.findRef(String(origin.collectionId));
-      const visible = !collection || (await this.permissionService.canViewCollection(reqUser, collection));
+      const visible = collection && (await this.permissionService.canViewCollection(reqUser, collection));
       if (!visible) {
-        const { collectionId: _id, collectionName: _name, collectionSlug: _slug, ...rest } = origin;
-        version.forkedFrom = rest;
+        version.forkedFrom = undefined;
       }
     }
   }
@@ -519,6 +553,7 @@ class PricingService {
     reqUser?: LeanUser,
     queryParams?: { collectionSlug?: string; limit?: string; offset?: string }
   ) {
+    await assertOrganizationReadable(organizationId, reqUser);
     // Validations
     if (queryParams?.limit && !/^\d+$/.test(queryParams.limit)) {
       throw new Error('INVALID DATA: Invalid limit parameter, it must be a numeric value');
@@ -545,7 +580,7 @@ class PricingService {
         includePrivate: true,
       }
     );
-    const canSeeVersion = retrievedPricing && (
+    const canSeeVersion = retrievedPricing && await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing) && (
       !retrievedPricing.versions[0]?.private ||
       await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)
     ) && this._matchesCollectionFilter(
@@ -600,7 +635,8 @@ class PricingService {
     reqUser: LeanUser,
     collectionId?: string,
     name?: string,
-    revisionContext?: PricingRevisionContext
+    revisionContext?: PricingRevisionContext,
+    options: CreatePricingOptions = {}
   ) {
     return this._createPricingVersion(
       pricingFile,
@@ -613,7 +649,8 @@ class PricingService {
       undefined,
       undefined,
       undefined,
-      revisionContext
+      revisionContext,
+      options
     );
   }
 
@@ -641,6 +678,7 @@ class PricingService {
       undefined,
       createdAt,
       revisionContext,
+      {},
       mergedFrom
     );
   }
@@ -666,6 +704,7 @@ class PricingService {
     if (sourceOrganizationId === targetOrganizationId) {
       throw new Error('INVALID DATA: Cannot fork a pricing into its own organization');
     }
+    await assertOrganizationReadable(sourceOrganizationId, reqUser);
 
     const sourcePricing = await this.pricingRepository.findOne(sourceSlug, sourceOrganizationId, {
       version: sourceVersion,
@@ -675,6 +714,7 @@ class PricingService {
     if (!sourcePricing || !sourcePricing.versions?.length || !sourcePricing.pricingId) {
       throw new Error('NOT FOUND: Pricing not found');
     }
+    if (!await this._canSeeCollectionOf(reqUser, sourceOrganizationId, sourcePricing)) throw new Error('NOT FOUND: Pricing not found');
 
     // A version is forkable by whoever can already read it, by the same rule as
     // show(): a public one by anyone, a private one only by who may read the
@@ -763,7 +803,11 @@ class PricingService {
         forkedPricingName,
         forkedFrom,
         null,
-        new Date()
+        new Date(),
+        undefined,
+        // A fork of an unlisted pricing is unlisted too, so no listing shows
+        // a "Forked from" that leads to it.
+        { unlisted: sourcePricing.unlisted === true }
       );
       // From here on the stored version references the copied file, so it must not
       // be deleted if anything after this point fails.
@@ -790,6 +834,7 @@ class PricingService {
     previousPricingOverride?: any,
     createdAtOverride?: Date,
     revisionContext?: PricingRevisionContext,
+    options: CreatePricingOptions = {},
     mergedFrom?: MergedFrom
   ) {
     if (!pricingFile) {
@@ -810,9 +855,11 @@ class PricingService {
       const filePath = typeof pricingFile === 'string' ? pricingFile : pricingFile.path;
       // A fork's copy and a merged pull request are published as written, in their own syntax:
       // read by path, pricing4ts would rewrite a file in an older one, and not always faithfully.
+      // Anything else is read like retrievePricingFromPath, without losing `custom` when an
+      // older syntax is rewritten.
       uploadedPricing = forkedFrom || mergedFrom
         ? retrievePricingFromText(fs.readFileSync(filePath, 'utf8'))
-        : retrievePricingFromPath(filePath);
+        : retrievePricingKeepingCustom(filePath);
 
       // A fork already knows which pricing (if any) it should attach a new version to,
       // resolved by origin rather than by name/slug: skip the usual name-based lookup.
@@ -939,6 +986,9 @@ class PricingService {
         _collectionId: collectionId,
         _organizationId: organizationId,
         private: isPrivate,
+        // Only decides when this creates the pricing: `PricingRepository.create`
+        // gives a new version its pricing's value.
+        unlisted: options.unlisted === true,
         currency: uploadedPricing.currency,
         // A forked version is "created" now, when it's added to the destination pricing,
         // not when the original version being copied was authored.
@@ -1156,9 +1206,14 @@ class PricingService {
     }
 
     const reader = { reqUser, organizationId: effectiveOrgId, slug: pricingSlug, collectionSlug: pricing.collection?.slug };
+    const { unlisted, ...versionChanges } = data;
     return this._withRevisionClaim(pricing.pricingId, revisionContext, reader, async () => {
       for (const pricingVersion of pricing.versions) {
-        await this.pricingRepository.update(pricingVersion.id, data);
+        await this.pricingRepository.update(pricingVersion.id, versionChanges);
+      }
+      // Every version of the pricing, also one added after it was read above.
+      if (unlisted !== undefined) {
+        await this.pricingRepository.setUnlisted(pricing.pricingId, unlisted);
       }
 
       if (data.name) {
@@ -1207,7 +1262,7 @@ class PricingService {
    * touch a field the server manages (see `CLIENT_PRICING_FIELDS`). The slug
    * always follows the name.
    */
-  private _clientPricingChanges(data: unknown): { name?: string; private?: boolean; url?: string; slug?: string } {
+  private _clientPricingChanges(data: unknown): { name?: string; private?: boolean; unlisted?: boolean; url?: string; slug?: string } {
     const body = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
     const refused = Object.keys(body).filter(key => !(CLIENT_PRICING_FIELDS as readonly string[]).includes(key));
     if (refused.length > 0) {
@@ -1217,9 +1272,14 @@ class PricingService {
           'DELETE /collections/{organizationId}/{collectionSlug}/pricings/{pricingSlug}.'
       );
     }
-    const changes: { name?: string; private?: boolean; url?: string } = {};
+    const changes: { name?: string; private?: boolean; unlisted?: boolean; url?: string } = {};
     if (body.name !== undefined) changes.name = String(body.name);
     if (body.private !== undefined) changes.private = body.private === true || body.private === 'true';
+    if (body.unlisted !== undefined) {
+      const unlisted = parseBooleanField(body.unlisted);
+      if (unlisted === undefined) throw new Error('INVALID DATA: The unlisted field must be boolean');
+      changes.unlisted = unlisted;
+    }
     if (body.url !== undefined) changes.url = String(body.url);
     return changes;
   }

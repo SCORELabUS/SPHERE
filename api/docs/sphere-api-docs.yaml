@@ -139,6 +139,12 @@ tags:
   - name: ORBIT
     description: |
       Chat assistant that runs SPHERE operations for the user. It proposes plans; nothing changes until the user confirms one.
+  - name: Anonymous Links
+    description: |
+      Links that show one version of a pricing to anyone without naming who published it (for
+      instance, in a paper under double-blind review). Who may edit a pricing creates, lists and
+      revokes its links; anyone holding a token reads what it shows, and the answer is the same
+      for every caller.
   - name: Public Synchronization
     description: |
       Permanent links and the read-only API that external tools (e.g. SPACE) use to
@@ -2505,7 +2511,7 @@ paths:
     get:
       summary: List public root organizations
       description: |
-        Returns a paginated list of non-personal root organizations for the public
+        Returns a paginated list of public, non-personal root organizations for the public
         Explore page. Child organizations are excluded and the response does not
         embed organization trees.
 
@@ -2797,9 +2803,9 @@ paths:
         **Authentication**: Optional (public endpoint)
 
         **Permission**:
-        - **Unauthenticated**: Can access any organization.
-        - **USER**: Can access any organization.
-        - **ADMIN** (global): Can access any organization.
+        - **Unauthenticated** and non-members: Can access public or unlisted organizations.
+        - **Members**: Can access their organization, including when private.
+        - **ADMIN** (global): Can access any organization with a user token.
 
         This endpoint supports public access so that non-members and unauthenticated
         users can view organization details (e.g., for the public organization profile page).
@@ -2832,8 +2838,8 @@ paths:
     put:
       summary: Update organization metadata
       description: |
-        Updates the mutable metadata of an organization. Only `displayName`, `description`,
-        and `avatar` can be modified. The organization `name` field **cannot be changed**
+        Updates the mutable metadata of an organization. `displayName`, `description`,
+        `avatar`, `visibility`, and `servicesPublic` can be modified. The organization `name` field **cannot be changed**
         after creation.
 
         **Authentication**: User token
@@ -2847,6 +2853,8 @@ paths:
         - `displayName`: Updated human-readable name (max 255 chars)
         - `description`: Updated description (can be `null` to clear)
         - `avatar`: Updated avatar (can be `null` to clear)
+        - `servicesPublic`: Allow beta users outside the organization to read its services tree
+        - `visibility`: `public`, `unlisted`, or `private`; absent values default to `public`
 
       tags:
         - Organizations
@@ -3222,8 +3230,9 @@ paths:
 
         **Access flag**: `hasAccess` is `true` for the organizations the caller belongs to and
         for those below an organization where the caller is `OWNER` or `ADMIN`. It is always
-        `true` for a global **ADMIN** and always `false` for unauthenticated callers. Every
-        organization in the branch can still be opened through its public page.
+        `true` for a global **ADMIN** and always `false` for unauthenticated callers. Private
+        and unlisted nodes are omitted unless the caller is a member or the node is the
+        directly requested organization.
       tags: [Organizations]
       security: [{ ApiKeyAuth: [] }]
       parameters:
@@ -3248,6 +3257,123 @@ paths:
                     hasAccess: { type: boolean }
         '404': { description: Organization not found }
 
+  /orgs/{organizationId}/member-views/{userId}/pricings:
+    get:
+      summary: List an organization's pricings as its members get them
+      description: |
+        Answers what `GET /pricings/{organizationId}` answers to a member, so that the
+        organization's owners and admins can check what its members see. Same filters,
+        pagination and body. Read-only, with `Cache-Control: no-store`.
+
+        **Who**: `userId` is `any` for any plain member (the MEMBER role and no permission of
+        their own, which is what every member sees at least; it needs no member to exist), or
+        the id of someone who belongs to the organization (404 otherwise), read as signed in on
+        the web with their role in it and their entity permissions, never with a global ADMIN's
+        bypass.
+
+        **Authentication**: SPHERE web session (`Bearer` token). API keys and connected
+        applications get 403.
+
+        **Permission**: OWNER or ADMIN of the organization (or a global ADMIN).
+      tags: [Organizations]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/MemberViewUserId'
+        - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: The pricings the member gets, as `GET /pricings/{organizationId}` returns them
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pricings: { type: array, items: { type: object } }
+                  total: { type: integer }
+        '401': { description: Authentication required }
+        '403':
+          description: Not an owner or admin of the organization, or not a web session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { description: 'The organization, or the member in it, was not found' }
+
+  /orgs/{organizationId}/member-views/{userId}/collections:
+    get:
+      summary: List an organization's collections as one of its members gets them
+      description: |
+        Answers what `GET /collections/{organizationId}` answers to the member `userId`: its
+        private collections only when the member may read them. Same filters, pagination and
+        body. Authentication and permission as for `.../member-views/{userId}/pricings`.
+      tags: [Organizations]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/MemberViewUserId'
+        - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: The collections the member gets, as `GET /collections/{organizationId}` returns them
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  collections: { type: array, items: { type: object } }
+                  total: { type: integer }
+        '401': { description: Authentication required }
+        '403': { description: 'Not an owner or admin of the organization, or not a web session' }
+        '404': { description: 'The organization, or the member in it, was not found' }
+
+  /orgs/{organizationId}/member-views/{userId}/services:
+    get:
+      summary: Get the tree of services as one of its members reads it (beta)
+      description: |
+        Answers what `GET /orgs/{organizationId}/services` answers to the member `userId`, with
+        `canEdit` always `false`: `pricings` only holds the linked pricings that member may list.
+        Requires the caller's own beta features. Authentication and permission as for
+        `.../member-views/{userId}/pricings`.
+      tags: [Organizations]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/MemberViewUserId'
+      responses:
+        '200':
+          description: The tree of services, as the member reads it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceTreeView'
+        '401': { description: Authentication required }
+        '403': { description: 'Not an owner or admin of the organization, not a web session, or beta features are off' }
+        '404': { description: 'The organization, or the member in it, was not found' }
+
+  /orgs/{organizationId}/member-views/{userId}/hierarchy:
+    get:
+      summary: Get the organization's branch marked as it is for one of its members
+      description: |
+        Answers what `GET /orgs/{organizationId}/hierarchy` answers to the member `userId`:
+        `hasAccess` marks the organizations that member may open. Authentication and permission
+        as for `.../member-views/{userId}/pricings`.
+      tags: [Organizations]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/MemberViewUserId'
+      responses:
+        '200': { description: 'The branch, flat, as in GET /orgs/{organizationId}/hierarchy' }
+        '401': { description: Authentication required }
+        '403': { description: 'Not an owner or admin of the organization, or not a web session' }
+        '404': { description: 'The organization, or the member in it, was not found' }
+
   /orgs/{organizationId}/services:
     get:
       summary: Get the tree of services of an organization (beta)
@@ -3258,8 +3384,9 @@ paths:
 
         **Authentication**: User token
 
-        **Permission**: Any member of the organization (OWNER, ADMIN or MEMBER). Requires beta
-        features to be turned on (`PUT /users/me/settings/beta-features`); otherwise 403.
+        **Permission**: Any member of the organization (OWNER, ADMIN or MEMBER), or any
+        beta user when `servicesPublic` is true. Requires beta features to be turned on
+        (`PUT /users/me/settings/beta-features`); otherwise 403.
 
         **Pricings**: `pricings` only holds the linked pricings the caller may list in the
         organization. A `pricingId` in a node that is missing from it is a pricing the caller
@@ -3277,7 +3404,7 @@ paths:
                 $ref: '#/components/schemas/ServiceTreeView'
         '401': { description: Authentication required }
         '403':
-          description: Not a member of the organization, or beta features are off
+          description: Services are not public and the caller is not a member, or beta features are off
           content:
             application/json:
               schema:
@@ -3296,7 +3423,13 @@ paths:
         **Validation**: at most 500 services, nested at most 12 levels, unique node ids, every
         `parentId` in the tree and no cycles; names of 1 to 120 characters, descriptions of at
         most 1000; `dependency` only for `DEPENDENT` services; at most 50 pricings per service,
-        each a live pricing (`pricingId`) of the organization.
+        each a live pricing (`pricingId`) of the organization; at most 20 consumption terms per
+        service, each naming a Markdown file uploaded to the organization with
+        `POST /orgs/{organizationId}/services/documents` (its `fileName` and `size` are copied
+        from the file).
+
+        **Files of consumption terms**: a save attaches the files the tree names. A file the saved
+        tree stops naming, or an upload no save took, is deleted a day later, on a later save.
       tags: [Organizations]
       security: [{ ApiKeyAuth: [] }]
       parameters:
@@ -3355,6 +3488,104 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: The tree is not valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orgs/{organizationId}/services/documents:
+    post:
+      summary: Upload the Markdown file of a consumption term (beta)
+      description: |
+        Stores a Markdown file for a consumption term of a service, before the tree that names
+        it is saved (`PUT /orgs/{organizationId}/services`, with the returned `id` as the term's
+        `documentId`). Editing the tree never sends file contents. The text is kept in its own
+        document (`markdownDocuments`), never inline in the tree.
+
+        **Authentication**: User token
+
+        **Permission**: OWNER or ADMIN of the organization. Requires beta features.
+
+        **Validation**: `fileName` ends in `.md` or `.markdown` (at most 120 characters, no
+        slashes); `content` is text (no NUL characters, a leading byte order mark is dropped) of
+        1 byte to 256 KB in UTF-8. At most 50 uploads of an organization may wait for a save
+        (409 past that).
+      tags: [Organizations]
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkdownUpload'
+      responses:
+        '201':
+          description: The stored file, without its text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownDocumentSummary'
+        '401': { description: Authentication required }
+        '403':
+          description: Not an OWNER or ADMIN of the organization, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Too many uploads wait for the services to be saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The file is not Markdown text, or is too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orgs/{organizationId}/services/documents/{documentId}:
+    get:
+      summary: Read the Markdown file of a consumption term (beta)
+      description: |
+        Returns the text of a consumption term's file, to render it. Read like the tree
+        (`GET /orgs/{organizationId}/services`): members, or any beta user when `servicesPublic`
+        is true. Members and visitors only read the files the saved tree names; OWNER and ADMIN
+        also read the files of a draft they are editing. Clients render it as Markdown without
+        raw HTML.
+
+        **Authentication**: User token
+
+        **Permission**: as `GET /orgs/{organizationId}/services`. Requires beta features.
+      tags: [Organizations]
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{24}$'
+      responses:
+        '200':
+          description: The file with its text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkdownDocument'
+        '401': { description: Authentication required }
+        '403':
+          description: Services are not public and the caller is not a member, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such file in the organization, or one the saved tree does not name (for members)
           content:
             application/json:
               schema:
@@ -3923,9 +4154,11 @@ paths:
         **Authentication**: Public
 
         **Permission**:
-        - UNAUTHENTICATED: can only see PUBLIC pricings.
-        - USER: can only see PUBLIC pricings.
-        - ADMIN: can see any pricing (PUBLIC or PRIVATE).
+        - UNAUTHENTICATED and USER: can only see PUBLIC pricings that are listed. Unlisted pricings
+          (`unlisted: true`) never show here, not even to their owners, who find them in their
+          organization's listing (`GET /pricings/{organizationId}`), its collections and
+          `GET /users/me/pricings`.
+        - ADMIN (with a token, never an API key): can see any pricing (PUBLIC, unlisted or PRIVATE).
 
       tags:
         - Pricings
@@ -4063,13 +4296,13 @@ paths:
         **Authentication**: Public
 
         **Permission**:
-        - UNAUTHENTICATED: can only see PUBLIC pricings in the organization.
-        - USER (not a member of the org): can only see PUBLIC pricings.
-        - MEMBER: can see PUBLIC pricings, plus PRIVATE pricings for which they have
-          an explicit `GET` permission (either directly on the pricing or via a collection
-          they have `GET` access to).
-        - OWNER / ADMIN of the org: can see all pricings (PUBLIC and PRIVATE).
-        - Global ADMIN: can see all pricings (PUBLIC and PRIVATE) in any organization.
+        - UNAUTHENTICATED: can only see PUBLIC pricings in the organization that are listed.
+        - USER (not a member of the org): can only see PUBLIC pricings that are listed.
+        - MEMBER: can see PUBLIC pricings that are listed, plus PRIVATE and unlisted
+          (`unlisted: true`) pricings for which they have an explicit `GET` permission
+          (either directly on the pricing or via a collection they have `GET` access to).
+        - OWNER / ADMIN of the org: can see all pricings (PUBLIC, unlisted and PRIVATE).
+        - Global ADMIN: can see all pricings (PUBLIC, unlisted and PRIVATE) in any organization.
 
       tags:
         - Pricings
@@ -4163,6 +4396,16 @@ paths:
                   type: boolean
                   default: false
                   description: Whether the pricing should be private
+                unlisted:
+                  type: string
+                  enum: ['true', 'false']
+                  default: 'false'
+                  description: |
+                    Whether the pricing is left out of listings (search, its organization and its
+                    collections) for who may not read its private versions, while anyone with its
+                    URL still reads its public versions. Only read when the upload creates a pricing:
+                    a new version of an existing pricing always takes that pricing's value. Any other
+                    value is refused with `422`.
                 collectionId:
                   type: string
                   description: |
@@ -4218,13 +4461,9 @@ paths:
         with some public and some private versions is returned with only its public versions to
         anyone who cannot see private ones. It is `404` only when none of its versions is visible.
 
-        A pricing in a private collection the caller may not see is returned as if it were in no
-        collection: `collection` is `{ id: null }`, `_collectionId` and `collectionName` are `null`,
-        the `yaml` of each public version links the permanent route
-        `/public/pricings/{pricingId}/versions/{versionId}/yaml` (the stored file path may contain the
-        collection's folder; this also applies to any public version whose file lies in the folder of
-        such a collection), a fork does not name a source collection the caller may not see, and the
-        `collection`/`collectionId` query filters never match it.
+        Access is checked in order: organization, collection, then pricing version. A private
+        organization or collection the caller cannot read makes its pricings unavailable, even
+        when a version is public or the caller has an individual pricing permission.
 
         **Authentication**: Public
 
@@ -4467,16 +4706,17 @@ paths:
                 private:
                   type: boolean
                   default: false
-                  description: Whether the pricing version should be private
+                  description: |
+                    Whether the pricing version should be private. The version takes its pricing's
+                    `unlisted` (whether it is listed); this route never changes it.
                 createdAt:
                   type: string
                   format: date-time
                   description: |
                     Optional release timestamp of the version (ISO 8601, not in the future).
-                    Defaults to the `createdAt` date of the uploaded YAML. This is release metadata.
-                    Versions are ordered by `addedAt`, the instant SPHERE received them,
-                    with the version ID as a deterministic tie-breaker. The server sets
-                    `addedAt` and no request can change it.
+                    Defaults to the `createdAt` date of the uploaded YAML. Versions are ordered
+                    by release timestamp, then by `addedAt` and version ID for exact ties.
+                    The server sets `addedAt` when it receives the version.
                 collectionId:
                   type: string
                   description: Optional collection ID to associate this version with
@@ -4793,6 +5033,123 @@ paths:
           description: The pricing does not exist, or the caller may not read it
         default:
           description: Unexpected error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /pricing-datasheets/{organizationId}/{pricingSlug}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PricingSlug'
+      - name: collection
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Collection slug selecting the pricing when the same slug exists in multiple collections. A hidden collection answers 404.
+    get:
+      summary: Get the datasheet of a pricing (beta)
+      description: |
+        The datasheet of an API product: a Markdown document about the API behind the pricing
+        (e.g. its capacity curves). A pricing has at most one, kept by its identity (`pricingId`),
+        so it outlives new versions, renames and collection moves, and goes with the pricing when
+        its last version is deleted. The web app offers it for pricings whose version shown says
+        `custom.type: api-product`.
+
+        **Read rule**: whoever may read the pricing (`GET /pricings/{organizationId}/{pricingSlug}`):
+        when every version is private, only who may read private versions (OWNER/ADMIN of the
+        organization, a global ADMIN with a token, or GET on the pricing or its collection, with
+        API keys limited by their scope). Anyone else gets 404.
+
+        **Authentication**: User token. Requires beta features.
+      tags: [Pricings]
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        '200':
+          description: The datasheet (null when there is none) and whether the caller may change it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingDatasheetView'
+        '401': { description: Authentication required }
+        '403':
+          description: Beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The pricing does not exist, or the caller may not read it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      summary: Upload or replace the datasheet of a pricing (beta)
+      description: |
+        Stores a Markdown file as the pricing's datasheet, replacing the one it had.
+
+        **Permission**: PUT on the pricing, as for any other edit (`PermissionService.checkPricingPut`):
+        OWNER/ADMIN, an explicit PUT on the pricing, or the PUT of its collection; never a VIEW
+        API key. Requires beta features.
+
+        **Validation**: as `POST /orgs/{organizationId}/services/documents` (a `.md` or
+        `.markdown` name and at most 256 KB of text), and some version of the pricing must say
+        `custom.type: api-product` in its YAML (422 otherwise).
+      tags: [Pricings]
+      security: [{ ApiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkdownUpload'
+      responses:
+        '200':
+          description: The saved datasheet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingDatasheetView'
+        '401': { description: Authentication required }
+        '403':
+          description: No PUT on the pricing, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The pricing does not exist, or the caller may not read it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: The file is not Markdown text, is too large, or the pricing is not an api-product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Remove the datasheet of a pricing (beta)
+      description: |
+        Removes the datasheet; its versions stay as they are. Answers 204 also when there was none.
+
+        **Permission**: PUT on the pricing, as for `PUT`. Requires beta features.
+      tags: [Pricings]
+      security: [{ ApiKeyAuth: [] }]
+      responses:
+        '204': { description: Removed }
+        '401': { description: Authentication required }
+        '403':
+          description: No PUT on the pricing, or beta features are off
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The pricing does not exist, or the caller may not read it
           content:
             application/json:
               schema:
@@ -5753,13 +6110,16 @@ paths:
                     $ref: '#/components/schemas/PricingCollection'
                   pricingsWithErrors:
                     type: array
+                    description: The YAML files of the ZIP that could not be added, with why.
                     items:
                       type: object
                       properties:
-                        pricingName:
+                        name:
                           type: string
+                          description: The file, as `<folder>/<file>` inside the ZIP.
                         error:
                           type: string
+                          description: Why it could not be added (the parser's or SPHERE's message).
         '403':
           description: Insufficient permissions
         '404':
@@ -5947,6 +6307,9 @@ paths:
       summary: Download collection.
       description: |
         Downloads a given collection as a zip file containing the text plain YAMLs of the pricings in the collection.
+        Private versions and unlisted pricings (`unlisted: true`) are only included for who may read their
+        private versions (OWNER/ADMIN of the organization, GET on the pricing or on the collection); anyone
+        else gets the public versions of the listed pricings, as the collection lists them.
 
         **Authentication**: Public
 
@@ -7319,6 +7682,355 @@ paths:
         '503':
           $ref: '#/components/responses/PublicSyncTemporarilyUnavailable'
 
+  /pricing-anonymous-links:
+    get:
+      operationId: listPricingAnonymousLinks
+      summary: List the anonymous links of a pricing
+      description: |
+        The anonymous links of a pricing, newest first, with their tokens, so its editors can copy
+        them again. `active` is false while the version a link shows is private: the link then
+        answers like a missing one, and answers again when the version stops being private.
+
+        **Authentication**: a user token or an API key (`MANAGEMENT` or `ALL`; a `VIEW` key gets 403).
+
+        **Permission**: PUT on the pricing (the PUT of its collection when it is in one), the same
+        as changing its visibility. A pricing whose versions are all private answers 404 to who
+        may not read them; any other pricing the caller may not edit answers 403.
+      tags:
+        - Anonymous Links
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: pricingId
+          in: query
+          required: true
+          description: The immutable id of the pricing (its `pricingId`).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The links of the pricing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingAnonymousLinkList'
+        '401':
+          description: No credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The caller may not edit the pricing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such pricing, or one the caller may not read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: createPricingAnonymousLink
+      summary: Create an anonymous link to one version or all visible versions
+      description: |
+        Creates a link that shows one version of a pricing, or all its visible versions when
+        `allVersions` is true (including future visible versions; private versions are excluded), at
+        `/a/{token}` in the web app and `GET /anonymous-pricings/{token}` here. The token is 32
+        random base64url characters (192 bits), never derived from an id. Creating a link does not
+        change the pricing, so its `ETag` stays the same.
+
+        A listed pricing can be found in search next to its organization, so a link to it hides
+        less: the web app warns before creating one and offers to make the pricing unlisted.
+
+        **Authentication** and **Permission**: as listing them. A private version is never shared
+        this way (409); a pricing has at most 20 links (409 past that: revoke one first).
+      tags:
+        - Anonymous Links
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - versionId
+              properties:
+                versionId:
+                  type: string
+                  description: The id of a visible version; fixes the version unless allVersions is true.
+                allVersions:
+                  type: boolean
+                  default: false
+                  description: Share all visible versions, including future ones; private versions are excluded.
+      responses:
+        '201':
+          description: The link created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingAnonymousLink'
+        '401':
+          description: No credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The caller may not edit the pricing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such version, or one the caller may not read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The version is private, or the pricing already has 20 links
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /pricing-anonymous-links/{linkId}:
+    delete:
+      operationId: revokePricingAnonymousLink
+      summary: Revoke an anonymous link
+      description: |
+        Deletes the link: its token then answers like one that never existed. A link the caller may
+        not manage answers 404, as one that does not exist.
+      tags:
+        - Anonymous Links
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: linkId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Revoked
+        '401':
+          description: No credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such link, or one the caller may not manage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /anonymous-pricings/{token}:
+    get:
+      operationId: getAnonymousPricing
+      summary: Read what an anonymous link shows
+      description: |
+        The selected version's label, release date, analytics and stored YAML. Links to all visible
+        versions also include `allVersions` and the visible versions' labels, dates and analytics.
+        The optional `version` query selects one of them; otherwise the newest visible version is shown.
+        Nothing names who published
+        it: no organization, collection, author, id, file path or origin of a fork.
+
+        **Authentication**: none. Credentials are dropped before authentication, so the answer is
+        the same for every caller (and is rate limited by address).
+
+        **Not available**: a malformed, unknown or revoked token, a version that is private,
+        deleted or in a deleted pricing, all answer the same `404`.
+      tags:
+        - Anonymous Links
+      security:
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/AnonymousToken'
+        - in: query
+          name: version
+          description: Version label to select on an all-versions link.
+          schema: { type: string }
+      responses:
+        '200':
+          description: What the link shows
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AnonymousCacheControl'
+            X-Robots-Tag:
+              $ref: '#/components/headers/AnonymousRobotsTag'
+            Referrer-Policy:
+              $ref: '#/components/headers/AnonymousReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnonymousPricing'
+        '404':
+          description: The link shows nothing
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AnonymousCacheControl'
+            X-Robots-Tag:
+              $ref: '#/components/headers/AnonymousRobotsTag'
+            Referrer-Policy:
+              $ref: '#/components/headers/AnonymousReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Link not available
+        '429':
+          description: Too many requests from this address. `Retry-After` says when to try again.
+          headers:
+            Retry-After:
+              description: Seconds until the limit resets
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The link could not be read right now; the same body as a link that shows nothing
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AnonymousCacheControl'
+            X-Robots-Tag:
+              $ref: '#/components/headers/AnonymousRobotsTag'
+            Referrer-Policy:
+              $ref: '#/components/headers/AnonymousReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Link not available
+  /anonymous-pricings/{token}/configuration-space:
+    get:
+      operationId: getAnonymousConfigurationSpace
+      summary: Explore the version shared by an anonymous link
+      description: Calculates configurations from the shared YAML only. Credentials are ignored; the link is checked again after calculation.
+      tags: [Anonymous Links]
+      security:
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/AnonymousToken'
+        - in: query
+          name: version
+          description: Version label to select on an all-versions link.
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 200 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Configurations and their total count
+          headers:
+            Cache-Control: { $ref: '#/components/headers/AnonymousCacheControl' }
+            X-Robots-Tag: { $ref: '#/components/headers/AnonymousRobotsTag' }
+            Referrer-Policy: { $ref: '#/components/headers/AnonymousReferrerPolicy' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configurationSpace, configurationSpaceSize]
+                properties:
+                  configurationSpace: { type: array, items: { type: object } }
+                  configurationSpaceSize: { type: integer }
+        '404':
+          description: The link shows nothing
+          headers:
+            Cache-Control: { $ref: '#/components/headers/AnonymousCacheControl' }
+            X-Robots-Tag: { $ref: '#/components/headers/AnonymousRobotsTag' }
+            Referrer-Policy: { $ref: '#/components/headers/AnonymousReferrerPolicy' }
+        '400':
+          description: Invalid pagination or the configuration space cannot be calculated
+  /anonymous-pricings/{token}/yaml:
+    get:
+      operationId: downloadAnonymousPricing
+      summary: Download the YAML an anonymous link shows
+      description: |
+        The bytes of the version's file as stored, named `pricing-<version label>.yml`. Same rules
+        and answers as `GET /anonymous-pricings/{token}`.
+      tags:
+        - Anonymous Links
+      security:
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/AnonymousToken'
+        - in: query
+          name: version
+          description: Version label to select on an all-versions link.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The YAML file
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AnonymousCacheControl'
+            X-Robots-Tag:
+              $ref: '#/components/headers/AnonymousRobotsTag'
+            Referrer-Policy:
+              $ref: '#/components/headers/AnonymousReferrerPolicy'
+            Content-Disposition:
+              description: '`attachment; filename="pricing-<version label>.yml"`'
+              schema:
+                type: string
+          content:
+            application/yaml:
+              schema:
+                type: string
+        '404':
+          description: The link shows nothing
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AnonymousCacheControl'
+            X-Robots-Tag:
+              $ref: '#/components/headers/AnonymousRobotsTag'
+            Referrer-Policy:
+              $ref: '#/components/headers/AnonymousReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many requests from this address. `Retry-After` says when to try again.
+          headers:
+            Retry-After:
+              description: Seconds until the limit resets
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The link could not be read right now; the same body as a link that shows nothing
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AnonymousCacheControl'
+            X-Robots-Tag:
+              $ref: '#/components/headers/AnonymousRobotsTag'
+            Referrer-Policy:
+              $ref: '#/components/headers/AnonymousReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Link not available
   /public/pricings/{pricingId}:
     get:
       operationId: getPublicPricingManifest
@@ -7341,9 +8053,8 @@ paths:
         only sees private versions where the user holds GET on the pricing or its collection),
         and a key scoped to another organization grants nothing.
 
-        **Versions**: sorted newest first by when SPHERE received each version (`addedAt`),
-        independently of its release date (`createdAt`), with the version ID as the last
-        tie-breaker; `latestVersionId` is the first of them,
+        **Versions**: sorted newest first by release timestamp (`createdAt`), then by when
+        SPHERE received the version (`addedAt`), then by version ID. `latestVersionId` is the first of them,
         so for an authorized caller it can be a private version. A deleted family is answered
         with 404; so is a family whose versions are all private, unless the caller may read
         them.
@@ -7606,8 +8317,8 @@ components:
                       format: date-time
                       nullable: true
                       description: |
-                        When SPHERE received the version, set by the server. Orders versions
-                        when their release dates differ too. Null for a source the caller may not read.
+                        When SPHERE received the version, set by the server. Breaks ties between
+                        identical release timestamps. Null for a source the caller may not read.
                     private:
                       type: boolean
                     forkedFrom:
@@ -8479,7 +9190,7 @@ components:
             Free fields of the service (e.g. `customers`), stored as given: any JSON values, at most 4000
             characters and 5 levels deep. Names start with a letter followed by letters, digits, `-` or `_`,
             and cannot be `id`, `parentId`, `name`, `description`, `kind`, `dependency`, `pricingIds`,
-            `pricings`, `services`, `attributes`, `interfaces` or `links`; nested keys cannot start with `$` or contain a dot.
+            `pricings`, `services`, `attributes`, `interfaces`, `consumptionTerms` or `links`; nested keys cannot start with `$` or contain a dot.
             Always returned, `{}` when there are none.
           example:
             customers: [Acme, Globex]
@@ -8491,6 +9202,15 @@ components:
             named ones first and free ones after, in their order.
           items:
             $ref: '#/components/schemas/ServiceInterface'
+        consumptionTerms:
+          type: array
+          maxItems: 20
+          description: >-
+            How the service's API is consumed (quotas, rate limits, capacity, fair use...): cards shown between
+            its pricings and its links. Returned with every field, named ones first and free ones after, in their
+            order; `[]` when there are none.
+          items:
+            $ref: '#/components/schemas/ServiceConsumptionTerm'
         links:
           type: array
           maxItems: 50
@@ -8576,6 +9296,109 @@ components:
         topic: Terms
         description: Which extra terms apply to Copilot, Actions or Packages?
 
+    ServiceConsumptionTerm:
+      type: object
+      required: [title, documentId]
+      additionalProperties: true
+      description: >-
+        A card about how the service's API is consumed. Its text lives in an uploaded Markdown file
+        (`POST /orgs/{organizationId}/services/documents`), named by `documentId`, never in the tree. Any field
+        besides the named ones is kept as given, with the same rules as the free fields of an interface; the
+        term takes at most 4000 characters as JSON.
+      properties:
+        type:
+          type: string
+          enum: [MARKDOWN]
+          default: MARKDOWN
+          description: The kind of term, sent in any case and stored in capitals. Only MARKDOWN so far.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 1000
+          description: What it covers; empty when not given.
+        documentId:
+          type: string
+          pattern: '^[0-9a-fA-F]{24}$'
+          description: The id of a Markdown file uploaded to the organization.
+        fileName:
+          type: string
+          readOnly: true
+          description: The name of the file, copied from it on save.
+        size:
+          type: integer
+          readOnly: true
+          description: Bytes of the file's text (UTF-8), copied from it on save.
+      example:
+        type: MARKDOWN
+        title: Rate limits
+        description: Requests per minute of each plan
+        documentId: 674b1c2f9e1d4a0012345678
+        fileName: rate-limits.md
+        size: 1834
+
+    MarkdownUpload:
+      type: object
+      required: [fileName, content]
+      properties:
+        fileName:
+          type: string
+          maxLength: 120
+          description: The name of the file, ending in .md or .markdown, without slashes.
+        content:
+          type: string
+          description: The text of the file, at most 256 KB in UTF-8, without NUL characters.
+      example:
+        fileName: capacity.md
+        content: "# Capacity\n\n| Users | p95 latency |\n| --- | --- |\n| 100 | 120 ms |\n"
+
+    MarkdownDocumentSummary:
+      type: object
+      required: [id, fileName, size, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        fileName: { type: string }
+        size:
+          type: integer
+          description: Bytes of the text (UTF-8)
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    MarkdownDocument:
+      allOf:
+        - $ref: '#/components/schemas/MarkdownDocumentSummary'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: string
+              description: The Markdown text, to render without raw HTML.
+
+    PricingDatasheetView:
+      type: object
+      required: [pricingId, datasheet, canEdit]
+      properties:
+        pricingId:
+          type: string
+          description: The pricing identity the datasheet belongs to.
+        datasheet:
+          nullable: true
+          description: Null while the pricing has none.
+          allOf:
+            - type: object
+              required: [fileName, content, size, createdAt, updatedAt]
+              properties:
+                fileName: { type: string }
+                content: { type: string }
+                size: { type: integer }
+                createdAt: { type: string, format: date-time }
+                updatedAt: { type: string, format: date-time }
+        canEdit:
+          type: boolean
+          description: Whether the caller may upload, replace or remove it (PUT on the pricing).
+
     ServiceTreeView:
       type: object
       required: [nodes, revision, pricings, canEdit]
@@ -8622,6 +9445,75 @@ components:
           type: string
       required:
         - error
+
+    PricingAnonymousLink:
+      type: object
+      properties:
+        id:
+          type: string
+        token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+          description: 32 random base64url characters; the link is `/a/{token}` in the web app.
+        versionId:
+          type: string
+        allVersions:
+          type: boolean
+          description: True when this link includes all visible versions.
+        version:
+          type: string
+          description: The label of the original version.
+        createdAt:
+          $ref: '#/components/schemas/Date'
+        active:
+          type: boolean
+          description: False while the version is private (the link answers 404 until it is not).
+      required: [id, token, versionId, version, createdAt, active]
+
+    PricingAnonymousLinkList:
+      type: object
+      properties:
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/PricingAnonymousLink'
+        limit:
+          type: integer
+          description: How many links a pricing may have.
+          example: 20
+      required: [links, limit]
+
+    AnonymousPricing:
+      type: object
+      additionalProperties: false
+      description: What an anonymous link shows. These are its only keys.
+      properties:
+        version:
+          type: string
+        createdAt:
+          $ref: '#/components/schemas/Date'
+        analytics:
+          type: object
+          description: Counts and prices of the version (only finite numbers).
+          additionalProperties:
+            type: number
+        yaml:
+          type: string
+          description: The text of the selected version's YAML file as stored, comments included.
+        allVersions:
+          type: boolean
+          description: Present and true for links sharing all visible versions.
+        versions:
+          type: array
+          description: Visible version labels, dates and analytics; no internal identifiers.
+          items:
+            type: object
+            properties:
+              version: { type: string }
+              createdAt: { $ref: '#/components/schemas/Date' }
+              analytics: { type: object, additionalProperties: { type: number } }
+            required: [version, createdAt, analytics]
+      required: [version, createdAt, analytics, yaml]
 
     PermanentLinkLocation:
       type: object
@@ -9138,6 +10030,18 @@ components:
           type: boolean
           description: Whether the pricing is private (only accessible to users with explicit permissions)
           default: false
+        unlisted:
+          type: boolean
+          default: false
+          description: |
+            Whether the pricing is left out of listings ("anyone with the link"). It is the pricing's,
+            not the version's: an unlisted pricing's public versions are read like any public version
+            by their URL (show, permanent links, YAML files, forks, follows), but it never shows in
+            the global search (`GET /pricings`) except to a global ADMIN with a token, and its
+            organization and its collections only list it to who may read its private versions:
+            OWNER/ADMIN of its organization (also inherited), members with GET on it or on its
+            collection and a global ADMIN with a token, with API keys within their scopes. `private`
+            keeps its meaning on every version.
         forkedFrom:
           type: object
           nullable: true
@@ -9287,7 +10191,7 @@ components:
           description: |
             When SPHERE received this version (created in the editor, uploaded, forked...),
             set by the server and never changed. Versions are listed newest first by
-            `addedAt`, then by their ID, independently of the release date (`createdAt`).
+            `createdAt`, then by `addedAt`, then by their ID.
           example: "2026-11-06T10:15:30.123Z"
         url:
           type: string
@@ -9564,6 +10468,15 @@ components:
         - createdAt
         - updatedAt
       properties:
+        visibility:
+          type: string
+          enum: [public, unlisted, private]
+          default: public
+          description: Public organizations are discoverable, unlisted organizations are accessible by direct link, and private organizations require membership.
+        servicesPublic:
+          type: boolean
+          default: false
+          description: Whether beta users outside the organization can read its services tree.
         id:
           type: string
           description: Unique MongoDB ObjectId identifier of the organization
@@ -10254,7 +11167,13 @@ components:
                 maxLength: 255
               private:
                 type: boolean
-                description: Visibility of every version of the pricing.
+                description: Visibility of every version of the pricing. It never changes `unlisted`.
+              unlisted:
+                type: boolean
+                description: |
+                  Whether the pricing is left out of listings for who may not read its private versions
+                  (see `Pricing.unlisted`). It changes every version and never their `private`; it takes
+                  the same permission as `private` and honours `If-Match` like any other change.
               url:
                 type: string
                 format: uri
@@ -10454,6 +11373,13 @@ components:
           schema:
             type: object
             properties:
+              visibility:
+                type: string
+                enum: [public, unlisted, private]
+                description: Organization visibility. Private organizations also restrict their collections and pricings.
+              servicesPublic:
+                type: boolean
+                description: Allow beta users outside the organization to read its services tree.
               displayName:
                 type: string
                 description: Updated human-readable name for the organization (max 255 chars)
@@ -10911,6 +11837,14 @@ components:
       schema:
         $ref: '#/components/schemas/ObjectId'
 
+    AnonymousToken:
+      name: token
+      in: path
+      required: true
+      description: The token of an anonymous link (32 base64url characters).
+      schema:
+        type: string
+
     PricingId:
       name: pricingId
       in: path
@@ -11151,7 +12085,7 @@ components:
 
     ExcludePricingsInCollection:
       name: excludePricingsInCollection
-      description: If set to "true", only pricings that are NOT in any collection will be returned. A pricing in a private collection the caller may not see counts as being in none. Cannot be used together with the `collection` parameter.
+      description: If set to "true", only pricings that are NOT in any collection will be returned. Pricings in inaccessible collections are never listed. Cannot be used together with the `collection` parameter.
       in: query
       required: false
       schema:
@@ -11197,6 +12131,16 @@ components:
         type: string
         example: "68050bd09890322c57842f6f"
 
+    MemberViewUserId:
+      name: userId
+      in: path
+      required: true
+      description: |
+        Who the organization is read as: `any` for any plain member (the MEMBER role and no
+        permission of their own), or the MongoDB ObjectId of someone who belongs to it.
+      schema:
+        type: string
+        example: any
     UserId:
       name: userId
       in: path
@@ -11232,6 +12176,21 @@ components:
         example: "a1b2c3d4e5"
 
   headers:
+    AnonymousCacheControl:
+      description: What an anonymous link shows is never stored.
+      schema:
+        type: string
+        enum: ['no-store']
+    AnonymousRobotsTag:
+      description: Search engines do not index what an anonymous link shows.
+      schema:
+        type: string
+        enum: ['noindex, nofollow']
+    AnonymousReferrerPolicy:
+      description: No Referer carries the token away.
+      schema:
+        type: string
+        enum: ['no-referrer']
     PublicSyncETag:
       description: Strong validator, the SHA-256 (hex, quoted) of the response body.
       schema:

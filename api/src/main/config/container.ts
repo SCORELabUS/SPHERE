@@ -46,6 +46,11 @@ import ServiceTreeService from '../services/ServiceTreeService';
 import PricingPullRequestRepository from '../repositories/mongoose/PricingPullRequestRepository';
 import PricingPullRequestService from '../services/PricingPullRequestService';
 import PricingPullRequestNotifier from '../services/PricingPullRequestNotifier';
+import OrganizationMemberViewService from '../services/OrganizationMemberViewService';
+import PricingAnonymousLinkRepository from '../repositories/mongoose/PricingAnonymousLinkRepository';
+import PricingAnonymousLinkService from '../services/PricingAnonymousLinkService';
+import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumentRepository';
+import PricingDatasheetService from '../services/PricingDatasheetService';
 
 dotenv.config();
 
@@ -77,6 +82,10 @@ function initContainer(databaseType: string): AwilixContainer {
     oidcService: asClass(OidcService).singleton(),
     serviceTreeRepository: asValue(new ServiceTreeRepository()),
     serviceTreeService: asClass(ServiceTreeService).singleton(),
+    pricingAnonymousLinkRepository: asValue(new PricingAnonymousLinkRepository()),
+    pricingAnonymousLinkService: asClass(PricingAnonymousLinkService).singleton(),
+    markdownDocumentRepository: asValue(new MarkdownDocumentRepository()),
+    pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),
@@ -96,6 +105,7 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingCollectionService: asClass(PricingCollectionService).singleton(),
     cacheService: asClass(CacheService).singleton(),
     organizationService: asClass(OrganizationService).singleton(),
+    organizationMemberViewService: asClass(OrganizationMemberViewService).singleton(),
     permissionService: asClass(PermissionService).singleton(),
     userSettingsService: asClass(UserSettingsService).singleton(),
     notificationService: asClass(NotificationService).singleton(),

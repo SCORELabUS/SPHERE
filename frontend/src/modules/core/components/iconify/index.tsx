@@ -42,6 +42,8 @@ import {
   MdDelete,
   MdVpnKey,
   MdOutlineRemoveRedEye,
+  MdOutlineVisibilityOff,
+  MdOutlinePublic,
   MdOutlineShield,
   MdNorthWest,
   MdMailOutline,
@@ -60,8 +62,11 @@ import {
   MdDataObject,
   MdMoreHoriz,
   MdDevices,
+  MdOutlineDescription,
+  MdOutlineUploadFile,
+  MdOutlineFileDownload,
 } from 'react-icons/md';
-import { TbBinaryTree2, TbCurrencyDollar } from 'react-icons/tb';
+import { TbBinaryTree2, TbCurrencyDollar, TbMarkdown } from 'react-icons/tb';
 import { FaCrown, FaMicrosoft, FaShareAlt, FaWhatsapp } from 'react-icons/fa';
 import { FiGitPullRequest } from 'react-icons/fi';
 import { IconType } from 'react-icons';
@@ -120,6 +125,8 @@ const iconMap: Record<string, IconType> = {
   'mdi:view-dashboard-outline': MdOutlineDashboard,
   'mdi:key': MdVpnKey,
   'mdi:eye-outline': MdOutlineRemoveRedEye,
+  'mdi:eye-off-outline': MdOutlineVisibilityOff,
+  'mdi:earth': MdOutlinePublic,
   'mdi:shield-account-outline': MdOutlineShield,
   'mdi:arrow-up': MdArrowUpward,
   'mdi:arrow-down': MdArrowDownward,
@@ -142,6 +149,10 @@ const iconMap: Record<string, IconType> = {
   'tabler:binary-tree-2-right': ThreeIntoOne,
   'mdi:open-in-new': MdOpenInNew,
   'mdi:source-pull': FiGitPullRequest,
+  'mdi:file-document-outline': MdOutlineDescription,
+  'mdi:file-upload-outline': MdOutlineUploadFile,
+  'mdi:download': MdOutlineFileDownload,
+  'mdi:language-markdown-outline': TbMarkdown,
 };
 
 type IconifyProps = {

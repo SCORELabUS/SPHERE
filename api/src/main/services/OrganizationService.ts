@@ -24,6 +24,7 @@ import { isSelectableAvatarPath } from '../config/defaultAvatars';
 import { generateSlug } from '../utils/slug-manager';
 import { OrganizationIndexByUserOptions } from '../types/services/Organization';
 import ServiceTreeRepository from '../repositories/mongoose/ServiceTreeRepository';
+import { assertOrganizationReadable } from '../policies/organizationVisibility';
 
 /** Default colours for an organization that has never picked any. */
 const DEFAULT_AVATAR_BG_COLOR = '#023e8a';
@@ -122,10 +123,20 @@ class OrganizationService {
     return role;
   }
 
-  async show(id: string) {
-    const organization = await this.organizationRepository.findById(id);
+  async show(id: string, user?: LeanUser) {
+    await assertOrganizationReadable(id, user);
+    const organization: any = await this.organizationRepository.findById(id);
     if (!organization) {
       throw new Error('NOT FOUND: Organization not found');
+    }
+    if (organization.subOrganizations?.length) {
+      const permissionService = container.resolve<any>('permissionService');
+      const visible = await Promise.all(organization.subOrganizations.map(async (child: any) => {
+        if (!child.visibility || child.visibility === 'public') return child;
+        const access = await permissionService.actingAccess(user, String(child.id ?? child._id));
+        return access.reachable && (access.role || access.isGlobalAdmin) ? child : null;
+      }));
+      organization.subOrganizations = visible.filter(Boolean);
     }
     processFileUris(organization, ['avatar']);
     return organization;
@@ -140,7 +151,28 @@ class OrganizationService {
    * costs a request per node, several times over, so it is answered here in two
    * queries: one for the branch, one for the caller's memberships.
    */
-  async getHierarchy(organizationId: string, user?: { id: string; role?: string }) {
+  async getHierarchy(organizationId: string, user?: { id: string; role?: string; apiKey?: unknown }) {
+    // A platform administrator answers for every organization, so there is no
+    // point asking which ones they belong to. A visitor belongs to none.
+    return this.hierarchyFor(organizationId, () =>
+      !user
+        ? Promise.resolve(new Map<string, OrgRole>())
+        : user.role === 'ADMIN' && !user.apiKey
+          ? Promise.resolve(null)
+          : this.organizationMembershipRepository.findRolesByUserId(user.id),
+      user
+    );
+  }
+
+  /** The branch marked as it is for any plain member of the organization: a member of it, and of nothing else. */
+  async getHierarchyAsPlainMember(organizationId: string) {
+    return this.hierarchyFor(organizationId, () =>
+      Promise.resolve(new Map<string, OrgRole>([[organizationId, 'MEMBER']]))
+    );
+  }
+
+  /** The branch of the organization, each node marked open when `roles` (null: all of them) reach it. */
+  private async hierarchyFor(organizationId: string, rolesOf: () => Promise<Map<string, OrgRole> | null>, user?: { id: string; role?: string; apiKey?: unknown }) {
     const organization: any = await this.organizationRepository.findById(organizationId);
     if (!organization) {
       throw new Error('NOT FOUND: Organization not found');
@@ -149,16 +181,7 @@ class OrganizationService {
     const ancestors = (organization.ancestors ?? []).map((id: any) => id.toString());
     const rootId = ancestors[0] ?? organizationId;
 
-    const [branch, roles] = await Promise.all([
-      this.organizationRepository.findBranch(rootId),
-      // A platform administrator answers for every organization, so there is no
-      // point asking which ones they belong to. A visitor belongs to none.
-      !user
-        ? Promise.resolve(new Map<string, OrgRole>())
-        : user.role === 'ADMIN'
-          ? Promise.resolve(null)
-          : this.organizationMembershipRepository.findRolesByUserId(user.id),
-    ]);
+    const [branch, roles] = await Promise.all([this.organizationRepository.findBranch(rootId), rolesOf()]);
 
     // Management cascades down the tree, so a node is open to the caller when
     // they hold it directly or manage anything above it.
@@ -175,10 +198,17 @@ class OrganizationService {
       });
     };
 
-    return branch.map((node: any) => {
+    const keyAccess = user?.apiKey
+      ? new Map(await Promise.all(branch.map(async (node: any) => {
+          const access = await container.resolve<any>('permissionService').actingAccess(user, node.id);
+          return [node.id, access.reachable && Boolean(access.role || access.isGlobalAdmin)] as const;
+        })))
+      : null;
+    const mayOpen = (node: any) => keyAccess ? keyAccess.get(node.id) === true : canOpen(node);
+    return branch.filter((node: any) => node.id === organizationId || node.visibility === 'public' || mayOpen(node)).map((node: any) => {
       processFileUris(node, ['avatar']);
       const { ancestors: _ancestors, ...rest } = node;
-      return { ...rest, hasAccess: canOpen(node) };
+      return { ...rest, hasAccess: mayOpen(node) };
     });
   }
 

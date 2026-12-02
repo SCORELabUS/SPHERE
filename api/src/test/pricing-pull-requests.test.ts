@@ -517,13 +517,15 @@ describe('Pricing pull requests', () => {
 
   /**
    * P, owned by a new user: v1 and v2 public, then v3 private, the newest, with
-   * a label, a date and content found nowhere else (`markers`).
+   * a label, a date and content found nowhere else (`markers`). Versions are
+   * ordered by release date, so v1 and v2 are released before v3's date; what is
+   * published or merged later today is newer than all three.
    */
   async function pricingWithPrivateLatest() {
     const { user: owner, organizationId } = await createAndLoginUser('USER');
     const name = `pr_${randomSuffix()}`;
-    const v1 = await publish(owner.token, organizationId, { name, version: '1.0.0' });
-    const v2 = await publish(owner.token, organizationId, { name, slug: v1.slug, version: '2.0.0', change: V2 });
+    const v1 = await publish(owner.token, organizationId, { name, version: '1.0.0', createdAt: '2011-01-01' });
+    const v2 = await publish(owner.token, organizationId, { name, slug: v1.slug, version: '2.0.0', change: V2, createdAt: '2011-06-01' });
     const v3Label = `3.0.0-hidden-${randomSuffix()}`;
     const v3 = await publish(owner.token, organizationId, {
       name, slug: v1.slug, version: v3Label, isPrivate: true, createdAt: V3_CREATED_AT, change: both(V2, V3_ONLY),
@@ -849,7 +851,7 @@ describe('Pricing pull requests', () => {
   });
 
   describe('Which version is the latest public one', { timeout: 30000 }, () => {
-    it('Is the one SPHERE received last (addedAt), whatever its createdAt, then the one inserted last (CA-5, CA-6).', async () => {
+    it('Is the newest release (createdAt), then the one SPHERE received last (addedAt), then the one inserted last (CA-5, CA-6).', async () => {
       const { user: owner, organizationId } = await createAndLoginUser('USER');
       const name = `pr_${randomSuffix()}`;
       const older = await publish(owner.token, organizationId, { name, version: '1.0.0' });
@@ -860,13 +862,14 @@ describe('Pricing pull requests', () => {
       const latest = async () => (await list(owner.token, older.pricingId)).body.proposals.latest.id;
       const day = (n: number) => new Date(Date.UTC(2024, 0, n));
 
+      // createdAt: the newest release, whenever SPHERE received it.
+      await set(older, { createdAt: day(9), addedAt: day(4) });
+      await set(newer, { createdAt: day(1), addedAt: day(5) });
+      expect(await latest()).toBe(older.id);
+
       // addedAt: createdAt tie, and the greater _id was received first.
       await set(older, { createdAt: day(1), addedAt: day(5) });
       await set(newer, { createdAt: day(1), addedAt: day(4) });
-      expect(await latest()).toBe(older.id);
-
-      // addedAt also wins over a createdAt that orders the other way.
-      await set(newer, { createdAt: day(9) });
       expect(await latest()).toBe(older.id);
 
       // _id: createdAt and addedAt tie.

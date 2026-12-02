@@ -7,21 +7,30 @@ import SlugPreview from '../../../core/components/slug-preview';
 import BlockAlert from '../../../core/components/block-alert';
 import { usePricingsApi } from '../../api/pricingsApi';
 import { useRouter } from '../../../core/hooks/useRouter';
-import { retrievePricingFromYaml } from 'pricing4ts';
 import customAlert from '../../../core/utils/custom-alert';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { pricingUploadChecks, runPricingUpload } from '../../../core/utils/upload-checklist-run';
 import { Organization, useOrganizationsApi } from '../../../organization/api/organizationsApi';
 import { useAuth } from '../../../auth/hooks/useAuth';
+import {
+  PRICING_VISIBILITY_CHOICES,
+  PRICING_VISIBILITY_DESCRIPTIONS,
+  visibilityFormFields,
+  type PricingVisibilityChoice,
+} from '../../../core/utils/pricing-visibility';
 
 export default function CreatePricingForm() {
   const [pricingName, setPricingName] = useState('');
   const [useYamlName, setUseYamlName] = useState(false);
-  const [visibility, setVisibility] = useState('Public');
+  const [visibility, setVisibility] = useState<PricingVisibilityChoice>('Public');
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [canCreate, setCanCreate] = useState(true);
   const [dismissedPermissionError, setDismissedPermissionError] = useState(false);
 
   const { createPricing } = usePricingsApi();
+  const checklist = useUploadChecklist();
   const { getOrgPermissions } = useOrganizationsApi();
   const { authUser } = useAuth();
   const router = useRouter();
@@ -66,9 +75,15 @@ export default function CreatePricingForm() {
       return;
     }
 
-    file.text().then(text => {
-      try {
-        const uploadedPricing = retrievePricingFromYaml(text);
+    const organizationId = selectedOrg.id;
+    const run = checklist.begin({
+      title: 'Uploading your pricing',
+      subject: file.name,
+      checks: pricingUploadChecks({ readsFile: true }),
+    });
+    void runPricingUpload(run, {
+      file,
+      upload: uploadedPricing => {
         setErrors([]);
         const formData = new FormData();
         if (!useYamlName && pricingName.trim()) {
@@ -77,15 +92,20 @@ export default function CreatePricingForm() {
         formData.append('saasName', uploadedPricing.saasName);
         formData.append('version', uploadedPricing.version);
         formData.append('yaml', file);
-        formData.append('private', visibility === 'Private' ? 'true' : 'false');
-        createPricing(formData, selectedOrg.id, setErrors).then(() => {
-          router.push('/');
-        }).catch((error) => {
-          console.error('Error creating pricing:', error);
-        });
-      } catch (e) {
-        setErrors([(e as Error).message]);
-      }
+        const fields = visibilityFormFields(visibility);
+        formData.append('private', fields.private);
+        formData.append('unlisted', fields.unlisted);
+        return createPricing(formData, organizationId, setErrors);
+      },
+      success: (_created, uploadedPricing) => ({
+        summary: `${uploadedPricing.saasName} ${uploadedPricing.version} is published.`,
+        done: { label: 'Continue', onDone: () => router.push('/') },
+      }),
+    }).then(outcome => {
+      if (outcome.ok) return;
+      // The same errors the form always listed: the parser's, or SPHERE's (set by createPricing).
+      if (outcome.stage === 'file') setErrors([outcome.error]);
+      if (outcome.stage === 'sphere') console.error('Error creating pricing:', outcome.cause);
     });
   };
 
@@ -152,7 +172,12 @@ export default function CreatePricingForm() {
         </BlockAlert>
       )}
 
-      <VisibilityOptions value={visibility} onChange={setVisibility} />
+      <VisibilityOptions
+        value={visibility}
+        onChange={value => setVisibility(value as PricingVisibilityChoice)}
+        options={PRICING_VISIBILITY_CHOICES}
+        descriptions={PRICING_VISIBILITY_DESCRIPTIONS}
+      />
 
       <FileUpload
         onSubmit={handleSubmit}
@@ -172,6 +197,7 @@ export default function CreatePricingForm() {
       )}
 
       <div className="h-12" />
+      <UploadChecklistModal checklist={checklist} />
     </form>
   );
 }

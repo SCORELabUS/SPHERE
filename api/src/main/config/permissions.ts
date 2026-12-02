@@ -168,6 +168,15 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     isPublic: true,
   },
 
+  // The datasheet of a pricing (beta, so it needs a signed-in user with beta features).
+  // PricingDatasheetService reads it with the pricing's visibility rule and writes it
+  // with PUT on the pricing; this only requires login.
+  {
+    path: '/pricing-datasheets/*/*',
+    methods: ['GET', 'PUT', 'DELETE'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // Following a pricing to be notified of new versions. PricingFollowService applies the
   // pricing's visibility rule; this only requires login.
   {
@@ -186,6 +195,26 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   {
     path: '/pricing-pull-requests/**',
     methods: ['GET', 'POST', 'PUT'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
+  // What an anonymous link shows, to anyone (its credentials are dropped before
+  // authentication). PricingAnonymousLinkService answers alike for every token
+  // that shows nothing.
+  { path: '/anonymous-pricings/*', methods: ['GET'], isPublic: true },
+  { path: '/anonymous-pricings/*/configuration-space', methods: ['GET'], isPublic: true },
+  { path: '/anonymous-pricings/*/yaml', methods: ['GET'], isPublic: true },
+
+  // Managing the anonymous links of a pricing. PricingAnonymousLinkService checks
+  // that the caller may edit the pricing; this only requires login.
+  {
+    path: '/pricing-anonymous-links',
+    methods: ['GET', 'POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/pricing-anonymous-links/*',
+    methods: ['DELETE'],
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
@@ -312,12 +341,32 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   {
     path: '/orgs/*/services',
     methods: ['GET'],
-    allowedUserRoles: ['ADMIN', 'USER'],
-    allowedOrganizationRoles: ['OWNER', 'ADMIN', 'MEMBER'],
+    isPublic: true,
   },
   {
     path: '/orgs/*/services',
     methods: ['PUT'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+    allowedOrganizationRoles: ['OWNER', 'ADMIN'],
+  },
+  // The Markdown files of consumption terms: read like the tree (ServiceTreeService
+  // shows members only the files the saved tree names), uploaded by OWNER/ADMIN.
+  {
+    path: '/orgs/*/services/documents/*',
+    methods: ['GET'],
+    isPublic: true,
+  },
+  {
+    path: '/orgs/*/services/documents',
+    methods: ['POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+    allowedOrganizationRoles: ['OWNER', 'ADMIN'],
+  },
+  // Reading the organization as one of its members is for its owners and admins
+  // (the service also checks it, and that the one looked at is a member).
+  {
+    path: '/orgs/*/member-views/**',
+    methods: ['GET'],
     allowedUserRoles: ['ADMIN', 'USER'],
     allowedOrganizationRoles: ['OWNER', 'ADMIN'],
   },

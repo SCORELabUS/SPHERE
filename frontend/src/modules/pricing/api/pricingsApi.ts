@@ -20,6 +20,20 @@ export function ifMatchHeader(etag?: string | null): Record<string, string> {
   return etag ? { 'If-Match': etag } : {};
 }
 
+/**
+ * The body of an upload's answer. A refused upload throws its error with the
+ * HTTP status, so the upload checklist can tell which of SPHERE's checks failed.
+ */
+async function readUploadAnswer(response: Response) {
+  const parsedResponse = await response.json().catch((error: Error) => {
+    throw Object.assign(error, { status: response.status });
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error(parsedResponse.error), { status: response.status });
+  }
+  return parsedResponse;
+}
+
 /** The body of a successful change, with the pricing's new ETag; the error of a failed one. */
 async function readPricingChange(response: Response) {
   const body = await response.json().catch(() => ({}));
@@ -193,25 +207,13 @@ export function usePricingsApi() {
 
     const queryString = params.toString(); 
     
-    return fetchWithInterceptor(
+    const response = await fetchWithInterceptor(
       `${PRICINGS_BASE_PATH}/${organizationId}/${pricingSlug}/${pricingVersion}${queryString ? `?${queryString}` : ''}`,
-      {
-        method: 'GET',
-        headers: basicHeaders,
-      }
-    )
-      .then(response => response.json())
-      .then(data => {
-        if (data.error) {
-          return Promise.reject({message: data.error});
-        } else {
-          return data;
-        }
-      })
-      .catch(async error => {
-        const body = await (error as Response).json().catch(() => ({}));
-        return Promise.reject({message: body.error});
-      });
+      { method: 'GET', headers: basicHeaders }
+    );
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || 'Could not load configuration space');
+    return data;
   }, [fetchWithInterceptor, basicHeaders]);
 
   const createPricing = useCallback(async (formData: FormData, organizationId: string, setErrors: (errors: string[]) => void = () => {}) => {
@@ -222,15 +224,7 @@ export function usePricingsApi() {
       },
       body: formData,
     })
-      .then(async response => {
-        const parsedResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(parsedResponse.error);
-        }
-
-        return parsedResponse;
-      })
+      .then(readUploadAnswer)
       .catch((error: Error) => {
         setErrors([error.message]);
         throw error;
@@ -244,16 +238,7 @@ export function usePricingsApi() {
         Authorization: `Bearer ${token}`,
       },
       body: formData,
-    })
-      .then(async response => {
-        const parsedResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(parsedResponse.error);
-        }
-
-        return parsedResponse;
-      });
+    }).then(readUploadAnswer);
   }, [fetchWithInterceptor, token]);
 
   const addPricingToCollection = useCallback(async (organizationId: string, pricingSlug: string, collectionSlug: string) => {

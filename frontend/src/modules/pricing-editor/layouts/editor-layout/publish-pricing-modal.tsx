@@ -6,6 +6,7 @@ import {
   FiFilePlus,
   FiGitPullRequest,
   FiGlobe,
+  FiLink,
   FiLock,
   FiSearch,
   FiUploadCloud,
@@ -25,6 +26,10 @@ import { useEditorValue } from '../../hooks/useEditorValue';
 import { stampVersionMetadata, toDatetimeLocalValue } from '../../utils/publish-metadata';
 import type { EditorSourcePricing } from '../../contexts/editorValueContext';
 import type { ProposalBase, ProposalTarget } from './propose-changes-modal';
+import { visibilityFormFields } from '../../../core/utils/pricing-visibility';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { pricingUploadChecks, runPricingUpload } from '../../../core/utils/upload-checklist-run';
 
 interface PublishPricingModalProps {
   yaml: string;
@@ -35,7 +40,22 @@ interface PublishPricingModalProps {
    */
   onPropose: (proposal: { target: ProposalTarget; base: ProposalBase | null }) => void;
 }
-type Visibility = 'Public' | 'Private';
+type Visibility = 'Public' | 'Unlisted' | 'Private';
+interface VisibilityChoice {
+  value: Visibility;
+  label: string;
+  description: string;
+  icon: typeof FiGlobe;
+}
+const PUBLIC_CHOICE: VisibilityChoice = { value: 'Public', label: 'Public', description: 'Visible in Explore', icon: FiGlobe };
+const UNLISTED_CHOICE: VisibilityChoice = { value: 'Unlisted', label: 'Unlisted', description: 'Anyone with the link', icon: FiLink };
+const PRIVATE_CHOICE: VisibilityChoice = { value: 'Private', label: 'Private', description: 'Organization only', icon: FiLock };
+/** A new pricing picks any of the three; a new version only whether it is private (the listing is its pricing's). */
+const NEW_PRICING_CHOICES = [PUBLIC_CHOICE, UNLISTED_CHOICE, PRIVATE_CHOICE];
+const versionChoices = (unlisted?: boolean): VisibilityChoice[] => [
+  unlisted ? { ...UNLISTED_CHOICE, value: 'Public' } : PUBLIC_CHOICE,
+  PRIVATE_CHOICE,
+];
 interface AccessiblePricing {
   id: string;
   name: string;
@@ -43,6 +63,8 @@ interface AccessiblePricing {
   version: string;
   createdAt: string;
   private: boolean;
+  /** Left out of listings for who may not read its private versions. */
+  unlisted?: boolean;
   organization: { id: string; name: string; displayName: string; avatar: string | null };
   collection: { id: string; name: string; slug: string } | null;
 }
@@ -73,6 +95,7 @@ export default function PublishPricingModal({ yaml, onClose, onPropose }: Publis
     getPricingBySlug,
     getPricingPermissions,
   } = usePricingsApi();
+  const checklist = useUploadChecklist();
   const { sourcePricing } = useEditorValue();
   const { getMyOrganizations } = useOrganizationsApi();
   const parsedPricing = useMemo(() => {
@@ -347,46 +370,73 @@ export default function PublishPricingModal({ yaml, onClose, onPropose }: Publis
     const publishedAt = releaseDate ?? new Date();
     const versionYaml =
       destination === 'version' ? stampVersionMetadata(yaml, trimmedVersionName, publishedAt) : yaml;
+    const fileName = `${parsedPricing.pricing.saasName || 'pricing'}.yaml`;
     const formData = new FormData();
-    formData.append(
-      'yaml',
-      new File([versionYaml], `${parsedPricing.pricing.saasName || 'pricing'}.yaml`, {
-        type: 'application/x-yaml',
-      })
-    );
+    formData.append('yaml', new File([versionYaml], fileName, { type: 'application/x-yaml' }));
+    const targetPricing = destination === 'version' ? selectedPricing : null;
+    const targetOrganization = selectedOrg;
+    const draft = parsedPricing.pricing;
+    const newPricingName = pricingName.trim();
+
+    // The draft is checked as it was when the button was enabled; SPHERE's
+    // checks come from its answer to the upload.
+    const run = checklist.begin({
+      title: targetPricing ? 'Publishing a new version' : 'Publishing to SPHERE',
+      subject: fileName,
+      checks: pricingUploadChecks({ readsFile: false }),
+    });
     try {
-      if (destination === 'version' && selectedPricing) {
-        // Multer needs the text fields before the file to place it, so the
-        // file is re-appended last.
-        const file = formData.get('yaml') as File;
-        formData.delete('yaml');
-        formData.append('private', versionVisibility === 'Private' ? 'true' : 'false');
-        formData.append('createdAt', publishedAt.toISOString());
-        formData.append('yaml', file);
-        await createPricingVersion(
-          formData,
-          selectedPricing.organization.id,
-          selectedPricing.slug,
-          trimmedVersionName
-        );
-        onClose();
-        router.push(`/pricings/${selectedPricing.organization.id}/${selectedPricing.slug}`);
-      } else if (selectedOrg) {
-        formData.append('name', pricingName.trim());
-        formData.append('saasName', parsedPricing.pricing.saasName);
-        formData.append('version', parsedPricing.pricing.version);
-        formData.append('private', visibility === 'Private' ? 'true' : 'false');
-        const createdPricing = await createPricing(formData, selectedOrg.id, publishErrors =>
-          setErrors(publishErrors.map(formatPublishError))
-        );
-        if (!createdPricing) return;
-        onClose();
-        router.push(`/pricings/${selectedOrg.id}/${createdPricing.slug}`);
+      const outcome = await runPricingUpload(run, {
+        text: yaml,
+        upload: async (): Promise<string | null> => {
+          if (targetPricing) {
+            // Multer needs the text fields before the file to place it, so the
+            // file is re-appended last.
+            const file = formData.get('yaml') as File;
+            formData.delete('yaml');
+            formData.append('private', versionVisibility === 'Private' ? 'true' : 'false');
+            formData.append('createdAt', publishedAt.toISOString());
+            formData.append('yaml', file);
+            await createPricingVersion(
+              formData,
+              targetPricing.organization.id,
+              targetPricing.slug,
+              trimmedVersionName
+            );
+            return `/pricings/${targetPricing.organization.id}/${targetPricing.slug}`;
+          }
+          if (!targetOrganization) return null;
+          formData.append('name', newPricingName);
+          formData.append('saasName', draft.saasName);
+          formData.append('version', draft.version);
+          const fields = visibilityFormFields(visibility);
+          formData.append('private', fields.private);
+          formData.append('unlisted', fields.unlisted);
+          const createdPricing = await createPricing(formData, targetOrganization.id, publishErrors =>
+            setErrors(publishErrors.map(formatPublishError))
+          );
+          return createdPricing ? `/pricings/${targetOrganization.id}/${createdPricing.slug}` : null;
+        },
+        success: path => ({
+          summary: targetPricing
+            ? `Version ${trimmedVersionName} was added to ${targetPricing.name}.`
+            : `${newPricingName} is published.`,
+          done: path
+            ? {
+                label: 'Open pricing',
+                onDone: () => {
+                  onClose();
+                  router.push(path);
+                },
+              }
+            : { label: 'Close' },
+        }),
+      });
+      if (!outcome.ok && outcome.stage === 'sphere') {
+        const message =
+          outcome.cause instanceof Error ? outcome.error : 'The pricing could not be published.';
+        setErrors(current => (current.length ? current : [formatPublishError(message)]));
       }
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'The pricing could not be published.';
-      setErrors(current => (current.length ? current : [formatPublishError(message)]));
     } finally {
       setIsPublishing(false);
     }
@@ -637,9 +687,10 @@ export default function PublishPricingModal({ yaml, onClose, onPropose }: Publis
                       <VisibilityPicker
                         value={versionVisibility}
                         onChange={setVersionVisibility}
+                        choices={versionChoices(selectedPricing.unlisted)}
                         hint={
                           (versionVisibility === 'Private') !== selectedPricing.private
-                            ? `This version will be ${versionVisibility.toLowerCase()}; the latest version of this pricing is ${selectedPricing.private ? 'private' : 'public'}.`
+                            ? `This version will be ${versionVisibility === 'Private' ? 'private' : selectedPricing.unlisted ? 'visible with the link' : 'public'}; the latest version of this pricing is ${selectedPricing.private ? 'private' : selectedPricing.unlisted ? 'visible with the link' : 'public'}.`
                             : undefined
                         }
                       />
@@ -731,6 +782,7 @@ export default function PublishPricingModal({ yaml, onClose, onPropose }: Publis
             )}
           </div>
         </footer>
+        <UploadChecklistModal checklist={checklist} />
       </motion.div>
     </motion.div>
   );
@@ -845,7 +897,7 @@ function PricingTarget({
       <span
         className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${pricing.private ? 'bg-tp-surface text-tp-steel' : 'bg-emerald-50 text-emerald-700'}`}
       >
-        {pricing.private ? 'Private' : 'Public'}
+        {pricing.private ? 'Private' : pricing.unlisted ? 'Unlisted' : 'Public'}
       </span>
     </button>
   );
@@ -952,29 +1004,18 @@ function VisibilityPicker({
   value,
   onChange,
   hint,
+  choices = NEW_PRICING_CHOICES,
 }: {
   value: Visibility;
   onChange: (visibility: Visibility) => void;
   hint?: string;
+  choices?: VisibilityChoice[];
 }) {
   return (
     <fieldset>
       <legend className="mb-1.5 text-sm text-tp-slate">Visibility</legend>
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-tp-surface p-1">
-        {[
-          {
-            value: 'Public' as const,
-            label: 'Public',
-            description: 'Visible in Explore',
-            icon: FiGlobe,
-          },
-          {
-            value: 'Private' as const,
-            label: 'Private',
-            description: 'Organization only',
-            icon: FiLock,
-          },
-        ].map(option => {
+      <div className={`grid gap-1 rounded-xl bg-tp-surface p-1 ${choices.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
+        {choices.map(option => {
           const Icon = option.icon;
           const selected = value === option.value;
           return (

@@ -36,8 +36,8 @@ test('says what each section gained, lost and changed, and which prices moved', 
   assert.deepEqual(
     summary.sections.map(section => [section.key, section.added, section.removed, section.changed]),
     [
-      ['plans', ['ENTERPRISE'], ['LEGACY'], ['BASIC', 'PRO']],
       ['features', ['audit', 'exports'], ['api'], []],
+      ['plans', ['ENTERPRISE'], ['LEGACY'], ['BASIC', 'PRO']],
       ['addOns', [], [], ['extraSeats']],
     ]
   );
@@ -51,8 +51,8 @@ test('reads a first version as everything it starts with, and equal versions as 
   assert.deepEqual(
     first.sections.map(section => [section.key, section.added.length]),
     [
-      ['plans', 3],
       ['features', 2],
+      ['plans', 3],
       ['addOns', 1],
     ]
   );
@@ -72,4 +72,36 @@ test('leaves out the top-level fields it is told to ignore, and only those', () 
   // Without options the name still shows, as it always did.
   const plain = diffPricings(before, renamed);
   assert.deepEqual(plain.general.map(change => change.path).sort(), ['saasName', 'url']);
+});
+
+test('lists features first, then usage limits, plans and add-ons', () => {
+  const withLimits = (limit: number, seats: number, price: number) => ({
+    features: { sso: { valueType: 'BOOLEAN' } },
+    usageLimits: { users: { valueType: 'NUMERIC', defaultValue: limit } },
+    plans: { PRO: { price } },
+    addOns: { extraSeats: { price: seats } },
+  });
+  const changed = summarizeChanges(
+    diffPricings(withLimits(5, 3, 20), {
+      ...withLimits(10, 4, 25),
+      features: { sso: { valueType: 'BOOLEAN' }, audit: { valueType: 'BOOLEAN' } },
+    })
+  );
+  assert.deepEqual(
+    changed.sections.map(section => section.key),
+    ['features', 'usageLimits', 'plans', 'addOns']
+  );
+
+  // A first version is read in the same order.
+  const first = summarizeChanges(diffPricings({}, withLimits(5, 3, 20)));
+  assert.deepEqual(
+    first.sections.map(section => section.key),
+    ['features', 'usageLimits', 'plans', 'addOns']
+  );
+
+  // Only the summary is reordered: the side-by-side comparison keeps the diff's order.
+  assert.deepEqual(
+    diffPricings({}, withLimits(5, 3, 20)).sections.map(section => section.key),
+    ['plans', 'features', 'addOns', 'usageLimits']
+  );
 });

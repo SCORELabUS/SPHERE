@@ -4,7 +4,8 @@ import PricingRepository from '../repositories/mongoose/PricingRepository';
 import { RetrievedCollection } from '../types/database/PricingCollection';
 import { CollectionIndexQueryParams } from '../types/services/PricingCollection';
 import { decompressZip } from '../utils/zip-manager';
-import { PricingService as PricingAnalytics, retrievePricingFromPath } from 'pricing4ts/server';
+import { PricingService as PricingAnalytics } from 'pricing4ts/server';
+import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
 import fs from 'fs';
 import { analyticsMetric, calculateAnalyticsForPricings, withAnalytics } from '../utils/pricing-collections-utils';
 import { LeanUser } from '../types/models/User';
@@ -15,6 +16,7 @@ import UserService from './UserService';
 import PermissionService from './PermissionService';
 import OrganizationService from './OrganizationService';
 import { Organization } from '../types/database/Organization';
+import { assertOrganizationReadable, scopeOrganizationIds } from '../policies/organizationVisibility';
 
 class PricingCollectionService {
   private readonly pricingCollectionRepository: PricingCollectionRepository;
@@ -42,7 +44,7 @@ class PricingCollectionService {
       collections: [],
       isGlobalAdmin: isAdmin ?? false,
       adminOrgIds: [],
-    });
+    }, true);
     return pricings;
   }
 
@@ -51,6 +53,7 @@ class PricingCollectionService {
     reqUser?: LeanUser,
     queryParams?: CollectionIndexQueryParams
   ) {
+    await assertOrganizationReadable(organizationId, reqUser);
     // An API key acts within its scopes, as on GET /collections/{organizationId}/{slug}.
     const access = await this.permissionService.callerAccess(reqUser, organizationId);
     const orgRole: OrgRole | null = access.role;
@@ -81,8 +84,17 @@ class PricingCollectionService {
     return collections;
   }
 
+  /** The organization's collections as any plain member lists them: no private one. */
+  async indexByOrganizationIdAsPlainMember(organizationId: string, queryParams?: CollectionIndexQueryParams) {
+    return this.pricingCollectionRepository.findByOrganizationId(
+      organizationId,
+      this.permissionService.plainMemberContext(),
+      queryParams ?? { limit: 10, offset: 0 }
+    );
+  }
+
   async indexByUser(username: string, reqUser: LeanUser, queryParams?: CollectionIndexQueryParams) {
-    if (username !== reqUser.username && reqUser.role !== 'ADMIN') {
+    if (username !== reqUser.username && (reqUser.role !== 'ADMIN' || (reqUser as any).apiKey)) {
       throw new Error(
         'PERMISSION ERROR: You can only query your own pricings. You can either provide your username or use "me" as username to query your pricings.'
       );
@@ -98,7 +110,7 @@ class PricingCollectionService {
       treeFormat: false,
       pagination: { limit: Number.MAX_SAFE_INTEGER, offset: 0 },
     });
-    const userOrganizationsIds = userOrganizations.items.map((org: Organization) => org.id);
+    const userOrganizationsIds = await scopeOrganizationIds(reqUser, userOrganizations.items.map((org: Organization) => org.id));
     const permissions = await this.permissionService.scopeToApiKey(
       reqUser,
       await this.permissionService.buildUserPermissionsContext(user)
@@ -130,6 +142,7 @@ class PricingCollectionService {
   }
 
   async show(organizationId: string, collectionSlug: string, reqUser?: LeanUser) {
+    await assertOrganizationReadable(organizationId, reqUser);
     const collection = await this.pricingCollectionRepository.findByOrganizationAndSlug(
       organizationId,
       collectionSlug
@@ -345,7 +358,7 @@ class PricingCollectionService {
           continue;
         }
         try {
-          const uploadedPricing = retrievePricingFromPath(pricing);
+          const uploadedPricing = retrievePricingKeepingCustom(pricing);
           const pricingAnalytics = new PricingAnalytics(uploadedPricing);
 
           const normalizedPath = pricing.replace(/\\/g, '/');
@@ -374,8 +387,10 @@ class PricingCollectionService {
           pricingDatas.push(pricingData);
         } catch (err) {
           pricingsWithErrors.push({
-            name: `${pricing.split('/')[pricing.split('/').length - 2]}/${pricing.split('/')[pricing.split('/').length - 1]}`,
-            error: err,
+            // `<folder>/<file>` inside the ZIP, also where paths use backslashes (Windows).
+            name: pricing.split(/[\\/]/).slice(-2).join('/'),
+            // The message, as documented: an Error object would reach the client as `{}`.
+            error: err instanceof Error ? err.message : String(err),
           });
         }
       }
