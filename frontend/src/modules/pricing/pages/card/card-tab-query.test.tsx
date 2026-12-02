@@ -3,10 +3,12 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate, useNavigationTyp
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CardPage from '.';
 import PricingPullRequestsTab from '../../components/pricing-pull-requests';
+import NewVersionMenu from '../../components/new-version-menu';
 import PermanentLinkPage from '../permalink';
 
 const mocks = vi.hoisted(() => ({
   getPricingBySlug: vi.fn(),
+  getPricingPermissions: vi.fn(),
   getPricingFollow: vi.fn(),
   getOrgMembers: vi.fn(),
   listPullRequests: vi.fn(),
@@ -19,7 +21,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../api/pricingsApi', async importOriginal => ({
   ...(await importOriginal<typeof import('../../api/pricingsApi')>()),
-  usePricingsApi: () => ({ getPricingBySlug: mocks.getPricingBySlug, getPricingFollow: mocks.getPricingFollow }),
+  usePricingsApi: () => ({
+    getPricingBySlug: mocks.getPricingBySlug,
+    getPricingPermissions: mocks.getPricingPermissions,
+    getPricingFollow: mocks.getPricingFollow,
+  }),
 }));
 vi.mock('../../api/pricingPullRequestsApi', () => ({
   usePricingPullRequestsApi: () => ({ listPullRequests: mocks.listPullRequests }),
@@ -130,6 +136,7 @@ describe('pricing page tabs in the URL', () => {
     mocks.getPricingFollow.mockResolvedValue({ following: false });
     mocks.getOrgMembers.mockResolvedValue([]);
     mocks.listPullRequests.mockResolvedValue({ counts: { open: 3, merged: 0, closed: 0 } });
+    mocks.getPricingPermissions.mockResolvedValue({ GET: true, PUT: false, DELETE: false, CREATE: false });
   });
   afterEach(() => {
     act(() => view?.unmount());
@@ -143,6 +150,26 @@ describe('pricing page tabs in the URL', () => {
     expect(tabButtons('Pull requests')).toHaveLength(0);
     expect(pullRequestsTab()).toHaveLength(0);
     expect(mocks.listPullRequests).not.toHaveBeenCalled();
+  });
+
+  it('offers New version (and Upload file in it) only with CREATE, the permission to publish versions', async () => {
+    await render('?collection=main');
+    expect(mocks.getPricingPermissions).toHaveBeenCalledWith('acme', 'demo', 'main');
+    expect(view.root.findAllByType(NewVersionMenu)).toHaveLength(0);
+    // Who only reads the pricing still proposes changes on the Pull requests tab.
+    expect(tabButtons('Pull requests')).toHaveLength(2);
+
+    act(() => view.unmount());
+    mocks.getPricingPermissions.mockResolvedValue({ GET: true, PUT: false, DELETE: false, CREATE: true });
+    await render();
+    expect(view.root.findAllByType(NewVersionMenu)).toHaveLength(1);
+  });
+
+  it('asks a visitor for no permissions and offers them no New version', async () => {
+    mocks.authUser = { isAuthenticated: false, token: null, user: null };
+    await render();
+    expect(mocks.getPricingPermissions).not.toHaveBeenCalled();
+    expect(view.root.findAllByType(NewVersionMenu)).toHaveLength(0);
   });
 
   it('shows the tab in both rows with the open pull requests the caller sees', async () => {

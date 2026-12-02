@@ -62,6 +62,7 @@ export default function CardPage() {
   const router = useRouter();
   const {
     getPricingBySlug,
+    getPricingPermissions,
     removePricingVersion,
     removePricingBySlug,
     updatePricing,
@@ -138,21 +139,14 @@ export default function CardPage() {
           setCanDelete(false);
         }
 
-        try {
-          const baseUrl = import.meta.env.VITE_API_URL;
-          const token = authUser?.token;
-          const response = await fetch(
-            `${baseUrl}/pricings/${organizationId}/${slug}/permissions${collectionSlug ? `?collection=${encodeURIComponent(collectionSlug)}` : ''}`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-            }
-          );
-          if (response.ok) {
-            const data: EntityPermissions = await response.json();
-            setEntityPermissions(data);
+        // CREATE ("POST") publishes versions: only then is New version offered, with its
+        // editors and Upload file. Anyone else who reads the pricing proposes pull requests.
+        if (authUser.isAuthenticated) {
+          try {
+            setEntityPermissions(await getPricingPermissions(organizationId, slug, collectionSlug));
+          } catch {
+            setEntityPermissions(null);
           }
-        } catch {
-          setEntityPermissions(null);
         }
       })
       .catch(() => {})

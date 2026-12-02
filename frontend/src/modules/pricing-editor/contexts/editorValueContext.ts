@@ -10,6 +10,11 @@ export interface EditorSourcePricing {
     collectionSlug: string | null;
     name: string;
     version: string;
+    pricingId?: string;
+    /** The id of the version opened: a pull request proposed from here is written on it. */
+    versionId?: string;
+    /** The YAML of that version, to say what a pull request changes. */
+    baseYaml?: string;
 }
 
 export interface EditorValueContextInteface {
