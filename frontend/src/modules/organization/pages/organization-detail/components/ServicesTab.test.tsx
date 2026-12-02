@@ -3,17 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ServicesTab from './ServicesTab';
 import ServiceOutline from './services/ServiceOutline';
 import ServiceJsonEditor from './services/ServiceJsonEditor';
+import ServiceDetail from './services/ServiceDetail';
 import type { Organization } from '../../../api/organizationsApi';
 import type { ServiceTreeView } from '../../../api/serviceTreeApi';
 
 const mocks = vi.hoisted(() => ({
-  getServiceTree: vi.fn(), saveServiceTree: vi.fn(), getOrgPricings: vi.fn(),
+  getServiceTree: vi.fn(), getMemberServiceTree: vi.fn(), saveServiceTree: vi.fn(), getOrgPricings: vi.fn(),
+  getPricingBySlug: vi.fn(), getPublicPricingBySlug: vi.fn(),
 }));
 vi.mock('../../../api/serviceTreeApi', () => ({
   useServiceTreeApi: () => mocks,
   ServiceTreeConflictError: class extends Error {},
 }));
 vi.mock('../../../api/organizationsApi', () => ({ useOrganizationsApi: () => mocks }));
+vi.mock('../../../../pricing/api/pricingsApi', () => ({
+  usePricingsApi: () => ({ getPricingBySlug: mocks.getPricingBySlug }),
+  getPublicPricingBySlug: mocks.getPublicPricingBySlug,
+}));
+vi.mock('../../../../auth/hooks/useAuth', () => ({ useAuth: () => ({ authUser: { token: 'owner-token' } }) }));
 vi.mock('../../../../core/components/iconify', () => ({ default: () => null }));
 vi.mock('../../../../core/components/confirm-modal', () => ({ default: () => null }));
 vi.mock('./services/ServiceOutline', () => ({ default: () => null }));
@@ -90,5 +97,111 @@ describe('ServicesTab saving', () => {
     await act(async () => { resolve({ ...tree, nodes: mocks.saveServiceTree.mock.calls[0][1], revision: 2 }); await pending; });
     expect(view.root.findByType(ServiceJsonEditor).props.readOnly).toBe(false);
     expect(view.root.findByType(ServiceJsonEditor).props.text).toContain('Submitted');
+  });
+});
+
+describe('ServicesTab linked pricings', () => {
+  const listed = {
+    pricingId: 'p1', name: 'Buffer', slug: 'buffer', version: '2024', private: false,
+    collection: { id: 'c1', name: 'Social', slug: 'social' }, plans: 3, addOns: 1,
+  };
+  const linkedTree: ServiceTreeView = {
+    ...tree,
+    nodes: [{ ...tree.nodes[0], pricingIds: ['p1', 'hidden'] }],
+    pricings: { p1: listed },
+    canEdit: false,
+  };
+  // What the reader gets from GET /pricings/{org}/{slug}: an owner reads the private version too.
+  const shown = {
+    pricingId: 'p1',
+    versions: [
+      { version: '2025-private', yaml: '/static/private.yml', private: true },
+      { version: '2024', yaml: '/static/2024.yml', private: false, analytics: { numberOfPlans: 3 } },
+    ],
+  };
+  let view: ReactTestRenderer;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  const mount = async (props: Partial<Parameters<typeof ServicesTab>[0]> = {}) => {
+    await act(async () => { view = create(<ServicesTab org={org} {...props} />); });
+  };
+  const loadPricing = (id: string) => view.root.findByType(ServiceDetail).props.loadPricing(id);
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      location: { origin: 'http://localhost:5173', hostname: 'localhost' },
+    });
+    fetchMock = vi.fn(async () => ({ ok: true, text: async () => 'saasName: Buffer' }));
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.getServiceTree.mockResolvedValue(linkedTree);
+    mocks.getPricingBySlug.mockResolvedValue(shown);
+    mocks.getPublicPricingBySlug.mockResolvedValue({ ...shown, versions: shown.versions.slice(1) });
+  });
+  afterEach(() => {
+    act(() => view.unmount());
+    vi.unstubAllGlobals();
+  });
+
+  it('reads the version the tree lists with the viewer\'s session, once', async () => {
+    await mount();
+
+    const source = await loadPricing('p1');
+    expect(source).toMatchObject({ pricingId: 'p1', version: '2024', yaml: 'saasName: Buffer', analytics: { numberOfPlans: 3 } });
+    expect(mocks.getPricingBySlug).toHaveBeenCalledWith('buffer', 'org', 'social');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/static/2024.yml'),
+      { headers: { Authorization: 'Bearer owner-token' } }
+    );
+
+    await loadPricing('p1');
+    expect(mocks.getPricingBySlug).toHaveBeenCalledOnce();
+    expect(mocks.getPublicPricingBySlug).not.toHaveBeenCalled();
+  });
+
+  it('never asks for a pricing the viewer may not list', async () => {
+    await mount();
+
+    await expect(loadPricing('hidden')).rejects.toThrow('You cannot see this pricing');
+    expect(mocks.getPricingBySlug).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reads as a signed-out visitor in the visitor view, with no credentials', async () => {
+    await mount({ publicView: true });
+
+    expect((await loadPricing('p1')).version).toBe('2024');
+    expect(mocks.getServiceTree).toHaveBeenCalledWith('org', true);
+    expect(mocks.getPublicPricingBySlug).toHaveBeenCalledWith('org', 'buffer', 'social');
+    expect(mocks.getPricingBySlug).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/static/2024.yml'), { credentials: 'omit' });
+  });
+
+  it('shows a member preview the member\'s version only, never the owner\'s private one', async () => {
+    mocks.getMemberServiceTree.mockResolvedValue({ ...linkedTree, pricings: { p1: { ...listed, version: '2024' } } });
+    await mount({ viewAsUserId: 'any' });
+
+    expect((await loadPricing('p1')).version).toBe('2024');
+    expect(mocks.getMemberServiceTree).toHaveBeenCalledWith('org', 'any');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('private.yml'), expect.anything());
+
+    // The member's version is gone: no other version stands in for it.
+    act(() => view.unmount());
+    mocks.getMemberServiceTree.mockResolvedValue({ ...linkedTree, pricings: { p1: { ...listed, version: '2023' } } });
+    fetchMock.mockClear();
+    await mount({ viewAsUserId: 'any' });
+    await expect(loadPricing('p1')).rejects.toThrow('Version 2023 of this pricing is no longer available');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('tries a failed read again', async () => {
+    mocks.getPricingBySlug.mockRejectedValueOnce({ message: 'Pricing not found' });
+    await mount();
+
+    await expect(loadPricing('p1')).rejects.toThrow('Pricing not found');
+    expect((await loadPricing('p1')).version).toBe('2024');
+    expect(mocks.getPricingBySlug).toHaveBeenCalledTimes(2);
   });
 });

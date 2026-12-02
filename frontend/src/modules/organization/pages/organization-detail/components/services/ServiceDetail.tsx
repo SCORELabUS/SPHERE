@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
-import Iconify from '../../../../../core/components/iconify';
-import RouterLink from '../../../../../core/components/router-link';
 import type { ServiceNode } from '../../../../api/serviceTreeApi';
 import ServiceInterfaces from './ServiceInterfaces';
 import ServiceKindBadge from './ServiceKindBadge';
 import ServiceLinks from './ServiceLinks';
 import ServiceConsumptionTerms, { type DocumentLoader } from './ServiceConsumptionTerms';
+import ServicePricings from './ServicePricings';
+import type { PricingLoader } from './ServicePricingView';
 import { interfaceCounts } from './interfaces';
 import type { DetailTab, LinkedPricing } from './ServiceTreeNode';
 import { ancestorsOf, attributeText, childrenOf } from './tree';
@@ -22,12 +22,18 @@ interface Props {
   highlightedLink: number | null;
   /** The consumption term picked in the tree, shown in the Consumption terms tab. */
   highlightedTerm: number | null;
+  /** The pricing picked in the tree (its place in `pricingIds`), rendered in the Pricings tab. */
+  highlightedPricing: number | null;
   /** Picks a consumption term of the service shown. */
   onSelectTerm: (index: number) => void;
+  /** Picks a pricing of the service shown, by its place in `pricingIds`. */
+  onSelectPricing: (index: number) => void;
   onSelect: (id: string | null) => void;
   linkedPricing: (pricingId: string) => LinkedPricing | null;
   /** Reads the Markdown of a consumption term's file. */
   loadDocument: DocumentLoader;
+  /** Reads what a linked pricing is rendered from: the newest version the viewer may read. */
+  loadPricing: PricingLoader;
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -133,20 +139,19 @@ export default function ServiceDetail({
   highlightedInterface,
   highlightedLink,
   highlightedTerm,
+  highlightedPricing,
   onSelectTerm,
+  onSelectPricing,
   onSelect,
   linkedPricing,
   loadDocument,
+  loadPricing,
 }: Props) {
   if (!node) return <Overview orgName={orgName} nodes={nodes} onSelect={onSelect} />;
 
   const ancestors = ancestorsOf(nodes, node.id);
   const parent = ancestors[ancestors.length - 1];
   const children = childrenOf(nodes, node.id);
-  const visible = node.pricingIds
-    .map(id => ({ id, pricing: linkedPricing(id) }))
-    .filter(entry => entry.pricing);
-  const hidden = node.pricingIds.length - visible.length;
   const { confirmed, pending } = interfaceCounts(node.interfaces);
   const counts: Record<DetailTab, string | null> = {
     classification: null,
@@ -158,7 +163,7 @@ export default function ServiceDetail({
   const labels: Record<DetailTab, string> = {
     classification: 'Classification',
     interfaces: 'Interfaces',
-    pricings: 'Pricing',
+    pricings: 'Pricings',
     terms: 'Consumption terms',
     links: 'Links',
   };
@@ -263,44 +268,14 @@ export default function ServiceDetail({
             )}
           </Fact>
         </dl>
-      ) : node.pricingIds.length === 0 ? (
-        <p className="text-sm text-tp-steel">No pricings are linked to this service.</p>
       ) : (
-        <ul className="divide-y divide-tp-hairline rounded-xl border border-tp-hairline">
-          {visible.map(({ id, pricing }) => (
-            <li key={id} className="flex items-center gap-2 px-3 py-2">
-              <Iconify
-                icon="tabler:currency-dollar"
-                width={15}
-                className="shrink-0 text-tp-steel"
-              />
-              <RouterLink
-                href={pricing!.href}
-                className="min-w-0 cursor-pointer truncate text-sm text-tp-ink underline-offset-2 hover:text-tp-primary hover:underline"
-              >
-                {pricing!.name}
-              </RouterLink>
-              {pricing!.version && (
-                <span className="shrink-0 font-mono text-[11px] text-tp-steel">
-                  {pricing!.version}
-                </span>
-              )}
-              {pricing!.private && (
-                <Iconify
-                  icon="mdi:lock-outline"
-                  width={13}
-                  className="shrink-0 text-tp-steel"
-                  aria-label="Private"
-                />
-              )}
-            </li>
-          ))}
-          {hidden > 0 && (
-            <li className="px-3 py-2 text-xs text-tp-steel">
-              {hidden === 1 ? '1 pricing you cannot see' : `${hidden} pricings you cannot see`}
-            </li>
-          )}
-        </ul>
+        <ServicePricings
+          pricingIds={node.pricingIds}
+          linkedPricing={linkedPricing}
+          selected={highlightedPricing}
+          onSelect={onSelectPricing}
+          loadPricing={loadPricing}
+        />
       )}
     </div>
   );
