@@ -903,7 +903,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
             )
           ) : roots.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-              <Iconify icon="mdi:file-tree-outline" width={32} className="text-tp-stone" />
+              <Iconify icon="mdi:widgets-outline" width={32} className="text-tp-stone" />
               <p className="text-sm font-medium text-tp-ink">No services yet</p>
               <p className="max-w-[24rem] text-xs text-tp-steel">
                 {tree.canEdit

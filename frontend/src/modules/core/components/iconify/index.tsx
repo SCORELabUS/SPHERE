@@ -65,6 +65,8 @@ import {
   MdOutlineDescription,
   MdOutlineUploadFile,
   MdOutlineFileDownload,
+  MdOutlineWidgets,
+  MdOutlineSettings,
 } from 'react-icons/md';
 import { TbBinaryTree2, TbCurrencyDollar, TbMarkdown } from 'react-icons/tb';
 import { FaCrown, FaMicrosoft, FaShareAlt, FaWhatsapp } from 'react-icons/fa';
@@ -150,6 +152,8 @@ const iconMap: Record<string, IconType> = {
   'mdi:file-document-outline': MdOutlineDescription,
   'mdi:file-upload-outline': MdOutlineUploadFile,
   'mdi:download': MdOutlineFileDownload,
+  'mdi:widgets-outline': MdOutlineWidgets,
+  'mdi:cog-outline': MdOutlineSettings,
   'mdi:language-markdown-outline': TbMarkdown,
 };
 
