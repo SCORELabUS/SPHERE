@@ -36,8 +36,20 @@ import { useOrganization } from '../../hooks/useOrganization';
 import PermissionsTab from '../../components/PermissionsTab';
 import OrgAvatar from '../../../core/components/org-avatar';
 import OrgDetailSkeleton from '../../../core/components/skeletons/org-detail-skeleton';
-import { Tab, TreeNode, PER_PAGE } from './types';
-import { ROLE_LABELS, ROLE_COLORS, TAB_META } from './constants';
+import { TreeNode, PER_PAGE } from './types';
+import { ROLE_LABELS, ROLE_COLORS, SECTION_LABELS, TAB_META } from './constants';
+import {
+  OrgSection,
+  OrgTab,
+  TAB_PARAM,
+  availableSections,
+  availableTabs,
+  resolveSection,
+  sectionQuery,
+  sectionsOf,
+  tabOf,
+  withSection,
+} from './tabs';
 import { useDebouncedValue } from './hooks';
 import EditOrgModal from './components/EditOrgModal';
 import OrgAvatarModal from './components/OrgAvatarModal';
@@ -60,6 +72,7 @@ import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import BetaBadge from '../../../beta/components/beta-badge';
 import ConfirmModal from '../../../core/components/confirm-modal';
 import SettingsTab from './components/SettingsTab';
+import SectionTabs from './components/SectionTabs';
 
 export default function OrganizationDetailPage() {
   const { organizationId } = useParams<{ organizationId: string }>();
@@ -98,7 +111,6 @@ export default function OrganizationDetailPage() {
   const [allOrgCollections, setAllOrgCollections] = useState<OrgCollection[]>([]);
   const [accessibleCollectionNames, setAccessibleCollectionNames] = useState<Set<string> | null>(null);
   const [hierarchyTree, setHierarchyTree] = useState<TreeNode | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,16 +145,50 @@ export default function OrganizationDetailPage() {
   const tabsUserId = viewMode === 'self' ? authUser.user?.id : undefined;
   const previewCandidates = useMemo(() => previewMembers(members), [members]);
   const showServices = useBetaFeature('organization-services');
+
+  /* ─── Tabs ─── */
+  // People groups Members, Invitations and Permissions, and Pricings groups
+  // Pricings and Collections. The URL names the section shown (`?tab=`), which
+  // falls back to one the viewer gets: turning beta features off while on
+  // Services, or a member opening an owner's link to Permissions.
+  const sections = useMemo(
+    () => availableSections({ isPublicView, canManage, showServices, servicesPublic: !!org?.servicesPublic }),
+    [isPublicView, canManage, showServices, org?.servicesPublic]
+  );
+  const tabs = useMemo(() => availableTabs(sections), [sections]);
+  const activeSection = resolveSection(searchParams.get(TAB_PARAM), sections);
+  const activeTab = tabOf(activeSection);
+  const activeTabSections = sectionsOf(activeTab, sections);
+  /** The section each tab showed last, opened again when the tab is picked. */
+  const lastSectionsRef = useRef<Partial<Record<OrgTab, OrgSection>>>({});
+  useEffect(() => {
+    lastSectionsRef.current[activeTab] = activeSection;
+  }, [activeTab, activeSection]);
+
   // Leaving the Services tab with unsaved changes asks first, since they live in the tab.
   const servicesDirtyRef = useRef(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const leaveServicesFirst = useCallback((leave: () => void) => {
-    if (activeTab === 'services' && servicesDirtyRef.current) setPendingLeave(() => leave);
+    if (activeSection === 'services' && servicesDirtyRef.current) setPendingLeave(() => leave);
     else leave();
-  }, [activeTab]);
-  const selectTab = useCallback((tab: Tab) => {
-    if (tab !== activeTab) leaveServicesFirst(() => setActiveTab(tab));
-  }, [activeTab, leaveServicesFirst]);
+  }, [activeSection]);
+  // Picking a tab or a section replaces the history entry, as the pricing page
+  // does: Back leaves the organization, and returns to the section it left.
+  const selectSection = useCallback((section: OrgSection) => {
+    if (section === activeSection) return;
+    leaveServicesFirst(() => setSearchParams(params => withSection(params, section), { replace: true }));
+  }, [activeSection, leaveServicesFirst, setSearchParams]);
+  const selectTab = useCallback((tab: OrgTab) => {
+    if (tab === activeTab) return;
+    const last = lastSectionsRef.current[tab];
+    const own = sectionsOf(tab, sections);
+    selectSection(last && own.includes(last) ? last : own[0] ?? 'overview');
+  }, [activeTab, sections, selectSection]);
+  /** Another organization opens on the same section, as moving through the hierarchy did before. */
+  const openOrganization = useCallback(
+    (id: string) => router.push(`/orgs/${id}${sectionQuery(activeSection)}`),
+    [router, activeSection]
+  );
   const onServicesDirtyChange = useCallback((dirty: boolean) => {
     servicesDirtyRef.current = dirty;
   }, []);
@@ -530,17 +576,17 @@ export default function OrganizationDetailPage() {
   }, [authUser.isLoading, organizationId, viewAsRequestKey]);
 
   useEffect(() => {
-    if (activeTab === 'pricings' && org) {
+    if (activeSection === 'pricings' && org) {
       const controller = new AbortController();
       fetchPricings(pricingPage, debouncedPricingSearch, controller.signal);
       return () => controller.abort();
     }
-  }, [activeTab, org, pricingPage, debouncedPricingSearch, showOnlyUnlinked]);
+  }, [activeSection, org, pricingPage, debouncedPricingSearch, showOnlyUnlinked]);
 
   useEffect(() => {
-    if (activeTab === 'collections' && org)
+    if (activeSection === 'collections' && org)
       fetchCollections(collectionPage, debouncedCollectionSearch);
-  }, [activeTab, org, collectionPage, debouncedCollectionSearch]);
+  }, [activeSection, org, collectionPage, debouncedCollectionSearch]);
 
   // Track visit for recent organizations
   useEffect(() => {
@@ -563,28 +609,13 @@ export default function OrganizationDetailPage() {
     });
   }, []);
 
-  /* ─── Tabs ─── */
-  const availableTabs = useMemo(() => {
-    if (isPublicView) {
-      return ['overview', 'members', 'pricings', 'collections', ...(showServices && org?.servicesPublic ? ['services' as const] : []), 'children'] as Tab[];
-    }
-    const tabs: Tab[] = [
-      'overview',
-      'members',
-      'invitations',
-      'pricings',
-      'collections',
-      ...(showServices ? ['services' as const] : []),
-      'children',
-    ];
-    if (canManage) tabs.push('permissions', 'settings');
-    return tabs;
-  }, [isPublicView, canManage, showServices, org?.servicesPublic]);
-
-  // Turning beta features off while on the Services tab leaves it.
-  useEffect(() => {
-    if (!availableTabs.includes(activeTab)) setActiveTab('overview');
-  }, [availableTabs, activeTab]);
+  /** What the section tabs count: the same numbers as the header above them. */
+  const sectionCounts: Partial<Record<OrgSection, number>> = {
+    members: members.length,
+    invitations: invitations.length,
+    pricings: pricingsTotal,
+    collections: collectionsTotal,
+  };
 
   /* ─── Loading / Error ─── */
   if (isLoading) return <OrgDetailSkeleton />;
@@ -776,14 +807,15 @@ export default function OrganizationDetailPage() {
           />
         )}
         <div className="mx-auto max-w-5xl px-4 md:px-8">
-          <div className="py-2 lg:hidden">
+          <div className="py-2 md:hidden">
             <div className="relative">
               <select
                 value={activeTab}
-                onChange={e => selectTab(e.target.value as Tab)}
-                className="w-full appearance-none rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 pr-8 text-sm font-medium text-tp-ink transition-colors focus:border-tp-primary focus:outline-none"
+                onChange={e => selectTab(e.target.value as OrgTab)}
+                aria-label="Organization tab"
+                className="w-full cursor-pointer appearance-none rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 pr-8 text-sm font-medium text-tp-ink transition-colors focus:border-tp-primary focus:outline-none"
               >
-                {availableTabs.map(tab => (
+                {tabs.map(tab => (
                   <option key={tab} value={tab}>
                     {TAB_META[tab].beta ? `${TAB_META[tab].label} (Beta)` : TAB_META[tab].label}
                   </option>
@@ -801,12 +833,13 @@ export default function OrganizationDetailPage() {
             </div>
           </div>
 
-          {/* Every tab fits from lg on (the dropdown covers narrower screens); the bar never shows a scrollbar. */}
+          {/* Every tab fits from md on (the dropdown covers narrower screens); the bar never shows a scrollbar. */}
           <nav
-            className="hidden gap-1 overflow-x-auto py-1 [scrollbar-width:none] lg:flex [&::-webkit-scrollbar]:hidden"
+            className="hidden gap-1 overflow-x-auto py-1 [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
             role="tablist"
+            aria-label="Organization"
           >
-            {availableTabs.map(tab => {
+            {tabs.map(tab => {
               const meta = TAB_META[tab];
               return (
                 <button
@@ -837,8 +870,20 @@ export default function OrganizationDetailPage() {
 
       {/* ═══ TAB CONTENT ═══ */}
       <div className="mx-auto max-w-5xl px-4 py-6 md:px-8">
+        {activeTabSections.length > 1 && (
+          <SectionTabs
+            label={TAB_META[activeTab].label}
+            active={activeSection}
+            onSelect={selectSection}
+            sections={activeTabSections.map(section => ({
+              id: section,
+              label: SECTION_LABELS[section],
+              count: sectionCounts[section],
+            }))}
+          />
+        )}
         <AnimatePresence mode="wait">
-          {activeTab === 'overview' && (
+          {activeSection === 'overview' && (
             <OverviewTab
               org={org}
               members={members}
@@ -849,7 +894,7 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {activeTab === 'members' && (
+          {activeSection === 'members' && (
             <MembersTab
               orgId={org.id}
               members={members}
@@ -865,7 +910,7 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {!isPublicView && activeTab === 'invitations' && (
+          {!isPublicView && activeSection === 'invitations' && (
             <InvitationsTab
               orgId={org.id}
               invitations={invitations}
@@ -875,7 +920,7 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {activeTab === 'pricings' && (
+          {activeSection === 'pricings' && (
             <PricingsTab
               pricings={pricings}
               pricingsTotal={pricingsTotal}
@@ -893,7 +938,7 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {activeTab === 'collections' && (
+          {activeSection === 'collections' && (
             <CollectionsTab
               collections={collections}
               collectionsTotal={collectionsTotal}
@@ -908,7 +953,7 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {showServices && (!isPublicView || org.servicesPublic) && activeTab === 'services' && (
+          {showServices && (!isPublicView || org.servicesPublic) && activeSection === 'services' && (
             <ServicesTab
               // Another member is another tree, read from scratch.
               key={isPublicView ? 'visitor' : previewUserId ?? 'self'}
@@ -919,22 +964,22 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {canManage && activeTab === 'settings' && <SettingsTab org={org} onSaved={setOrg} />}
+          {canManage && activeSection === 'settings' && <SettingsTab org={org} onSaved={setOrg} />}
 
-          {activeTab === 'children' && (
+          {activeSection === 'hierarchy' && (
             <HierarchyTab
               org={org}
               canManage={canManage}
               hierarchyTree={hierarchyTree}
               expandedTreeIds={expandedTreeIds}
               onToggle={handleTreeToggle}
-              onNavigate={id => router.push(`/orgs/${id}`)}
+              onNavigate={openOrganization}
               onCreateSubOrg={() => setCreateSubOrgModalOpen(true)}
               onMoved={handleOrgChanged}
             />
           )}
 
-          {!isPublicView && activeTab === 'permissions' && organizationId && (
+          {canManage && activeSection === 'permissions' && organizationId && (
             <motion.div
               key="permissions"
               initial={{ opacity: 0, y: 8 }}
@@ -948,7 +993,7 @@ export default function OrganizationDetailPage() {
                   parentOrgId={org.id}
                   organizations={org.subOrganizations ?? []}
                   currentUserId={authUser.user?.id}
-                  onNavigate={id => router.push(`/orgs/${id}`)}
+                  onNavigate={openOrganization}
                 />
               )}
             </motion.div>

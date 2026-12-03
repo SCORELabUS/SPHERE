@@ -1,5 +1,5 @@
 import { OrgRole } from '../../api/organizationsApi';
-import { Tab } from './types';
+import type { OrgSection, OrgTab } from './tabs';
 import { IconType } from 'react-icons';
 import { FaFileInvoiceDollar } from 'react-icons/fa';
 
@@ -16,14 +16,24 @@ export const ROLE_COLORS: Record<OrgRole, string> = {
 };
 
 /** `beta` marks the tabs that only exist with beta features on. */
-export const TAB_META: Record<Tab, { label: string; icon: string; iconComponent?: IconType; beta?: boolean }> = {
+export const TAB_META: Record<OrgTab, { label: string; icon: string; iconComponent?: IconType; beta?: boolean }> = {
   overview: { label: 'Overview', icon: 'mdi:view-dashboard-outline' },
-  members: { label: 'Members', icon: 'mdi:account-group-outline' },
-  invitations: { label: 'Invitations', icon: 'mdi:link-variant' },
+  people: { label: 'People', icon: 'mdi:account-group-outline' },
   pricings: { label: 'Pricings', icon: 'mdi:tag-outline', iconComponent: FaFileInvoiceDollar },
-  collections: { label: 'Collections', icon: 'mdi:folder-outline' },
-  services: { label: 'Services', icon: 'mdi:file-tree-outline', beta: true },
-  children: { label: 'Hierarchy', icon: 'mdi:graph-outline' },
-  permissions: { label: 'Permissions', icon: 'mdi:shield-lock-outline' },
+  services: { label: 'Services', icon: 'mdi:widgets-outline', beta: true },
+  hierarchy: { label: 'Hierarchy', icon: 'mdi:graph-outline' },
   settings: { label: 'Settings', icon: 'mdi:cog-outline' },
+};
+
+/** How the section tabs of People and Pricings name their sections. */
+export const SECTION_LABELS: Record<OrgSection, string> = {
+  overview: 'Overview',
+  members: 'Members',
+  invitations: 'Invitations',
+  permissions: 'Permissions',
+  pricings: 'Pricings',
+  collections: 'Collections',
+  services: 'Services',
+  hierarchy: 'Hierarchy',
+  settings: 'Settings',
 };
