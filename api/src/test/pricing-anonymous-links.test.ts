@@ -8,6 +8,7 @@ import dotenv from 'dotenv';
 import request from 'supertest';
 import fs from 'fs/promises';
 import path from 'path';
+import { COMPRESSED_SUFFIX, MAX_STORED_PRICING_BYTES, readPricingFile } from '../main/utils/pricing-files';
 import mongoose from 'mongoose';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shutdownApp, TestApp } from './utils/testApp';
@@ -206,7 +207,7 @@ describe('Anonymous pricing links', { timeout: 60000 }, () => {
       for (const value of identifying(f)) expect(text, value).not.toContain(value);
       expect(text).not.toContain('/public/pricings/');
 
-      const stored = await fs.readFile(path.resolve(process.cwd(), 'public', f.version.yaml));
+      const stored = await readPricingFile(f.version.yaml, MAX_STORED_PRICING_BYTES);
       const downloaded = await file(f.link.token);
       expect(Buffer.compare(downloaded.body as Buffer, stored)).toBe(0);
       expect(body.yaml).toBe(stored.toString('utf8'));
@@ -383,7 +384,9 @@ describe('Anonymous pricing links', { timeout: 60000 }, () => {
       expect(await PricingAnonymousLinkMongoose.exists({ _id: organizationGone.link.id })).toBeNull();
 
       const fileGone = await setup();
+      // Stored plain or compressed: both forms go.
       await fs.rm(path.resolve(process.cwd(), 'public', fileGone.version.yaml), { force: true });
+      await fs.rm(path.resolve(process.cwd(), 'public', fileGone.version.yaml + COMPRESSED_SUFFIX), { force: true });
       await answersLikeMissing(fileGone.link.token, 'file gone');
     });
 

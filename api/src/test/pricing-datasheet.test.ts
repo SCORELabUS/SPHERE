@@ -19,7 +19,7 @@ import EntityPermissionMongoose from '../main/repositories/mongoose/models/Entit
 import MarkdownDocumentMongoose from '../main/repositories/mongoose/models/MarkdownDocumentMongoose';
 import { MARKDOWN_LIMITS } from '../main/utils/markdown-document';
 import { customOf } from '../main/utils/pricing-custom';
-import { resolvePricingFile } from '../main/utils/pricing-files';
+import { readPricingText } from '../main/utils/pricing-files';
 
 dotenv.config();
 
@@ -143,7 +143,7 @@ describe('Pricing datasheet (beta) API integration', () => {
     // The PetClinic template is written in syntax 3.0, which pricing4ts rewrites as the latest.
     const pricing = await pricingOf(owner.organizationId, { apiProduct: true });
 
-    const stored = await fs.readFile(resolvePricingFile(pricing.yaml)!, 'utf8');
+    const stored = await readPricingText(pricing.yaml);
 
     expect(stored).toMatch(/^syntaxVersion: ['"]?3\.1/m);
     expect(customOf(stored)).toEqual({ type: 'api-product', course: 'FIS' });
