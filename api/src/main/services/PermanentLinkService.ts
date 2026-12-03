@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
 import yaml from 'js-yaml';
 import mongoose from 'mongoose';
@@ -8,6 +6,7 @@ import Collection from '../repositories/mongoose/models/PricingCollectionMongoos
 import Identity from '../repositories/mongoose/models/PricingIdentityMongoose';
 import { privateReader } from '../policies/privateReadRule';
 import { VERSION_ORDER } from '../utils/version-order';
+import { PricingFileTooLargeError, readPricingFile, resolvePricingFile } from '../utils/pricing-files';
 import { canReadOrganization, canReadPricingParents } from '../policies/organizationVisibility';
 
 export function functionalHash(text: string): string {
@@ -85,13 +84,16 @@ export default class PermanentLinkService {
     return { identity, versions, includesPrivate };
   }
 
+  /** A version's file, stored plain or compressed, only from inside the pricing folders. */
   async readYaml(relative: string) {
-    const root = await fs.realpath(path.resolve(process.env.SERVER_STATICS_FOLDER || 'public'));
-    const file = await fs.realpath(path.resolve(root, relative));
-    if (!file.startsWith(root + path.sep)) throw new Error('NOT FOUND');
-    const stat = await fs.stat(file);
-    if (stat.size > 5 * 1024 * 1024) throw new Error('Pricing exceeds synchronization size limit');
-    return fs.readFile(file, 'utf8');
+    if (!resolvePricingFile(relative)) throw new Error('NOT FOUND');
+    try {
+      return (await readPricingFile(relative, 5 * 1024 * 1024)).toString('utf8');
+    } catch (error) {
+      if (error instanceof PricingFileTooLargeError) throw new Error('Pricing exceeds synchronization size limit');
+      // The version exists but its file cannot be read: unavailable, not missing.
+      throw new Error('Pricing file unavailable');
+    }
   }
 
   async manifest(id: string, user?: any, authType?: string) {

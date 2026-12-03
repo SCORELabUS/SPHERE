@@ -6,6 +6,7 @@ import { CollectionIndexQueryParams } from '../types/services/PricingCollection'
 import { decompressZip } from '../utils/zip-manager';
 import { PricingService as PricingAnalytics } from 'pricing4ts/server';
 import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
+import { finalizePricingFile, isInternalPricingFileName } from '../utils/pricing-files';
 import fs from 'fs';
 import { analyticsMetric, calculateAnalyticsForPricings, withAnalytics } from '../utils/pricing-collections-utils';
 import { LeanUser } from '../types/models/User';
@@ -351,9 +352,17 @@ class PricingCollectionService {
         }
       }
 
+      // Names SPHERE keeps for its own copies (`<file>.yml.gz`, `.partial`) are
+      // never taken from an archive: a compressed copy is read before the plain
+      // file it sits next to.
+      for (const extracted of extractedFiles) {
+        if (isInternalPricingFileName(extracted)) fs.rmSync(extracted, { force: true });
+      }
+
       const pricingDatas = [];
       const pricingsWithErrors = [];
       for (const pricing of extractedFiles) {
+        if (isInternalPricingFileName(pricing)) continue;
         if (!(pricing.endsWith('.yaml') || pricing.endsWith('.yml'))) {
           continue;
         }
@@ -396,6 +405,11 @@ class PricingCollectionService {
       }
 
       await this.pricingRepository.create(pricingDatas);
+
+      // Each file is final once parsed: stored compressed from here on.
+      for (const pricingData of pricingDatas) {
+        await finalizePricingFile(pricingData.yaml);
+      }
 
       await this.updateCollectionAnalytics(collection.id);
 

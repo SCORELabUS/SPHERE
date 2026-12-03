@@ -3,9 +3,10 @@ import path from 'path';
 import PricingMongoose, { YAML_PATH_COLLATION } from '../repositories/mongoose/models/PricingMongoose';
 import PricingCollectionMongoose from '../repositories/mongoose/models/PricingCollectionMongoose';
 import { resolveRequestUser } from './AuthenticationMiddleware';
-import { canReadPricingParents } from '../policies/organizationVisibility';
-import { canReadOrganization } from '../policies/organizationVisibility';
+import { canReadOrganization, canReadPricingParents } from '../policies/organizationVisibility';
 import OrganizationMongoose from '../repositories/mongoose/models/OrganizationMongoose';
+import { isInternalPricingFileName } from '../utils/pricing-files';
+import { sendCompressedPricing } from './CompressedPricingFiles';
 
 /**
  * Folders whose files are written by users (pricing uploads and extracted
@@ -114,6 +115,10 @@ async function decide(req: Request, relativePath: string): Promise<StaticDecisio
     }
     return 'hidden';
   }
+  // The compressed copy of a YAML file (and files being written) is never
+  // served by its own name: it is served under the YAML file's path, with the
+  // same check as the plain file.
+  if (isInternalPricingFileName(relativePath)) return 'hidden';
   const userUpload = isUserUpload(relativePath);
   if (!userUpload && !PRICING_FILE.test(relativePath)) return 'public';
 
@@ -166,6 +171,12 @@ export function protectedStatic(root: string, options?: Parameters<typeof expres
     if (decision === 'private' || PRICING_FILE.test(relativePath) || relativePath.toLowerCase().startsWith('static/avatars/orgs/')) {
       // `send` keeps a Cache-Control header that is already set.
       res.setHeader('Cache-Control', 'private, no-store');
+    }
+
+    try {
+      if (await sendCompressedPricing(req, res, relativePath)) return;
+    } catch (error) {
+      console.error('Unable to serve a compressed pricing file', error);
     }
 
     // Serve exactly the file the decision was taken on, whatever the
