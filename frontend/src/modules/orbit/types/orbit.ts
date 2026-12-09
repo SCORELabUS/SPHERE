@@ -244,3 +244,30 @@ export type OrbitTurnEvent =
   | { type: 'reset' }
   | { type: 'done'; messages: OrbitMessage[]; plan: OrbitPlan | null }
   | { type: 'error'; error: string };
+
+/** A problem the editor's linter found, sent with an editor message so ORBIT can explain or fix it. */
+export interface OrbitEditorProblem {
+  line: number;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+/** An earlier message of the editor conversation, as text only. */
+export interface OrbitEditorHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** The pricing as ORBIT would leave it, already validated by SPHERE. */
+export interface OrbitEditorProposal {
+  yaml: string;
+  /** How many changes (patch operations or text edits) it applies. */
+  changes: number;
+}
+
+export interface OrbitEditorReply {
+  reply: string;
+  proposal: OrbitEditorProposal | null;
+  /** Something the user should know about the proposal, such as problems it leaves. */
+  notice: string | null;
+}

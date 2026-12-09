@@ -31,6 +31,12 @@ export const BETA_FEATURES = {
     description:
       'A Datasheet tab on pricings whose YAML says custom.type: api-product, with a Markdown document about the API, such as its capacity curves.',
   },
+  'orbit-editor': {
+    area: 'Pricing editor',
+    name: 'ORBIT in the editor',
+    description:
+      'Ask ORBIT to change, explain or fix the pricing you are editing. Its changes show as a diff that you accept or reject.',
+  },
 } satisfies Record<string, BetaFeature>;
 
 export type BetaFeatureKey = keyof typeof BETA_FEATURES;

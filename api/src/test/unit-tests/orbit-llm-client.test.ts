@@ -49,6 +49,90 @@ describe('OrbitLlmClient', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('onRateLimit');
   });
 
+  it('sends the cost-tuning fields and reads back usage and why the answer stopped', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, {
+        choices: [{ message: { content: '{}' }, finish_reason: 'stop' }],
+        usage: {
+          prompt_tokens: 2925,
+          prompt_tokens_details: { cached_tokens: 2816 },
+          completion_tokens: 285,
+          completion_tokens_details: { reasoning_tokens: 137 },
+        },
+      })
+    );
+
+    const response = await new OrbitLlmClient().chat({
+      messages: [{ role: 'user', content: 'Hi' }],
+      json: true,
+      reasoningEffort: 'low',
+      maxOutputTokens: 3000,
+      cacheKey: 'orbit-editor-abc',
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toMatchObject({
+      response_format: { type: 'json_object' },
+      reasoning_effort: 'low',
+      max_completion_tokens: 3000,
+      prompt_cache_key: 'orbit-editor-abc',
+    });
+    expect(body).not.toHaveProperty('tools');
+    expect(response.finishReason).toBe('stop');
+    expect(response.usage).toEqual({ promptTokens: 2925, cachedTokens: 2816, completionTokens: 285, reasoningTokens: 137 });
+  });
+
+  it('drops a cost-tuning field the provider refuses, and leaves it out from then on', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse(400, { error: { message: "Unrecognized request argument supplied: prompt_cache_key", param: null } })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(400, { error: { message: 'Unsupported value: reasoning_effort', param: 'reasoning_effort' } })
+      )
+      .mockResolvedValue(jsonResponse(200, { choices: [{ message: { content: 'Hello' } }] }));
+    const client = new OrbitLlmClient();
+    const request = { messages: [{ role: 'user' as const, content: 'Hi' }], reasoningEffort: 'low', cacheKey: 'k', maxOutputTokens: 100 };
+
+    expect((await client.chat(request)).content).toBe('Hello');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const last = JSON.parse(fetchMock.mock.calls[2][1].body);
+    expect(last).not.toHaveProperty('prompt_cache_key');
+    expect(last).not.toHaveProperty('reasoning_effort');
+    expect(last.max_completion_tokens).toBe(100);
+
+    await client.chat(request);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('does not retry a 400 that is not about a cost-tuning field', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(400, { error: { message: 'Invalid model', param: 'model' } }));
+    await expect(new OrbitLlmClient().chat({ messages: [{ role: 'user', content: 'Hi' }], reasoningEffort: 'low' })).rejects.toThrow(
+      /Invalid model/
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands back an answer the provider refused as invalid JSON, so the caller can ask again', async () => {
+    // Groq's JSON mode answers 400 when the model's text is not JSON, with that text in the error.
+    const refused = {
+      error: {
+        message: "Failed to generate JSON. Please adjust your prompt. See 'failed_generation' for more details.",
+        code: 'json_validate_failed',
+        failed_generation: 'Sure, here is a new plan: GOLD',
+      },
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(400, refused));
+    const response = await new OrbitLlmClient().chat({ messages: [{ role: 'user', content: 'Hi' }], json: true });
+    expect(response).toEqual({ content: 'Sure, here is a new plan: GOLD', toolCalls: [], finishReason: null, usage: null });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Without JSON mode the same answer is an error, as any other 400.
+    fetchMock.mockResolvedValueOnce(jsonResponse(400, refused));
+    await expect(new OrbitLlmClient().chat({ messages: [{ role: 'user', content: 'Hi' }] })).rejects.toThrow(/Failed to generate JSON/);
+  });
+
   it('gives up with a readable message when the wait is too long', async () => {
     fetchMock.mockResolvedValue(jsonResponse(429, { error: { message: 'Please try again in 2m10s.' } }));
 

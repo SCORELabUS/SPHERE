@@ -24,11 +24,51 @@ export interface LlmChatRequest {
   json?: boolean;
   /** Told how long the client waits when the provider asks it to slow down. */
   onRateLimit?: (waitSeconds: number) => void;
+  /** How much a reasoning model thinks before answering; its thoughts are billed as output. */
+  reasoningEffort?: string;
+  /** The most the answer may take, thoughts included. */
+  maxOutputTokens?: number;
+  /** Groups requests that share a prefix, so the provider can answer them from its cache. */
+  cacheKey?: string;
+}
+
+export interface LlmUsage {
+  promptTokens: number;
+  cachedTokens: number;
+  completionTokens: number;
+  reasoningTokens: number;
 }
 
 export interface LlmChatResponse {
   content: string | null;
   toolCalls: OrbitToolCall[];
+  /** Why the model stopped: 'length' means the answer was cut at maxOutputTokens. */
+  finishReason?: string | null;
+  usage?: LlmUsage | null;
+}
+
+// Request fields that only tune cost. Not every OpenAI-compatible provider takes
+// them, so one that is refused is dropped and the request sent again without it.
+const OPTIONAL_FIELDS = ['reasoning_effort', 'max_completion_tokens', 'prompt_cache_key'] as const;
+type OptionalField = (typeof OPTIONAL_FIELDS)[number];
+
+/** The cost-tuning field a provider's 400 answer complains about, if any. */
+function refusedField(err: any): OptionalField | null {
+  if (err?.providerStatus !== 400) return null;
+  const named = String(err.providerParam ?? '');
+  const detail = String(err.providerDetail ?? '');
+  return OPTIONAL_FIELDS.find(field => named === field || detail.includes(field)) ?? null;
+}
+
+function usageOf(payload: any): LlmUsage | null {
+  const usage = payload?.usage;
+  if (!usage || typeof usage !== 'object') return null;
+  return {
+    promptTokens: Number(usage.prompt_tokens) || 0,
+    cachedTokens: Number(usage.prompt_tokens_details?.cached_tokens) || 0,
+    completionTokens: Number(usage.completion_tokens) || 0,
+    reasoningTokens: Number(usage.completion_tokens_details?.reasoning_tokens) || 0,
+  };
 }
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -85,6 +125,7 @@ function isStreamingRefusal(err: any): boolean {
  */
 class OrbitLlmClient {
   private streamingRefused = false;
+  private refusedFields = new Set<OptionalField>();
 
   private get apiKey(): string {
     return (
@@ -108,16 +149,47 @@ class OrbitLlmClient {
   }
 
   async chat(request: LlmChatRequest): Promise<LlmChatResponse> {
-    const { response, done } = await this.send(request, false);
+    let sent: { response: Response; done: () => void };
+    try {
+      sent = await this.sendTrimmingFields(request, false);
+    } catch (err: any) {
+      // Some providers (Groq) refuse an answer that is not valid JSON in JSON mode
+      // and hand it back in the error. It is still the model's answer: the caller
+      // decides what to do with it, such as asking again with what was wrong.
+      if (request.json && typeof err?.failedGeneration === 'string') {
+        return { content: err.failedGeneration, toolCalls: [], finishReason: null, usage: null };
+      }
+      throw err;
+    }
+    const { response, done } = sent;
     try {
       const payload: any = await response.json().catch(() => ({}));
-      const message = payload?.choices?.[0]?.message ?? {};
+      const choice = payload?.choices?.[0] ?? {};
+      const message = choice.message ?? {};
       return {
         content: typeof message.content === 'string' ? message.content : null,
         toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+        finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
+        usage: usageOf(payload),
       };
     } finally {
       done();
+    }
+  }
+
+  /**
+   * Sends the request; when the provider refuses one of the cost-tuning fields,
+   * sends it again without that field, and leaves it out from then on.
+   */
+  private async sendTrimmingFields(request: LlmChatRequest, stream: boolean) {
+    for (;;) {
+      try {
+        return await this.send(request, stream);
+      } catch (err) {
+        const field = refusedField(err);
+        if (!field || this.refusedFields.has(field)) throw err;
+        this.refusedFields.add(field);
+      }
     }
   }
 
@@ -129,7 +201,7 @@ class OrbitLlmClient {
   async chatStream(request: LlmChatRequest, onDelta: (text: string) => void): Promise<LlmChatResponse> {
     if (!this.streamingRefused) {
       try {
-        return await this.readStream(await this.send(request, true), onDelta);
+        return await this.readStream(await this.sendTrimmingFields(request, true), onDelta);
       } catch (err) {
         if (!isStreamingRefusal(err)) throw err;
         // Asked once; from then on every answer is requested whole.
@@ -220,6 +292,14 @@ class OrbitLlmClient {
     if (request.json) {
       body.response_format = { type: 'json_object' };
     }
+    const optional: Record<OptionalField, unknown> = {
+      reasoning_effort: request.reasoningEffort || undefined,
+      max_completion_tokens: request.maxOutputTokens || undefined,
+      prompt_cache_key: request.cacheKey || undefined,
+    };
+    for (const field of OPTIONAL_FIELDS) {
+      if (optional[field] !== undefined && !this.refusedFields.has(field)) body[field] = optional[field];
+    }
 
     // The timeout covers the whole exchange, streamed body included.
     const controller = new AbortController();
@@ -267,6 +347,7 @@ class OrbitLlmClient {
         providerStatus: response.status,
         providerDetail: detail,
         providerParam: payload?.error?.param ?? null,
+        failedGeneration: typeof payload?.error?.failed_generation === 'string' ? payload.error.failed_generation : null,
       });
     }
     return { response, done };

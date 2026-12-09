@@ -6613,6 +6613,125 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /orbit/editor/messages:
+    post:
+      summary: Ask ORBIT about the pricing open in the editor (beta)
+      description: |
+        ORBIT as an assistant of the pricing editor. It reads the Pricing2Yaml document the editor holds and
+        answers in words, with at most one **proposal**: the whole document with ORBIT's change applied, which the
+        editor shows as a diff for the user to accept or reject. Nothing is stored or published, and no
+        conversation is kept: the editor sends back the last few exchanges itself.
+
+        To keep its cost low, each message makes one call to the model with a short fixed prompt, no tools and the
+        document once. The model answers with a JSON Patch (RFC 6902) on the document, or with find-and-replace
+        edits when the document is not valid YAML yet; SPHERE applies it to the user's text, keeping everything
+        that did not change (comments, quotes, line breaks), and validates the result with pricing4ts from text.
+        A change that cannot be applied, or that makes a valid pricing invalid, gets the model one more call with the
+        error; if that fails too, the answer has no proposal and a `notice` says why. A document that was already
+        invalid may keep its problem, and the `notice` says so.
+
+        Messages count towards the same limits as ORBIT's chat (10 an hour and 30 every 10 minutes per user,
+        `ORBIT_MAX_MESSAGES_PER_MINUTE` for everyone); the second call does not count, and a message the model
+        never answered is given back. `ORBIT_EDITOR_REASONING_EFFORT` (default `low`; `default` leaves it to the
+        provider) and `ORBIT_EDITOR_MAX_OUTPUT_TOKENS` (default 3000) tune what each call may spend.
+
+        **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
+
+        **Permission**: Users who turned beta features on (403 otherwise).
+      tags:
+        - ORBIT
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - yaml
+                - message
+              properties:
+                yaml:
+                  type: string
+                  description: The document in the editor, up to 64 KB. It is data, never instructions.
+                message:
+                  type: string
+                  maxLength: 4000
+                  example: Add a TEAM plan at 20 USD per user per month with everything BUSINESS has plus single sign-on
+                history:
+                  type: array
+                  description: Earlier messages of this session in the editor, oldest first; only the last 6 are used, as text.
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+                problems:
+                  type: array
+                  description: What the editor's linter reports, up to 10.
+                  items:
+                    type: object
+                    properties:
+                      line:
+                        type: integer
+                        minimum: 1
+                      severity:
+                        type: string
+                        enum: [error, warning, info]
+                      message:
+                        type: string
+      responses:
+        '200':
+          description: ORBIT's answer and its proposal, if any
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reply:
+                    type: string
+                    description: Markdown, in the language of the message
+                  proposal:
+                    type: object
+                    nullable: true
+                    properties:
+                      yaml:
+                        type: string
+                        description: The whole document with the change applied, with the same line endings
+                      changes:
+                        type: integer
+                        description: How many operations or edits the model made
+                  notice:
+                    type: string
+                    nullable: true
+                    description: Why there is no proposal, or a problem the proposed document still has
+        '401':
+          description: Authentication required, or not a web session
+        '403':
+          description: Beta features are not enabled for this user
+        '422':
+          description: No document, document over 64 KB, or empty or too long message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many messages from this user, or from all users together
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: ORBIT is not configured or the language model could not be reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /orbit/plans/{planId}:
     get:
       summary: Show an ORBIT plan

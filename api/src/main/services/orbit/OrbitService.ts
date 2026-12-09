@@ -200,20 +200,7 @@ class OrbitService {
       throw new Error('ORBIT UNAVAILABLE: ORBIT is not configured on this server');
     }
     await this.assertRoomFor(conversation.id, content, attachment);
-    this.hourlyMessageLimiter.consume(actor.id, 'messages', hourlyLimitRefusal);
-    try {
-      this.messageLimiter.consume(actor.id, 'messages');
-    } catch (err) {
-      this.hourlyMessageLimiter.refund(actor.id);
-      throw err;
-    }
-    try {
-      this.globalMessageLimiter.consume('all', 'messages', 'ORBIT is very busy right now. Try again in a minute');
-    } catch (err) {
-      this.messageLimiter.refund(actor.id);
-      this.hourlyMessageLimiter.refund(actor.id);
-      throw err;
-    }
+    const refundMessage = this.consumeMessage(actor);
 
     if (attachment) {
       await this.orbitConversationRepository.addAttachment(conversation.id, attachment);
@@ -255,9 +242,7 @@ class OrbitService {
         await this.orbitConversationRepository
           .removeTurn(conversation.id, newMessages.map(message => message.id), attachment?.id ?? null)
           .catch(() => undefined);
-        this.messageLimiter.refund(actor.id);
-        this.hourlyMessageLimiter.refund(actor.id);
-        this.globalMessageLimiter.refund('all');
+        refundMessage();
         throw err;
       }
       // A plan was proposed before the failure. The turn keeps it and closes
@@ -277,6 +262,33 @@ class OrbitService {
     return {
       messages: newMessages.map(message => toDisplay(message, conversation)).filter(isPresent),
       plan: turn.plan,
+    };
+  }
+
+  /**
+   * Takes one message from the user's allowances and from everyone's, the same
+   * for the chat and the pricing editor. The function it returns gives the
+   * message back, for one that came to nothing.
+   */
+  consumeMessage(actor: OrbitActor): () => void {
+    this.hourlyMessageLimiter.consume(actor.id, 'messages', hourlyLimitRefusal);
+    try {
+      this.messageLimiter.consume(actor.id, 'messages');
+    } catch (err) {
+      this.hourlyMessageLimiter.refund(actor.id);
+      throw err;
+    }
+    try {
+      this.globalMessageLimiter.consume('all', 'messages', 'ORBIT is very busy right now. Try again in a minute');
+    } catch (err) {
+      this.messageLimiter.refund(actor.id);
+      this.hourlyMessageLimiter.refund(actor.id);
+      throw err;
+    }
+    return () => {
+      this.messageLimiter.refund(actor.id);
+      this.hourlyMessageLimiter.refund(actor.id);
+      this.globalMessageLimiter.refund('all');
     };
   }
 
