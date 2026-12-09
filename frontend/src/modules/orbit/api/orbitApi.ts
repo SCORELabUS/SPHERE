@@ -4,6 +4,9 @@ import type {
   OrbitAttachmentInput,
   OrbitConversation,
   OrbitConversationSummary,
+  OrbitEditorHistoryMessage,
+  OrbitEditorProblem,
+  OrbitEditorReply,
   OrbitMessage,
   OrbitPlan,
   OrbitProgressEvent,
@@ -192,6 +195,29 @@ export function useOrbitApi() {
     return response.json();
   }, [fetchWithInterceptor]);
 
+  /**
+   * Asks ORBIT about the pricing open in the editor. It answers in one call and,
+   * when it changes something, with the whole document as it would leave it,
+   * which the editor shows as a diff: nothing is saved or published.
+   */
+  const sendEditorMessage = useCallback(
+    async (input: {
+      yaml: string;
+      message: string;
+      history: OrbitEditorHistoryMessage[];
+      problems: OrbitEditorProblem[];
+    }): Promise<OrbitEditorReply> => {
+      const response = await fetchWithInterceptor(`${ORBIT_BASE_PATH}/editor/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(await readError(response, 'ORBIT could not answer'));
+      return response.json();
+    },
+    [fetchWithInterceptor]
+  );
+
   return {
     getStatus,
     listConversations,
@@ -203,5 +229,6 @@ export function useOrbitApi() {
     getPlan,
     confirmPlan,
     cancelPlan,
+    sendEditorMessage,
   };
 }

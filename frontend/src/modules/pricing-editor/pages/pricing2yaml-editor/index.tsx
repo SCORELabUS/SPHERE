@@ -38,6 +38,8 @@ import { useAuth } from '../../../auth/hooks/useAuth';
 import { pricingYamlRequestInit } from '../../../core/utils/pricing-yaml';
 import { usePricing2YamlLinter } from '../../hooks/usePricing2YamlLinter';
 import { usePricing2YamlSnippets } from '../../hooks/usePricing2YamlSnippets';
+import { useEditorOrbit } from '../../hooks/useEditorOrbit';
+import { ALERTS_BESIDE_ORBIT_PANEL } from '../../components/orbit-assistant';
 import { templatesShortcutLabel } from '../../services/pricing2yaml/snippets';
 import type { LintDiagnostic, LintSeverity } from '../../services/pricing2yaml/linter';
 
@@ -110,6 +112,7 @@ export default function EditorPage() {
   const {getFromCache} = useCacheApi();
   const { getPricingBySlug } = usePricingsApi();
   const { authUser } = useAuth();
+  const orbit = useEditorOrbit();
 
   const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
   const [codeEditor, setCodeEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -643,7 +646,8 @@ export default function EditorPage() {
         </div>
       ) : null}
 
-      <Alerts messages={errors} />
+      {/* Kept clear of ORBIT's panel, whose message box it would cover. */}
+      <Alerts messages={errors} className={orbit.open ? ALERTS_BESIDE_ORBIT_PANEL : ''} />
     </>
   );
 }

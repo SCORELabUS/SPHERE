@@ -38,6 +38,7 @@ import OrbitImportService from '../services/orbit/OrbitImportService';
 import OrbitExecutorService from '../services/orbit/OrbitExecutorService';
 import OrbitService from '../services/orbit/OrbitService';
 import OrbitMcpService from '../services/orbit/OrbitMcpService';
+import OrbitEditorService from '../services/orbit/OrbitEditorService';
 import OidcService from '../services/OidcService';
 import OAuthService from '../services/OAuthService';
 import OAuthRepository from '../repositories/mongoose/OAuthRepository';
@@ -118,6 +119,7 @@ function initContainer(databaseType: string): AwilixContainer {
     orbitExecutorService: asClass(OrbitExecutorService).singleton(),
     orbitService: asClass(OrbitService).singleton(),
     orbitMcpService: asClass(OrbitMcpService).singleton(),
+    orbitEditorService: asClass(OrbitEditorService).singleton(),
   });
   return container;
 }

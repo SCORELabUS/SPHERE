@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { FiArrowUpRight, FiUploadCloud } from 'react-icons/fi';
 import { useEditorValue } from '../../hooks/useEditorValue';
+import { EditorOrbitButton } from '../../components/orbit-assistant';
 import { downloadYaml } from '../../services/export.service';
 import { getClearEditorValue } from '../../services/clear.service';
 import { dropdownVariants, transitionFast } from '../../../core/utils/motion-variants';
@@ -253,6 +254,8 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
           </AnimatePresence>
         </div>
 
+        <EditorOrbitButton />
+
         {/* Documentation */}
         <button
           type="button"
@@ -274,8 +277,8 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
               className="group inline-flex cursor-pointer items-center gap-2 rounded-lg bg-tp-primary px-3 py-2 text-xs font-semibold text-tp-on-primary shadow-sm transition-all hover:bg-tp-primary-hover hover:shadow-md"
             >
               <FiUploadCloud className="h-4 w-4" />
-              <span className="hidden sm:inline">Publish to SPHERE</span>
-              <span className="sm:hidden">Publish</span>
+              <span className="hidden 2xl:inline">Publish to SPHERE</span>
+              <span className="2xl:hidden">Publish</span>
               <FiArrowUpRight className="hidden h-3.5 w-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 xl:block" />
             </button>
             <EditorAccountMenu />
