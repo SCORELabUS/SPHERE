@@ -160,6 +160,12 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  {
+    path: '/pricing-optima/*/*/*',
+    methods: ['POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // The version graph of a pricing. PricingService.graph reads every lane with the
   // visibility rules of show(), so it is public like reading a pricing.
   {

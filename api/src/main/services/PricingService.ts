@@ -11,6 +11,8 @@ import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
   PricingService as PricingAnalytics,
+  type OptimizationFilters,
+  type OptimizationObjective,
   retrievePricingFromPath,
   retrievePricingFromText,
 } from 'pricing4ts/server';
@@ -502,7 +504,7 @@ class PricingService {
     pricingSlug: string,
     pricingVersion: string,
     reqUser?: LeanUser,
-    queryParams?: { collectionSlug?: string; limit?: string; offset?: string }
+    queryParams?: { collectionSlug?: string; collection?: string; collectionId?: string; limit?: string; offset?: string }
   ) {
     await assertOrganizationReadable(organizationId, reqUser);
     // Validations
@@ -519,30 +521,7 @@ class PricingService {
       offset: queryParams?.offset ? parseInt(queryParams.offset) : undefined,
     };
 
-    const { collection: collectionFilter, collectionId: collectionIdFilter } = (queryParams ?? {}) as {
-      collection?: string;
-      collectionId?: string;
-    };
-    const retrievedPricing = await this.pricingRepository.findOne(
-      pricingSlug,
-      organizationId,
-      {
-        version: pricingVersion,
-        includePrivate: true,
-      }
-    );
-    const canSeeVersion = retrievedPricing && await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing) && (
-      !retrievedPricing.versions[0]?.private ||
-      await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)
-    ) && this._matchesCollectionFilter(
-      retrievedPricing,
-      await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing),
-      collectionFilter,
-      collectionIdFilter
-    );
-    if (!retrievedPricing || !canSeeVersion) {
-      throw new Error('NOT FOUND: Pricing not found');
-    }
+    const version = await this._findReadableVersion(organizationId, pricingSlug, pricingVersion, reqUser, queryParams);
 
     if (!process.env.SERVER_STATICS_FOLDER) {
       throw new Error('SERVER_STATICS_FOLDER env not set');
@@ -558,7 +537,7 @@ class PricingService {
       configurationSpace = cachedConfigurationSpace;
     } else {
       // Configuariton space calculation
-      const pricingInfo: Pricing = retrievePricingFromPath(requirePricingFile(retrievedPricing.versions[0].yaml));
+      const pricingInfo: Pricing = retrievePricingFromPath(requirePricingFile(version.yaml));
       const pricingAnalytics = new PricingAnalytics(pricingInfo);
       configurationSpace = await pricingAnalytics.getConfigurationSpace();
       await this.cacheService.set(key, configurationSpace, 60 * 60 * 24);
@@ -574,6 +553,54 @@ class PricingService {
       configurationSpace.slice(startPaginationIndex, endPaginationIndex),
       configurationSpace.length,
     ];
+  }
+
+  async getOptimalSubscription(
+    organizationId: string,
+    pricingSlug: string,
+    pricingVersion: string,
+    reqUser: LeanUser,
+    filters: OptimizationFilters,
+    objective: OptimizationObjective
+  ) {
+    await assertOrganizationReadable(organizationId, reqUser);
+    if (!(await this.permissionService.actingAccess(reqUser, organizationId)).reachable) {
+      throw new Error('PERMISSION ERROR: API key does not have access to this organization');
+    }
+    const version = await this._findReadableVersion(organizationId, pricingSlug, pricingVersion, reqUser);
+    const pricing = retrievePricingFromText(await fs.promises.readFile(requirePricingFile(version.yaml), 'utf8'));
+    try {
+      return await new PricingAnalytics(pricing).getOptimalSubscription(filters, objective);
+    } catch (err) {
+      if (err instanceof Error && /^(?:No solution found|The maximum subscription cost is unbounded|Set maxPrice or maxSubscriptionSize)/.test(err.message)) {
+        throw new Error(`INVALID DATA: ${err.message}`);
+      }
+      // Solver diagnostics can include internal paths and pricing inputs.
+      throw new Error('Could not optimize this pricing version', { cause: err });
+    }
+  }
+
+  private async _findReadableVersion(
+    organizationId: string,
+    pricingSlug: string,
+    pricingVersion: string,
+    reqUser?: LeanUser,
+    queryParams?: { collection?: string; collectionId?: string }
+  ) {
+    const retrievedPricing = await this.pricingRepository.findOne(pricingSlug, organizationId, {
+      version: pricingVersion,
+      includePrivate: true,
+    });
+    const version = retrievedPricing?.versions[0];
+    if (!retrievedPricing || !version) throw new Error('NOT FOUND: Pricing not found');
+
+    const collectionVisible = await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing);
+    if (!collectionVisible ||
+        !this._matchesCollectionFilter(retrievedPricing, collectionVisible, queryParams?.collection, queryParams?.collectionId) ||
+        (version.private && !(await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)))) {
+      throw new Error('NOT FOUND: Pricing not found');
+    }
+    return version;
   }
 
   async create(

@@ -31,6 +31,10 @@ const loadFileRoutes = function (app: express.Application) {
     .delete(pricingController.destroyByNameAndOrganization);
 
   app
+    .route(baseUrl + '/pricing-optima/:organizationId/:pricingSlug/:pricingVersion')
+    .post(pricingController.getOptimalSubscription);
+
+  app
     .route(baseUrl + '/pricings/:organizationId/:pricingSlug/:pricingVersion')
     .get(pricingController.getConfigurationSpace)
     .post(upload, PricingValidator.create, handleValidation, pricingController.createVersion)
