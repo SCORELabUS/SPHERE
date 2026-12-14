@@ -8,6 +8,10 @@ vi.mock('../../main/config/container', () => ({
   // Only `createVersion` resolves something here: the followers to tell.
   default: { resolve: vi.fn(() => ({ notifyNewVersion: async () => undefined })) },
 }));
+vi.mock('../../main/policies/organizationVisibility', async importOriginal => ({
+  ...await importOriginal<typeof import('../../main/policies/organizationVisibility')>(),
+  canReadPricingParents: vi.fn(async () => true),
+}));
 vi.mock('pricing4ts/server', async importOriginal => {
   const actual = await importOriginal<typeof import('pricing4ts/server')>();
   // The analytics run MiniZinc; what they say does not matter here.
@@ -27,6 +31,8 @@ import { PricingPullRequest, PullRequestError } from '../../main/types/models/Pr
 import { LeanUser } from '../../main/types/models/User';
 import { PricingPrecondition } from '../../main/utils/pricing-etag';
 import { requirePricingFile } from '../../main/utils/pricing-files';
+import * as pricingFiles from '../../main/utils/pricing-files';
+import { canReadPricingParents } from '../../main/policies/organizationVisibility';
 import { dumpPricingDoc, loadPricingDoc, STORED_PRICING_MAX_BYTES, upgradeToLatestSyntax } from '../../main/utils/pricing-syntax';
 
 const objectId = () => new mongoose.Types.ObjectId().toString();
@@ -453,6 +459,38 @@ describe('Merging pull requests at the same time as other writes', () => {
     const merged = await f.merge(OWNER, id, preview);
     expect(merged.pullRequest.status).toBe('merged');
     expect(f.mergeFiles()).toHaveLength(1);
+  });
+
+  it('Releases the reservation when writing the merged YAML fails.', async () => {
+    const f = fixture();
+    const id = f.openPullRequest(goldAt(7.5));
+    const preview = await f.mergePreview(OWNER, id);
+    const write = vi.spyOn(pricingFiles, 'writeUploadedPricingFile').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await refusal(f.merge(OWNER, id, preview))).toMatchObject({ status: 500, code: 'MERGE_FAILED' });
+    } finally {
+      write.mockRestore();
+      logged.mockRestore();
+    }
+    expect(f.pullRequests.get(id)?.mergeLock).toBeUndefined();
+    expect((await f.merge(OWNER, id, preview)).pullRequest.status).toBe('merged');
+  });
+
+  it('Stops former readers before serving a pull request or a preview, even with a public version.', async () => {
+    const f = fixture();
+    const id = f.openPullRequest(goldAt(7.5));
+    const access = vi.mocked(canReadPricingParents);
+    access.mockResolvedValue(false);
+    try {
+      expect(await refusal(f.service.show(AUTHOR, id))).toMatchObject({ status: 404 });
+      expect(await refusal(f.service.list(AUTHOR, { pricingId: f.pricingId }))).toMatchObject({ status: 404 });
+      expect(await refusal(f.mergePreview(OWNER, id))).toMatchObject({ status: 404 });
+    } finally {
+      access.mockResolvedValue(true);
+    }
   });
 
   it('(e) Refuses edits and updates while it is merged, and publishes the proposal that was reviewed (CA-92).', async () => {

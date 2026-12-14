@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import fs from 'fs/promises';
 import container from '../config/container';
 import { PermissionEngine } from '../policies/PermissionEngine';
+import { canReadPricingParents } from '../policies/organizationVisibility';
 import PricingCollectionRepository from '../repositories/mongoose/PricingCollectionRepository';
 import PricingPullRequestRepository, { duplicateKeyFields } from '../repositories/mongoose/PricingPullRequestRepository';
 import PricingRepository, { PricingIdentityRef, StoredVersion } from '../repositories/mongoose/PricingRepository';
@@ -894,14 +895,15 @@ class PricingPullRequestService {
     };
     const lock = await this.pricingPullRequestRepository.reserveForMerge(id, proposalRevision, user.id, now, followed);
     if (!lock) throw await this.refusalOf(id, true);
-    const file = writeUploadedPricingFile(pricing.organizationId, pricing.slug, label, stamped.text, 'pr');
     // The revision read with the latest version, which the caller may read: they maintain P.
     const context: PricingRevisionContext = {
       precondition: { kind: 'tags', tags: [{ pricingId: String(pricing.pricingId), revision }] },
       mayRead: true,
     };
+    let file: string | undefined;
     let published;
     try {
+      file = writeUploadedPricingFile(pricing.organizationId, pricing.slug, label, stamped.text, 'pr');
       published = await this.pricingService.createVersion(
         { path: file },
         pricing.organizationId,
@@ -916,8 +918,11 @@ class PricingPullRequestService {
     } catch (error) {
       // A failure once the version was stored leaves it published: its file stays,
       // and the reservation lets the next load mark the pull request merged.
-      if (!(await this.pricingRepository.findMergedVersion(pricing.pricingId, id))) {
-        await Promise.allSettled([this.pricingPullRequestRepository.releaseMerge(id, lock.id), fs.rm(file, { force: true })]);
+      if (!file || !(await this.pricingRepository.findMergedVersion(pricing.pricingId, id))) {
+        await Promise.allSettled([
+          this.pricingPullRequestRepository.releaseMerge(id, lock.id),
+          ...(file ? [fs.rm(file, { force: true })] : []),
+        ]);
       }
       throw publishRefusal(error);
     }
@@ -1304,11 +1309,10 @@ class PricingPullRequestService {
     const stored = await this.pricingPullRequestRepository.findById(id);
     const pricing = stored && (await this.findPricing(stored.pricingId));
     if (!stored || !pricing) throw notFound();
-    const pullRequest = await this.reconcileMerge(stored);
     const viewer = await this.viewerOf(user, pricing);
-    const visible = (pullRequest.authorId === user.id && viewer.reader) || viewer.maintainer;
+    const visible = (stored.authorId === user.id && viewer.reader) || viewer.maintainer;
     if (!visible) throw notFound();
-    return { pullRequest, pricing, viewer };
+    return { pullRequest: await this.reconcileMerge(stored), pricing, viewer };
   }
 
   private async findPricing(pricingId: string): Promise<TargetPricing | null> {
@@ -1326,6 +1330,9 @@ class PricingPullRequestService {
   }
 
   private async viewerOf(user: LeanUser, pricing: TargetPricing): Promise<Viewer> {
+    if (!await canReadPricingParents(pricing.organizationId, pricing.collectionId, user, 'token')) {
+      return { user, reader: false, readsPrivate: false, maintainer: false };
+    }
     const readsPrivate = await this.permissionService.canReadPrivateVersions(
       user,
       { organizationId: pricing.organizationId, slug: pricing.slug, collectionSlug: pricing.collectionSlug },

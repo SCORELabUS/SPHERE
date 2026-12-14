@@ -82,7 +82,21 @@ export function writeUploadedPricingFile(
   ].join('/');
   const file = requirePricingFile(relative);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content, { encoding: 'utf8', flag: 'wx' });
+  const descriptor = fs.openSync(file, 'wx');
+  try {
+    try {
+      fs.writeFileSync(descriptor, content, 'utf8');
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  } catch (error) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (cleanupError) {
+      console.error('[Pricing files] Could not remove an incomplete pull request file', cleanupError);
+    }
+    throw error;
+  }
   return file;
 }
 
