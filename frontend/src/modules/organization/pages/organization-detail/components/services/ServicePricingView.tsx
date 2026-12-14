@@ -158,8 +158,15 @@ export default function ServicePricingView({
     );
   } else {
     body = (
-      <div className="min-w-0 overflow-x-auto">
-        <PricingRenderer pricing={ready.pricing} errors={ready.errors} onApplyVariables={applyVariables} />
+      // Laid out by the panel's width, not the window's: a narrow panel gets the
+      // plan cards instead of a table wider than itself.
+      <div className="min-w-0">
+        <PricingRenderer
+          pricing={ready.pricing}
+          errors={ready.errors}
+          onApplyVariables={applyVariables}
+          fit="container"
+        />
       </div>
     );
   }

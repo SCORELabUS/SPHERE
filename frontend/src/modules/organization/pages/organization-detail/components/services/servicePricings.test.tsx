@@ -5,6 +5,7 @@ import type { ServiceNode } from '../../../../api/serviceTreeApi';
 import ServiceTreeNode, { type LinkedPricing, type TreeContext } from './ServiceTreeNode';
 import ServicePricings from './ServicePricings';
 import ServicePricingView from './ServicePricingView';
+import ServiceDetail from './ServiceDetail';
 import type { ServicePricingSource } from './pricings';
 import { PricingRenderer } from '../../../../../pricing-editor/components/pricing-renderer';
 import PricingCardOverview from '../../../../../pricing/components/pricing-card-overview';
@@ -256,6 +257,8 @@ describe('A linked pricing rendered like its Overview', () => {
     expect(view.root.find(item => item.props['data-href'] !== undefined).props['data-href']).toBe('/pricings/org/alpha');
 
     const renderer = view.root.findByType(PricingRenderer);
+    // Laid out by the panel's width, so a narrow panel gets plan cards, never a table to scroll sideways.
+    expect(renderer.props.fit).toBe('container');
     await act(async () => renderer.props.onApplyVariables({ seats: 5 }));
     expect(parse).toHaveBeenLastCalledWith('saasName: Alpha\nvariables: {"seats":5}');
     expect(view.root.findByType(PricingRenderer).props.pricing).toEqual({
@@ -325,5 +328,43 @@ describe('A linked pricing rendered like its Overview', () => {
     await act(async () => view.root.findByType(PricingCardOverview).props.handleApplyVariables({ seats: 2 }));
     expect(view.root.findByType(PricingCardOverview).props.yamlText).toBe('saasName: Alpha\nvariables: {"seats":2}');
     await flush();
+  });
+});
+
+describe("The tabs of a service's details", () => {
+  it('wrap onto more rows when the panel is narrow, instead of scrolling sideways', () => {
+    let view: ReactTestRenderer | undefined;
+    act(() => {
+      view = create(
+        <ServiceDetail
+          orgName="Org"
+          nodes={[node]}
+          node={node}
+          tab="pricings"
+          onTab={() => {}}
+          highlightedInterface={null}
+          highlightedLink={null}
+          highlightedTerm={null}
+          highlightedPricing={null}
+          onSelectTerm={() => {}}
+          onSelectPricing={() => {}}
+          onSelect={() => {}}
+          linkedPricing={linkedPricing}
+          loadDocument={vi.fn()}
+          loadPricing={vi.fn()}
+        />
+      );
+    });
+
+    const tablist = view!.root.find(item => item.props.role === 'tablist');
+    expect(tablist.props.className).toContain('flex-wrap');
+    expect(tablist.props.className).not.toMatch(/overflow-x-(auto|scroll)/);
+    const tabs = tablist.findAll(item => item.props.role === 'tab');
+    expect(tabs.map(tab => textOf(tab))).toEqual(['Classification', 'Interfaces0', 'Pricings3', 'Consumption terms0', 'Links0']);
+    for (const tab of tabs) {
+      expect(tab.props.className).toContain('cursor-pointer');
+      expect(tab.props.className).toContain('grow');
+    }
+    act(() => view?.unmount());
   });
 });

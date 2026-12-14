@@ -196,8 +196,10 @@ export default function ServiceDetail({
       <div
         role="tablist"
         aria-label="Service"
-        // On a phone the tabs wrap onto lines of their own; from sm up they are one segmented control.
-        className="flex max-w-full flex-wrap gap-1 justify-self-start sm:flex-nowrap sm:gap-0 sm:overflow-x-auto sm:rounded-lg sm:border sm:border-tp-hairline"
+        // One segmented control. When the panel is too narrow for it, its tabs wrap onto
+        // more rows, each row filled, instead of scrolling sideways. Every tab draws its
+        // left and top hairlines one pixel out, where the control's border hides them.
+        className="flex max-w-full flex-wrap justify-self-start overflow-hidden rounded-lg border border-tp-hairline"
       >
         {(['classification', 'interfaces', 'pricings', 'terms', 'links'] as DetailTab[]).map(option => (
           <button
@@ -206,7 +208,7 @@ export default function ServiceDetail({
             role="tab"
             aria-selected={tab === option}
             onClick={() => onTab(option)}
-            className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-tp-hairline px-3 py-1.5 text-xs font-medium transition-colors sm:rounded-none sm:border-0 sm:border-l sm:px-3.5 sm:first:border-l-0 ${
+            className={`-mt-px -ml-px flex grow cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap border-l border-t border-tp-hairline px-3 py-1.5 text-xs font-medium transition-colors sm:px-3.5 ${
               tab === option
                 ? 'bg-tp-primary/10 text-tp-primary'
                 : 'text-tp-steel hover:text-tp-ink'
