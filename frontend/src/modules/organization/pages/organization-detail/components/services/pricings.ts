@@ -42,13 +42,15 @@ export function hiddenCount(hidden: number): string | null {
   return hidden > 0 ? `+${hidden} hidden` : null;
 }
 
-/** The pricing the details show: the one picked when the viewer may see it, or else the first they may. */
+/**
+ * The pricing the details render: the one picked, when the viewer may see it.
+ * None is rendered (nor read) until the viewer picks one.
+ */
 export function shownPricingIndex(
   visible: Array<{ index: number }>,
   selected: number | null
 ): number | null {
-  if (selected !== null && visible.some(entry => entry.index === selected)) return selected;
-  return visible[0]?.index ?? null;
+  return selected !== null && visible.some(entry => entry.index === selected) ? selected : null;
 }
 
 /** A version of a pricing as `GET /pricings/{org}/{slug}` returns it, newest first. */

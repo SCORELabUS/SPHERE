@@ -4,6 +4,7 @@ import ServicesTab from './ServicesTab';
 import ServiceOutline from './services/ServiceOutline';
 import ServiceJsonEditor from './services/ServiceJsonEditor';
 import ServiceDetail from './services/ServiceDetail';
+import ServiceTreeNode from './services/ServiceTreeNode';
 import type { Organization } from '../../../api/organizationsApi';
 import type { ServiceTreeView } from '../../../api/serviceTreeApi';
 
@@ -132,6 +133,7 @@ describe('ServicesTab linked pricings', () => {
     vi.stubGlobal('window', {
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
       location: { origin: 'http://localhost:5173', hostname: 'localhost' },
+      matchMedia: () => ({ matches: false }),
     });
     fetchMock = vi.fn(async () => ({ ok: true, text: async () => 'saasName: Buffer' }));
     vi.stubGlobal('fetch', fetchMock);
@@ -142,6 +144,40 @@ describe('ServicesTab linked pricings', () => {
   afterEach(() => {
     act(() => view.unmount());
     vi.unstubAllGlobals();
+  });
+
+  it('opens a service\'s pricings without reading any until one is picked', async () => {
+    mocks.getServiceTree.mockResolvedValue({
+      ...linkedTree,
+      nodes: [...linkedTree.nodes, { ...linkedTree.nodes[0], id: 'other', name: 'Other', pricingIds: ['p1'] }],
+    });
+    await mount();
+    const treeRow = (id: string) => view.root.findAllByType(ServiceTreeNode).find(item => item.props.node.id === id)!;
+    const detail = () => view.root.findByType(ServiceDetail).props;
+    const nothingRead = () => {
+      expect(mocks.getPricingBySlug).not.toHaveBeenCalled();
+      expect(mocks.getPublicPricingBySlug).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    };
+    nothingRead();
+
+    // Opening the "Pricings N" group shows the service's pricings, none picked.
+    act(() => treeRow('service').props.ctx.onSelect('service', 'pricings'));
+    expect(detail()).toMatchObject({ tab: 'pricings', highlightedPricing: null });
+    expect(detail().node.id).toBe('service');
+    expect(treeRow('service').props.ctx.selectedPricing).toBeNull();
+    nothingRead();
+
+    // Picking one among the cards (or in the tree) is what renders it.
+    act(() => detail().onSelectPricing(0));
+    expect(detail().highlightedPricing).toBe(0);
+    expect(treeRow('service').props.ctx.selectedPricing).toBe(0);
+
+    // Another service starts with none picked again, still on its Pricings tab.
+    act(() => treeRow('other').props.ctx.onSelect('other'));
+    expect(detail()).toMatchObject({ tab: 'pricings', highlightedPricing: null });
+    expect(detail().node.id).toBe('other');
+    nothingRead();
   });
 
   it('reads the version the tree lists with the viewer\'s session, once', async () => {

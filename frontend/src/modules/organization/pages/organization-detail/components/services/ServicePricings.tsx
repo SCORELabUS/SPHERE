@@ -7,16 +7,16 @@ import { planSummary, servicePricings, shownPricingIndex } from './pricings';
 interface Props {
   pricingIds: string[];
   linkedPricing: (pricingId: string) => LinkedPricing | null;
-  /** The pricing picked (in the tree or here), by its place in the service's list; the first visible one when none is. */
+  /** The pricing picked (in the tree or here), by its place in the service's list; none is rendered until one is. */
   selected: number | null;
   onSelect: (index: number) => void;
   loadPricing: PricingLoader;
 }
 
 /**
- * A service's pricings: a card for each one the viewer may list, and the one
- * picked rendered below them as the Overview of its page renders it. The ones
- * they may not list are only counted.
+ * A service's pricings: a card for each one the viewer may list and, once one
+ * is picked, that one rendered below them as the Overview of its page renders
+ * it (nothing is read before). The ones they may not list are only counted.
  */
 export default function ServicePricings({ pricingIds, linkedPricing, selected, onSelect, loadPricing }: Props) {
   if (!pricingIds.length) {
@@ -76,13 +76,20 @@ export default function ServicePricings({ pricingIds, linkedPricing, selected, o
           {hidden === 1 ? '1 pricing you cannot see' : `${hidden} pricings you cannot see`}
         </p>
       )}
-      {picked && (
+      {picked ? (
         <ServicePricingView
           key={picked.pricingId}
           pricingId={picked.pricingId}
           pricing={picked.pricing}
           loadPricing={loadPricing}
         />
+      ) : (
+        visible.length > 0 && (
+          <p className="flex items-center gap-2 rounded-xl border border-dashed border-tp-hairline-strong px-4 py-6 text-sm text-tp-steel">
+            <Iconify icon="mdi:arrow-up" width={16} className="shrink-0" />
+            {visible.length === 1 ? 'Pick the pricing above to see it here.' : 'Pick a pricing above to see it here.'}
+          </p>
+        )
       )}
     </div>
   );

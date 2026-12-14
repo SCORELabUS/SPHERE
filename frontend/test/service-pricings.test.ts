@@ -51,13 +51,15 @@ test('names only the pricings the viewer may list, keeping their place, and coun
   assert.deepEqual(servicePricings(['secret'], linked), { visible: [], hidden: 1 });
 });
 
-test('shows the pricing picked when visible, and otherwise the first visible one', () => {
+test('renders only the pricing picked, and none until one is', () => {
   const visible = [{ index: 0 }, { index: 2 }];
   assert.equal(shownPricingIndex(visible, 2), 2);
-  assert.equal(shownPricingIndex(visible, null), 0);
-  // A hidden pricing (or one gone after a save) is never shown.
-  assert.equal(shownPricingIndex(visible, 1), 0);
-  assert.equal(shownPricingIndex(visible, 7), 0);
+  assert.equal(shownPricingIndex(visible, 0), 0);
+  // Nothing picked: no pricing stands in for it.
+  assert.equal(shownPricingIndex(visible, null), null);
+  // A hidden pricing (or one gone after a save) is never shown, nor another in its place.
+  assert.equal(shownPricingIndex(visible, 1), null);
+  assert.equal(shownPricingIndex(visible, 7), null);
   assert.equal(shownPricingIndex([], 0), null);
 });
 

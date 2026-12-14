@@ -142,56 +142,78 @@ describe('The Pricings tab of a service', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows a card per visible pricing, counts the hidden and renders the first one', async () => {
+  const tab = (selected: number | null, loadPricing: (id: string) => Promise<ServicePricingSource>, onSelect = vi.fn()) => (
+    <ServicePricings
+      pricingIds={node.pricingIds}
+      linkedPricing={linkedPricing}
+      selected={selected}
+      onSelect={onSelect}
+      loadPricing={loadPricing}
+    />
+  );
+
+  it('shows a card per visible pricing and counts the hidden, rendering none until one is picked', async () => {
     const loadPricing = vi.fn(async () => source());
     const onSelect = vi.fn();
     await act(async () => {
-      view = create(
-        <ServicePricings
-          pricingIds={node.pricingIds}
-          linkedPricing={linkedPricing}
-          selected={null}
-          onSelect={onSelect}
-          loadPricing={loadPricing}
-        />
-      );
+      view = create(tab(null, loadPricing, onSelect));
     });
 
     const cards = view.root.findAll(item => item.type === 'button' && item.props['aria-pressed'] !== undefined);
-    expect(cards.map(card => card.props['aria-pressed'])).toEqual([true, false]);
+    expect(cards.map(card => card.props['aria-pressed'])).toEqual([false, false]);
+    cards.forEach(card => expect(card.props.className).toContain('cursor-pointer'));
     expect(textOf(view.root)).toContain('1 pricing you cannot see');
-    expect(loadPricing).toHaveBeenCalledWith('a');
-    expect(view.root.findByType(PricingRenderer).props.pricing).toEqual({ saasName: 'saasName: Alpha' });
+    // Nothing is read nor drawn: only an invitation to pick one.
+    expect(textOf(view.root)).toContain('Pick a pricing above to see it here.');
+    expect(loadPricing).not.toHaveBeenCalled();
+    expect(view.root.findAllByType(ServicePricingView)).toHaveLength(0);
+    expect(view.root.findAllByType(PricingRenderer)).toHaveLength(0);
 
     act(() => cards[1].props.onClick());
     expect(onSelect).toHaveBeenCalledWith(2);
   });
 
-  it('renders the pricing picked, never a hidden one', async () => {
+  it('renders the pricing picked, and nothing for a hidden one', async () => {
     const loadPricing = vi.fn(async (id: string) => source({ pricingId: id, yaml: `saasName: ${id}` }));
-    const render = (selected: number) =>
-      create(
-        <ServicePricings
-          pricingIds={node.pricingIds}
-          linkedPricing={linkedPricing}
-          selected={selected}
-          onSelect={vi.fn()}
-          loadPricing={loadPricing}
-        />
-      );
     await act(async () => {
-      view = render(2);
+      view = create(tab(null, loadPricing));
     });
+    expect(loadPricing).not.toHaveBeenCalled();
+
+    // Picking it (here or in the tree) reads and draws it.
+    await act(async () => view.update(tab(2, loadPricing)));
+    expect(loadPricing).toHaveBeenCalledTimes(1);
     expect(loadPricing).toHaveBeenLastCalledWith('b');
     expect(view.root.findByType(ServicePricingView).props.pricing).toBe(linked.b);
+    expect(view.root.findByType(PricingRenderer).props.pricing).toEqual({ saasName: 'saasName: b' });
+    const cards = view.root.findAll(item => item.type === 'button' && item.props['aria-pressed'] !== undefined);
+    expect(cards.map(card => card.props['aria-pressed'])).toEqual([false, true]);
+    expect(textOf(view.root)).not.toContain('Pick a pricing');
 
-    // The hidden one (at 1) is never read: the first visible one stands in.
-    act(() => view.unmount());
-    await act(async () => {
-      view = render(1);
-    });
-    expect(loadPricing).toHaveBeenLastCalledWith('a');
+    // The hidden one (at 1) is never read, and no other stands in for it.
+    await act(async () => view.update(tab(1, loadPricing)));
+    expect(loadPricing).toHaveBeenCalledTimes(1);
     expect(loadPricing).not.toHaveBeenCalledWith('secret');
+    expect(view.root.findAllByType(ServicePricingView)).toHaveLength(0);
+    expect(textOf(view.root)).toContain('Pick a pricing above to see it here.');
+  });
+
+  it('asks to pick the only pricing a service shows', async () => {
+    const loadPricing = vi.fn(async () => source());
+    await act(async () => {
+      view = create(
+        <ServicePricings pricingIds={['a']} linkedPricing={linkedPricing} selected={null} onSelect={vi.fn()} loadPricing={loadPricing} />
+      );
+    });
+    expect(textOf(view.root)).toContain('Pick the pricing above to see it here.');
+    expect(loadPricing).not.toHaveBeenCalled();
+  });
+
+  it('only counts the pricings when the viewer may see none of them', () => {
+    view = create(
+      <ServicePricings pricingIds={['secret']} linkedPricing={linkedPricing} selected={null} onSelect={vi.fn()} loadPricing={vi.fn()} />
+    );
+    expect(textOf(view.root)).toBe('1 pricing you cannot see');
   });
 
   it('says no pricing is linked', () => {
