@@ -465,3 +465,24 @@ export async function getPublicOrgCollections(orgId: string, filters?: Record<st
   const data = await response.json();
   return { collections: data.collections ?? [], total: data.total ?? 0 };
 }
+
+/**
+ * A pricing as a signed-out visitor reads it (only its public versions), sent
+ * with no credentials, as the organization page's visitor view reads the rest.
+ */
+export async function getPublicPricingBySlug(
+  organizationId: string,
+  slug: string,
+  collectionSlug?: string | null
+): Promise<{ pricingId?: string; name: string; slug: string; versions: any[] }> {
+  const url = `${BASE_URL}/pricings/${organizationId}/${encodeURIComponent(slug)}`;
+  const response = await fetch(
+    collectionSlug ? `${url}?collection=${encodeURIComponent(collectionSlug)}` : url,
+    { credentials: 'omit' }
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || 'Failed to load the pricing');
+  }
+  return response.json();
+}

@@ -65,6 +65,7 @@ import {
   MdOutlineDescription,
   MdOutlineUploadFile,
   MdOutlineFileDownload,
+  MdOpenInFull,
 } from 'react-icons/md';
 import { TbBinaryTree2, TbCurrencyDollar, TbMarkdown } from 'react-icons/tb';
 import { FaCrown, FaMicrosoft, FaShareAlt, FaWhatsapp } from 'react-icons/fa';
@@ -151,6 +152,7 @@ const iconMap: Record<string, IconType> = {
   'mdi:file-upload-outline': MdOutlineUploadFile,
   'mdi:download': MdOutlineFileDownload,
   'mdi:language-markdown-outline': TbMarkdown,
+  'mdi:arrow-expand': MdOpenInFull,
 };
 
 type IconifyProps = {

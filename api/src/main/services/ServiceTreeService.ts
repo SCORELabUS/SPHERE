@@ -184,10 +184,10 @@ class ServiceTreeService {
   async showDocument(
     organizationId: string,
     documentId: string,
-    reqUser: LeanUser & { orgRole?: OrgRole | null }
+    reqUser?: LeanUser & { orgRole?: OrgRole | null }
   ): Promise<MarkdownDocument> {
     const id = String(documentId).toLowerCase();
-    if (!canEditServiceTree(reqUser.orgRole)) {
+    if (!canEditServiceTree(reqUser?.orgRole)) {
       const tree = await this.serviceTreeRepository.findByOrganizationId(organizationId);
       const named = tree.nodes.some(node => node.consumptionTerms.some(term => term.documentId === id));
       if (!named) throw new Error('NOT FOUND: Document not found');
@@ -198,7 +198,7 @@ class ServiceTreeService {
     return shown;
   }
 
-  async show(organizationId: string, reqUser: LeanUser & { orgRole?: OrgRole | null }): Promise<ServiceTreeView> {
+  async show(organizationId: string, reqUser?: LeanUser & { orgRole?: OrgRole | null }): Promise<ServiceTreeView> {
     const tree = await this.serviceTreeRepository.findByOrganizationId(organizationId);
     return this.view(organizationId, tree, reqUser);
   }
@@ -270,12 +270,12 @@ class ServiceTreeService {
   private async view(
     organizationId: string,
     tree: ServiceTree,
-    reqUser: LeanUser & { orgRole?: OrgRole | null }
+    reqUser?: LeanUser & { orgRole?: OrgRole | null }
   ): Promise<ServiceTreeView> {
     return this.describe(
       tree,
       () => this.pricingService.indexByOrganizationId(organizationId, reqUser, { limit: 10000, offset: 0 }),
-      canEditServiceTree(reqUser.orgRole)
+      canEditServiceTree(reqUser?.orgRole)
     );
   }
 
