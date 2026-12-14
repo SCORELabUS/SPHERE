@@ -329,13 +329,22 @@ class PricingCollectionService {
     try {
       newCollectionData._organizationId = organizationId;
       newCollectionData.slug = generateSlug(newCollectionData.name);
+      const conflict = 'CONFLICT: A collection with this name already exists. Please choose another name.';
+      if (await this.pricingCollectionRepository.findRefByFolder(organizationId, newCollectionData.slug)) {
+        throw new Error(conflict);
+      }
 
       // A failed or concurrent upload must never write to a previous import's files.
       const collectionPath = this._getExtractPath(organizationId, newCollectionData.slug);
       await fs.promises.mkdir(collectionPath, { recursive: true });
       importPath = await fs.promises.mkdtemp(path.join(collectionPath, 'import-'));
       const extractedFiles = await decompressZip(file.path, importPath);
-      collection = await this.pricingCollectionRepository.create(newCollectionData);
+      try {
+        collection = await this.pricingCollectionRepository.create(newCollectionData);
+      } catch (error) {
+        if ((error as { code?: number }).code === 11000) throw new Error(conflict);
+        throw error;
+      }
 
       const pricingDatas = [];
       const pricingsWithErrors = [];
@@ -409,6 +418,7 @@ class PricingCollectionService {
       } catch (cleanupError) {
         console.error('Error cleaning up a failed collection import:', cleanupError);
       }
+      if (err instanceof Error && err.message.startsWith('CONFLICT:')) throw err;
       throw await this._handleCollectionCreationError(err as Error, undefined, newCollectionData, organizationId);
     } finally {
       await fs.promises.rm(file.path, { force: true }).catch(error => {
