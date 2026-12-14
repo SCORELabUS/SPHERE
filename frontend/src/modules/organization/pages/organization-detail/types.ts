@@ -11,6 +11,4 @@ export interface TreeNode {
   isCurrent?: boolean;
 }
 
-export type Tab = 'overview' | 'members' | 'invitations' | 'pricings' | 'collections' | 'services' | 'children' | 'permissions' | 'settings';
-
 export const PER_PAGE = 10;
