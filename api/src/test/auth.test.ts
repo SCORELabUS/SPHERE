@@ -350,7 +350,7 @@ describe('Auth Middleware - Integration Tests', () => {
           const response = await requestWithAuth(app, method, path, undefined, body);
           if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
             expect(response.status).toBe(403);
-            expect(response.body.error).toBe('PERMISSION ERROR: Beta features are not enabled for this user');
+            expect(response.body.error).toBe('PERMISSION ERROR: Services are not public');
             continue;
           }
           try {
