@@ -6,8 +6,15 @@ import { ForkedFrom, MergedFrom, PricingGraphLane, PricingGraphMergeSource } fro
 import container from '../config/container';
 import { processFileUris } from './FileService';
 import { sanitizePathSegment } from '../utils/path-utils';
-import { requirePricingFile, resolvePricingFile } from '../utils/pricing-files';
-import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
+import {
+  finalizePricingFile,
+  MAX_STORED_PRICING_BYTES,
+  readPricingFile,
+  readPricingText,
+  requirePricingFile,
+  writePricingText,
+} from '../utils/pricing-files';
+import { parsePricingKeepingCustom, retrievePricingKeepingCustom } from '../utils/pricing-custom';
 import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
@@ -606,11 +613,9 @@ class PricingService {
     if (cachedConfigurationSpace) {
       configurationSpace = cachedConfigurationSpace;
     } else {
-      // Configuariton space calculation
-      // Parsed as text: pricing4ts rewrites a file in an older syntax that it reads by path.
-      const pricingInfo: Pricing = retrievePricingFromText(
-        fs.readFileSync(requirePricingFile(retrievedPricing.versions[0].yaml), 'utf8')
-      );
+      // Configuration space calculation, parsed from the stored text: the
+      // path reader would rewrite a stored file in an older syntax.
+      const pricingInfo: Pricing = parsePricingKeepingCustom(await readPricingText(retrievedPricing.versions[0].yaml));
       const pricingAnalytics = new PricingAnalytics(pricingInfo);
       configurationSpace = await pricingAnalytics.getConfigurationSpace();
       await this.cacheService.set(key, configurationSpace, 60 * 60 * 24);
@@ -728,10 +733,8 @@ class PricingService {
 
     const sourceVersionDoc = sourcePricing.versions[0];
 
-    const sourceAbsolutePath = resolvePricingFile(sourceVersionDoc.yaml);
-    if (!sourceAbsolutePath || !fs.existsSync(sourceAbsolutePath)) {
-      throw new Error('NOT FOUND: Pricing file not found');
-    }
+    // The source's bytes, whether its file is stored plain or compressed.
+    const sourceBytes = await readPricingFile(sourceVersionDoc.yaml, MAX_STORED_PRICING_BYTES);
 
     // Copy before ever parsing: pricing4ts's retrievePricingFromPath can rewrite the file
     // it's given (schema/version normalization) as a side effect, and the source YAML
@@ -739,12 +742,12 @@ class PricingService {
     const uploadBaseFolder = path.resolve(process.cwd(), 'public', 'static', 'pricings', 'uploaded');
     const draftDir = path.resolve(uploadBaseFolder, sanitizePathSegment(sourcePricing.name, 'unknown-saas'));
     fs.mkdirSync(draftDir, { recursive: true });
-    const ext = path.extname(sourceAbsolutePath) || '.yml';
+    const ext = /^\.ya?ml$/i.test(path.extname(sourceVersionDoc.yaml)) ? path.extname(sourceVersionDoc.yaml) : '.yml';
     const copiedAbsolutePath = path.resolve(
       draftDir,
       `${sanitizePathSegment(sourceVersionDoc.version, '0.0.0')}-fork-${Date.now()}${ext}`
     );
-    fs.copyFileSync(sourceAbsolutePath, copiedAbsolutePath);
+    fs.writeFileSync(copiedAbsolutePath, sourceBytes);
 
     let versionCreated = false;
 
@@ -1028,6 +1031,10 @@ class PricingService {
           }
         }
 
+        // The file is final (upgraded, stamped, named): stored compressed from
+        // here on where SPHERE compresses. Never fails the publish.
+        await finalizePricingFile(yamlPath);
+
         processFileUris(pricing[0], ['yaml']);
 
         // A version added to a pricing that sits in a private collection the
@@ -1224,16 +1231,19 @@ class PricingService {
           if (!yamlRelativePath || processedPaths.has(yamlRelativePath)) continue;
 
           processedPaths.add(yamlRelativePath);
-          // Never a file outside the pricing folders, whatever the row says.
-          const absolutePath = resolvePricingFile(yamlRelativePath);
+          // Never a file outside the pricing folders, whatever the row says;
+          // plain or compressed, it is written back in the form SPHERE stores.
+          let yamlContent: string;
+          try {
+            yamlContent = await readPricingText(yamlRelativePath);
+          } catch {
+            continue;
+          }
 
-          if (!absolutePath || !fs.existsSync(absolutePath)) continue;
-
-          const yamlContent = fs.readFileSync(absolutePath, 'utf8');
           const yamlData = yaml.load(yamlContent) as Record<string, any>;
           if (yamlData && typeof yamlData === 'object') {
             yamlData['saasName'] = data.name;
-            fs.writeFileSync(absolutePath, yaml.dump(yamlData, { lineWidth: -1 }), 'utf8');
+            await writePricingText(yamlRelativePath, yaml.dump(yamlData, { lineWidth: -1 }));
           }
         }
       }

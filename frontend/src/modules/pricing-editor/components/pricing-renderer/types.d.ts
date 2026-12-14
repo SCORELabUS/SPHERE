@@ -40,4 +40,12 @@ interface PricingProps {
   errors: string[];
   style?: RenderingStyles;
   onApplyVariables?: (variables: Record<string, unknown>) => void;
+  /**
+   * What the layout follows: the window (`viewport`, the default) or the box it
+   * is drawn in (`container`), so a narrow panel gets the plan cards a phone
+   * gets instead of a table wider than itself.
+   */
+  fit?: PricingFit;
 }
+
+type PricingFit = "viewport" | "container";

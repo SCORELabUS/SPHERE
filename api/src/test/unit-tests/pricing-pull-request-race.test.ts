@@ -30,7 +30,7 @@ import PricingService from '../../main/services/PricingService';
 import { PricingPullRequest, PullRequestError } from '../../main/types/models/PricingPullRequest';
 import { LeanUser } from '../../main/types/models/User';
 import { PricingPrecondition } from '../../main/utils/pricing-etag';
-import { requirePricingFile } from '../../main/utils/pricing-files';
+import { readPricingText, requirePricingFile } from '../../main/utils/pricing-files';
 import * as pricingFiles from '../../main/utils/pricing-files';
 import { canReadPricingParents } from '../../main/policies/organizationVisibility';
 import { dumpPricingDoc, loadPricingDoc, STORED_PRICING_MAX_BYTES, upgradeToLatestSyntax } from '../../main/utils/pricing-syntax';
@@ -512,7 +512,7 @@ describe('Merging pull requests at the same time as other writes', () => {
     expect(merged.pullRequest.status).toBe('merged');
     expect(f.pullRequests.get(id)!.merged).toMatchObject({ proposalRevision: 1, versionId: merged.version.id });
     const published = f.versions.find(row => row._id === merged.version.id)!;
-    expect((loadPricingDoc(fs.readFileSync(requirePricingFile(published.yaml), 'utf8'), STORED_PRICING_MAX_BYTES) as any).plans.GOLD.price).toBe(7.5);
+    expect((loadPricingDoc(await readPricingText(published.yaml), STORED_PRICING_MAX_BYTES) as any).plans.GOLD.price).toBe(7.5);
   });
 
   it('(f) Refuses closing it while it is merged.', async () => {
@@ -544,7 +544,7 @@ describe('Merging pull requests at the same time as other writes', () => {
     await expect(f.merge(OWNER, id, preview)).rejects.toThrow('the process went down');
     const published = f.versions.find(row => row.mergedFrom?.prId === id)!;
     expect(published).toBeDefined();
-    expect(fs.existsSync(requirePricingFile(published.yaml))).toBe(true);
+    expect(await readPricingText(published.yaml)).toContain('saasName:');
     expect(f.pullRequests.get(id)).toMatchObject({ status: 'open', mergeLock: { revision: 1 } });
 
     const shown = await f.service.show(AUTHOR, id);

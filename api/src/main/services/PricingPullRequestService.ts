@@ -30,7 +30,7 @@ import {
 } from '../types/models/PricingPullRequest';
 import { LeanUser } from '../types/models/User';
 import { formatPricingEtag, PreconditionFailedError, PricingPrecondition, PricingRevisionContext } from '../utils/pricing-etag';
-import { requirePricingFile, writeUploadedPricingFile } from '../utils/pricing-files';
+import { COMPRESSED_SUFFIX, PricingFileTooLargeError, readPricingText, writeUploadedPricingFile } from '../utils/pricing-files';
 import { applyResolutions, MergeOutcome, MergeOutput, mergePricingDocs } from '../utils/pricing-merge';
 import { withPricingRevisionLock } from '../utils/pricing-revision-lock';
 import { suggestMergeLabel } from '../utils/pull-request-label';
@@ -921,7 +921,7 @@ class PricingPullRequestService {
       if (!file || !(await this.pricingRepository.findMergedVersion(pricing.pricingId, id))) {
         await Promise.allSettled([
           this.pricingPullRequestRepository.releaseMerge(id, lock.id),
-          ...(file ? [fs.rm(file, { force: true })] : []),
+          ...(file ? [fs.rm(file, { force: true }), fs.rm(file + COMPRESSED_SUFFIX, { force: true })] : []),
         ]);
       }
       throw publishRefusal(error);
@@ -1441,12 +1441,13 @@ class PricingPullRequestService {
    * does not load is tried once more.
    */
   private async readStored(version: StoredVersion): Promise<StoredText> {
-    const file = requirePricingFile(version.yaml);
     for (let attempt = 0; ; attempt++) {
-      if ((await fs.stat(file)).size > STORED_PRICING_MAX_BYTES) {
-        throw new PricingYamlError(413, 'PRICING_TOO_LARGE', `The pricing may take at most ${STORED_PRICING_MAX_BYTES} bytes`);
-      }
-      const raw = await fs.readFile(file, 'utf8');
+      const raw = await readPricingText(version.yaml, STORED_PRICING_MAX_BYTES).catch(error => {
+        if (error instanceof PricingFileTooLargeError) {
+          throw new PricingYamlError(413, 'PRICING_TOO_LARGE', `The pricing may take at most ${STORED_PRICING_MAX_BYTES} bytes`);
+        }
+        throw error;
+      });
       try {
         return { raw, ...this.loadStored(raw) };
       } catch (error) {

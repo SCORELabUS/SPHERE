@@ -31,7 +31,7 @@ import PricingPullRequestRepository, {
   duplicateKeyFields,
 } from '../main/repositories/mongoose/PricingPullRequestRepository';
 import { NewPricingPullRequest } from '../main/types/models/PricingPullRequest';
-import { requirePricingFile } from '../main/utils/pricing-files';
+import { COMPRESSED_SUFFIX, readPricingFile, readPricingText, requirePricingFile, writePricingText } from '../main/utils/pricing-files';
 import { mergePricingDocs } from '../main/utils/pricing-merge';
 import { dumpPricingDoc, loadPricingDoc, STORED_PRICING_MAX_BYTES, upgradeToLatestSyntax } from '../main/utils/pricing-syntax';
 
@@ -509,7 +509,9 @@ describe('Pricing pull requests', () => {
     pricingsToDelete.add(response.body.id);
     if (typeof response.body.yaml === 'string') {
       const relative = response.body.yaml.replace(/^https?:\/\/[^/]+\//, '');
-      generatedFilesToDelete.add(path.resolve(process.cwd(), 'public', relative));
+      const storedPath = requirePricingFile(relative);
+      generatedFilesToDelete.add(storedPath);
+      generatedFilesToDelete.add(storedPath + COMPRESSED_SUFFIX);
     }
     const stored = await PricingMongoose.findById(response.body.id).lean();
     return { id: response.body.id, slug: response.body.slug, pricingId: String(stored!.pricingId), version: params.version, text };
@@ -716,11 +718,11 @@ describe('Pricing pull requests', () => {
       const external = await outsider();
       // v2's file as the seeded pricings keep theirs: in syntax 2.1, which the updater changes beyond its number.
       const file = await fileOf(own.v2.id);
-      const older: any = { ...docOf(readFileSync(file, 'utf8')), syntaxVersion: '2.1' };
+      const older: any = { ...docOf(await readPricingText(file)), syntaxVersion: '2.1' };
       older.usageLimits.maxVisitsPerMonthAndPet = { ...older.usageLimits.maxVisitsPerMonthAndPet, type: 'TIME_DRIVEN' };
       delete older.usageLimits.maxVisitsPerMonthAndPet.period;
       const olderText = yaml.dump(older);
-      await fsp.writeFile(file, olderText);
+      await writePricingText(file, olderText);
       const proposal = structuredClone(older);
       proposal.plans.GOLD.price = 7.5;
 
@@ -1545,7 +1547,7 @@ describe('Pricing pull requests', () => {
     };
   };
   const fileOf = async (versionId: string) => requirePricingFile(String((await PricingMongoose.findById(versionId).lean())!.yaml));
-  const hashOf = async (versionId: string) => createHash('sha256').update(readFileSync(await fileOf(versionId))).digest('hex');
+  const hashOf = async (versionId: string) => createHash('sha256').update(await readPricingFile(await fileOf(versionId), STORED_PRICING_MAX_BYTES)).digest('hex');
   /**
    * What `uploaded/` holds: its top-level folders, and every file inside those
    * named after `folders` (the scene's pricings and organizations). The whole
@@ -1728,12 +1730,12 @@ describe('Pricing pull requests', () => {
       const own = await publicScene();
       // v2's file as the seeded pricings keep theirs: in syntax 2.1, which the updater changes beyond its number.
       const file = await fileOf(own.v2.id);
-      const older: any = { ...docOf(readFileSync(file, 'utf8')), syntaxVersion: '2.1' };
+      const older: any = { ...docOf(await readPricingText(file)), syntaxVersion: '2.1' };
       older.usageLimits.maxVisitsPerMonthAndPet = { ...older.usageLimits.maxVisitsPerMonthAndPet, type: 'TIME_DRIVEN' };
       delete older.usageLimits.maxVisitsPerMonthAndPet.period;
       older.billing = { monthly: 1, annual: 0.8 };
       const olderText = yaml.dump(older);
-      await fsp.writeFile(file, olderText);
+      await writePricingText(file, olderText);
       const { user: forker, organizationId: forkOrganizationId } = await createAndLoginUser('USER');
       const fork = await forkPricingIntoOrganization({
         token: forker.token, sourceOrganizationId: own.organizationId, sourceSlug: own.slug, sourceVersion: '2.0.0',
@@ -1747,8 +1749,8 @@ describe('Pricing pull requests', () => {
         void saasName; void createdAt;
         return rest;
       };
-      expect(withoutNameAndDate(docOf(readFileSync(await fileOf(fork.id), 'utf8')))).toEqual(withoutNameAndDate(older));
-      expect(readFileSync(file, 'utf8')).toBe(olderText);
+      expect(withoutNameAndDate(docOf(await readPricingText(await fileOf(fork.id))))).toEqual(withoutNameAndDate(older));
+      expect(await readPricingText(file)).toBe(olderText);
       expect((await forkTarget(forker.token, forkId)).body).toMatchObject({ canPropose: false, reason: 'NO_CHANGES' });
     });
 
@@ -1756,10 +1758,10 @@ describe('Pricing pull requests', () => {
       const own = await publicScene();
       // In 2.1 with the default billing, which pricing4ts leaves out when it writes the upgraded file.
       const file = await fileOf(own.v2.id);
-      const older: any = { ...docOf(readFileSync(file, 'utf8')), syntaxVersion: '2.1', billing: { monthly: 1 } };
+      const older: any = { ...docOf(await readPricingText(file)), syntaxVersion: '2.1', billing: { monthly: 1 } };
       older.usageLimits.maxVisitsPerMonthAndPet = { ...older.usageLimits.maxVisitsPerMonthAndPet, type: 'TIME_DRIVEN' };
       delete older.usageLimits.maxVisitsPerMonthAndPet.period;
-      await fsp.writeFile(file, yaml.dump(older));
+      await writePricingText(file, yaml.dump(older));
       const { user: forker, organizationId: forkOrganizationId } = await createAndLoginUser('USER');
       const fork = await forkPricingIntoOrganization({
         token: forker.token, sourceOrganizationId: own.organizationId, sourceSlug: own.slug, sourceVersion: '2.0.0',
@@ -1767,7 +1769,7 @@ describe('Pricing pull requests', () => {
       });
       const forkId = String((await PricingMongoose.findById(fork.id).lean())!.pricingId);
       const forkSlug = (await PricingMongoose.findById(fork.id).lean())!.slug;
-      const copy = readFileSync(await fileOf(fork.id), 'utf8');
+      const copy = await readPricingText(await fileOf(fork.id));
       // A new version of the fork through the ordinary upload, in 2.1: pricing4ts writes it again in 3.1.
       const upload = async (version: string, text: string) => {
         const upload = path.join(os.tmpdir(), `pull_request_${randomSuffix()}.yml`);
@@ -1783,7 +1785,7 @@ describe('Pricing pull requests', () => {
         return response.body.id as string;
       };
 
-      const same = docOf(readFileSync(await fileOf(await upload('2.0.1', copy)), 'utf8'));
+      const same = docOf(await readPricingText(await fileOf(await upload('2.0.1', copy))));
       expect(same).toMatchObject({ syntaxVersion: '3.1', variables: {} });
       expect(same).not.toHaveProperty('billing');
       expect((await forkTarget(forker.token, forkId)).body).toMatchObject({ canPropose: false, reason: 'NO_CHANGES' });
@@ -1939,7 +1941,7 @@ describe('Pricing pull requests', () => {
       old.plans.BASIC.price = 1;
       old.usageLimits.maxVisitsPerMonthAndPet = { ...old.usageLimits.maxVisitsPerMonthAndPet, type: 'TIME_DRIVEN' };
       delete old.usageLimits.maxVisitsPerMonthAndPet.period;
-      await fsp.writeFile(await fileOf(scene.f2.id), yaml.dump(old), 'utf8');
+      await writePricingText(await fileOf(scene.f2.id), yaml.dump(old));
 
       const preview = await previewFork(scene.forker.token, scene.forkId);
 
@@ -2628,7 +2630,11 @@ describe('Pricing pull requests', () => {
     const id = response.body.version.id;
     pricingsToDelete.add(id);
     const stored = await PricingMongoose.findById(id).lean();
-    if (stored) generatedFilesToDelete.add(requirePricingFile(String(stored.yaml)));
+    if (stored) {
+      const storedPath = requirePricingFile(stored.yaml);
+      generatedFilesToDelete.add(storedPath);
+      generatedFilesToDelete.add(storedPath + COMPRESSED_SUFFIX);
+    }
   }
 
   /** The `merge` preview as `token`'s user sees it. */
@@ -2676,7 +2682,7 @@ describe('Pricing pull requests', () => {
     const spy = vi.spyOn(pricingService, 'createVersion').mockImplementation(async (file: any, ...rest: any[]) => {
       const before = hashText(readFileSync(file.path, 'utf8'));
       const result = await (createVersion as any)(file, ...rest);
-      hashes.push({ before, after: hashText(readFileSync(file.path, 'utf8')) });
+      hashes.push({ before, after: hashText(await readPricingText(file.path)) });
       return result;
     });
     return { hashes, restore: () => spy.mockRestore() };
@@ -2783,11 +2789,11 @@ describe('Pricing pull requests', () => {
       const author = await outsider();
       // v2's file as the seeded pricings keep theirs: in syntax 2.1, which the updater changes beyond its number.
       const file = await fileOf(scene.v2.id);
-      const older: any = { ...docOf(readFileSync(file, 'utf8')), syntaxVersion: '2.1' };
+      const older: any = { ...docOf(await readPricingText(file)), syntaxVersion: '2.1' };
       older.usageLimits.maxVisitsPerMonthAndPet = { ...older.usageLimits.maxVisitsPerMonthAndPet, type: 'TIME_DRIVEN' };
       delete older.usageLimits.maxVisitsPerMonthAndPet.period;
       const olderText = yaml.dump(older);
-      await fsp.writeFile(file, olderText);
+      await writePricingText(file, olderText);
       // A proposal in the latest syntax: the merge publishes it in it, and the version it follows is in 2.1.
       const proposal = { ...goldAtNormalized(upgradeToLatestSyntax(older).doc, 7.5), version: '2.1.0' };
       const created = await open(author.token, { title: 'From 3.1', source: textSource(scene.pricingId, scene.v2.id, dumpPricingDoc(proposal)) });
@@ -2868,7 +2874,7 @@ describe('Pricing pull requests', () => {
       // Written once by the merge: publishing it did not rewrite it.
       expect(watched.hashes).toHaveLength(1);
       expect(watched.hashes[0].after).toBe(watched.hashes[0].before);
-      const published = readFileSync(requirePricingFile(String(stored.yaml)), 'utf8');
+      const published = await readPricingText(stored.yaml);
       const changed = changedLines(created.body.proposed.yaml, published).map(line => line.split(':')[0]);
       expect(changed).toContain('version');
       expect(changed).toContain('createdAt');
@@ -2918,10 +2924,10 @@ describe('Pricing pull requests', () => {
         expect(watched.hashes).toHaveLength(1);
         expect(watched.hashes[0].after).toBe(watched.hashes[0].before);
       }
-      const first = docOf(readFileSync(await fileOf(published[0]), 'utf8'));
+      const first = docOf(await readPricingText(await fileOf(published[0])));
       expect(first).toMatchObject({ syntaxVersion: '2.1', version: '2.1.5', plans: { GOLD: { price: 7.5 } } });
       expect(first.usageLimits.maxVisitsPerMonthAndPet.type).toBe('TIME_DRIVEN');
-      const latest = docOf(readFileSync(await fileOf((await list(scene.owner.token, scene.pricingId)).body.proposals.latest.id), 'utf8'));
+      const latest = docOf(await readPricingText(await fileOf((await list(scene.owner.token, scene.pricingId)).body.proposals.latest.id)));
       expect(latest).toMatchObject({ syntaxVersion: '3.1', version: '2.2.5', plans: { GOLD: { price: 7.5 }, PLATINUM: { price: 99 } } });
     });
 
@@ -2945,7 +2951,7 @@ describe('Pricing pull requests', () => {
       expect(preview.warnings).toContainEqual({ code: 'SYNTAX_UPGRADED' });
       const response = await mergeAs(scene.owner.token, created.body.id, preview, { version: '2.0.9' });
       expect(response.status, JSON.stringify(response.body)).toBe(200);
-      const published = docOf(readFileSync(await fileOf(response.body.version.id), 'utf8'));
+      const published = docOf(await readPricingText(await fileOf(response.body.version.id)));
       expect(published).toMatchObject({ syntaxVersion: '3.1', version: '2.0.9', plans: { BASIC: { price: 1 }, PLATINUM: { price: 99 } } });
     });
 
@@ -2963,7 +2969,7 @@ describe('Pricing pull requests', () => {
       expect(response.body.version).toMatchObject({ version: '9.0.0', private: true });
       const stored: any = await PricingMongoose.findById(response.body.version.id).lean();
       expect(stored.private).toBe(true);
-      expect(docOf(readFileSync(requirePricingFile(String(stored.yaml)), 'utf8')).plans).toMatchObject({
+      expect(docOf(await readPricingText(stored.yaml)).plans).toMatchObject({
         GOLD: { price: 987.65 }, PLATINUM: { price: 12 },
       });
     });
@@ -3182,7 +3188,7 @@ describe('Pricing pull requests', () => {
       expect(merged.headers.etag).toBe(await etagOf(moved, scene.owner.token));
       const stored: any = await PricingMongoose.findById(merged.body.version.id).lean();
       expect(stored.name).toBe(renamed);
-      expect(docOf(readFileSync(requirePricingFile(String(stored.yaml)), 'utf8')).saasName).toBe(renamed);
+      expect(docOf(await readPricingText(stored.yaml)).saasName).toBe(renamed);
     });
 
     it('Publishes one version when the same pull request is merged twice (CA-51).', async () => {

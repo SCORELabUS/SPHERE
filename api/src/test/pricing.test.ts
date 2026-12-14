@@ -25,6 +25,7 @@ import { randomSuffix } from './utils/helpers';
 import { createOrgScopedPermission, createMembership, createTestOrganizationDirect } from './utils/organizations';
 import PricingMongoose from '../main/repositories/mongoose/models/PricingMongoose';
 import PricingPullRequestMongoose from '../main/repositories/mongoose/models/PricingPullRequestMongoose';
+import { readPricingText } from '../main/utils/pricing-files';
 import EntityPermissionMongoose from '../main/repositories/mongoose/models/EntityPermissionMongoose';
 import { createEntityScopedPermission } from './utils/organizations/organizationTestUtils';
 import { createEntityPermission } from './utils/permissions/permissionTestUtils';
@@ -1072,9 +1073,7 @@ describe('Pricings API integration', () => {
 
       const yamlUrl = response.body.yaml;
       const relativePath = yamlUrl.replace(/^https?:\/\/[^/]+\//, '');
-      const staticFolder = (process.env.SERVER_STATICS_FOLDER || 'public/').replace(/\/$/, '/');
-      const localPath = path.resolve(process.cwd(), staticFolder + relativePath);
-      const yamlContent = await fs.readFile(localPath, 'utf8');
+      const yamlContent = await readPricingText(relativePath);
       const parsed = yaml.load(yamlContent) as Record<string, any>;
       expect(parsed.saasName).toBe(customName);
     });
@@ -1101,9 +1100,7 @@ describe('Pricings API integration', () => {
 
       const yamlUrl = response.body.yaml;
       const relativePath = yamlUrl.replace(/^https?:\/\/[^/]+\//, '');
-      const staticFolder = (process.env.SERVER_STATICS_FOLDER || 'public/').replace(/\/$/, '/');
-      const localPath = path.resolve(process.cwd(), staticFolder + relativePath);
-      const yamlContent = await fs.readFile(localPath, 'utf8');
+      const yamlContent = await readPricingText(relativePath);
       const parsed = yaml.load(yamlContent) as Record<string, any>;
       expect(parsed.saasName).toBe(serviceName);
     });
@@ -1130,9 +1127,7 @@ describe('Pricings API integration', () => {
 
       const yamlUrl = response.body.yaml;
       const relativePath = yamlUrl.replace(/^https?:\/\/[^/]+\//, '');
-      const staticFolder = (process.env.SERVER_STATICS_FOLDER || 'public/').replace(/\/$/, '/');
-      const localPath = path.resolve(process.cwd(), staticFolder + relativePath);
-      const yamlContent = await fs.readFile(localPath, 'utf8');
+      const yamlContent = await readPricingText(relativePath);
       const parsed = yaml.load(yamlContent) as Record<string, any>;
       expect(parsed.saasName).toBe(serviceName);
     });
@@ -1161,9 +1156,7 @@ describe('Pricings API integration', () => {
       expect(yamlUrl).toBeDefined();
 
       const relativePath = yamlUrl.replace(/^https?:\/\/[^/]+\//, '');
-      const staticFolder = (process.env.SERVER_STATICS_FOLDER || 'public/').replace(/\/$/, '/');
-      const localPath = path.resolve(process.cwd(), staticFolder + relativePath);
-      const yamlContent = await fs.readFile(localPath, 'utf8');
+      const yamlContent = await readPricingText(relativePath);
       const parsed = yaml.load(yamlContent) as Record<string, any>;
       expect(parsed.saasName).toBe(serviceName);
     });
@@ -1733,9 +1726,7 @@ describe('Pricings API integration', () => {
       const yamlRelativePath = response.body.versions[0].yaml;
       expect(yamlRelativePath).toBeDefined();
 
-      const staticFolder = process.env.SERVER_STATICS_FOLDER || 'public/';
-      const absolutePath = path.resolve(staticFolder, yamlRelativePath);
-      const yamlContent = await fs.readFile(absolutePath, 'utf8');
+      const yamlContent = await readPricingText(yamlRelativePath);
       const yamlData = yaml.load(yamlContent) as Record<string, any>;
 
       expect(yamlData['saasName']).toBe(newName);
@@ -1766,7 +1757,6 @@ describe('Pricings API integration', () => {
       expect(response.body.name).toBe(newName);
       expect(response.body.versions.length).toBe(2);
 
-      const staticFolder = process.env.SERVER_STATICS_FOLDER || 'public/';
       const processedPaths = new Set<string>();
 
       for (const version of response.body.versions) {
@@ -1776,8 +1766,7 @@ describe('Pricings API integration', () => {
         if (processedPaths.has(yamlRelativePath)) continue;
         processedPaths.add(yamlRelativePath);
 
-        const absolutePath = path.resolve(staticFolder, yamlRelativePath);
-        const yamlContent = await fs.readFile(absolutePath, 'utf8');
+        const yamlContent = await readPricingText(yamlRelativePath);
         const yamlData = yaml.load(yamlContent) as Record<string, any>;
 
         expect(yamlData['saasName']).toBe(newName);
@@ -2399,10 +2388,7 @@ describe('Pricings API integration', () => {
       expect(stored?.createdAt.toISOString()).toBe(releasedAt.toISOString());
 
       // The stored YAML says the same instant, so consumers comparing both agree.
-      const storedYaml = await fs.readFile(
-        path.resolve(process.env.SERVER_STATICS_FOLDER || 'public', stored!.yaml),
-        'utf8'
-      );
+      const storedYaml = await readPricingText(stored!.yaml);
       expect((yaml.load(storedYaml) as { createdAt: string }).createdAt).toBe(releasedAt.toISOString());
     });
 
@@ -3193,10 +3179,7 @@ describe('Pricings API integration', () => {
 
       // The forked YAML carries the fork's instant too, not the origin version's date.
       const forked = await PricingMongoose.findOne({ _id: response.body.id }).lean();
-      const forkedYaml = await fs.readFile(
-        path.resolve(process.env.SERVER_STATICS_FOLDER || 'public', forked!.yaml),
-        'utf8'
-      );
+      const forkedYaml = await readPricingText(forked!.yaml);
       expect(new Date((yaml.load(forkedYaml) as { createdAt: string }).createdAt).getTime()).toBe(forkedCreatedAt);
     });
 
@@ -3451,11 +3434,7 @@ describe('Pricings API integration', () => {
       const source = await createPricingForOrganization({ organizationId: sourceOrganizationId });
 
       const originDocument = await PricingMongoose.findOne({ _id: source.id }).lean();
-      const originPath = path.resolve(
-        process.env.SERVER_STATICS_FOLDER || 'public/',
-        originDocument!.yaml
-      );
-      const originalContent = await fs.readFile(originPath, 'utf8');
+      const originalContent = await readPricingText(originDocument!.yaml);
 
       const response = await forkRequest(forker.token, {
         sourceOrganizationId,
@@ -3466,7 +3445,7 @@ describe('Pricings API integration', () => {
       trackFork(response.body);
 
       expect(response.status).toBe(200);
-      expect(await fs.readFile(originPath, 'utf8')).toBe(originalContent);
+      expect(await readPricingText(originDocument!.yaml)).toBe(originalContent);
     });
   });
 

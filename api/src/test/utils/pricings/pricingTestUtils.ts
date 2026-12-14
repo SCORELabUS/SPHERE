@@ -98,7 +98,10 @@ export const forkPricingIntoOrganization = async (params: {
   testContainer.resolve('pricingsToDelete').add(response.body.id);
   if (typeof response.body.yaml === 'string') {
     const relativePath = response.body.yaml.replace(/^https?:\/\/[^/]+\//, '');
-    testContainer.resolve('generatedFilesToDelete').add(path.resolve(process.cwd(), 'public', relativePath));
+    const absolute = path.resolve(process.cwd(), 'public', relativePath);
+    testContainer.resolve('generatedFilesToDelete').add(absolute);
+    // New versions are stored compressed, next to the YAML path.
+    testContainer.resolve('generatedFilesToDelete').add(`${absolute}.gz`);
   }
 
   return { slug: response.body.slug, name: response.body.name, id: response.body.id };
