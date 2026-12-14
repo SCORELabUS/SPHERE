@@ -2852,7 +2852,7 @@ paths:
         - `displayName`: Updated human-readable name (max 255 chars)
         - `description`: Updated description (can be `null` to clear)
         - `avatar`: Updated avatar (can be `null` to clear)
-        - `servicesPublic`: Allow beta users outside the organization to read its services tree
+        - `servicesPublic`: Allow visitors to read the services tree of a public organization
         - `visibility`: `public`, `unlisted`, or `private`; absent values default to `public`
 
       tags:
@@ -3381,17 +3381,15 @@ paths:
         `parentId`; siblings keep the order of the list), the pricings linked to them and
         whether the caller may edit the tree.
 
-        **Authentication**: User token
-
-        **Permission**: Any member of the organization (OWNER, ADMIN or MEMBER), or any
-        beta user when `servicesPublic` is true. Requires beta features to be turned on
-        (`PUT /users/me/settings/beta-features`); otherwise 403.
+        **Permission**: Members can read with beta features enabled. A public organization
+        with `servicesPublic` enabled can also be read anonymously. Authenticated callers
+        must have beta features enabled.
 
         **Pricings**: `pricings` only holds the linked pricings the caller may list in the
         organization. A `pricingId` in a node that is missing from it is a pricing the caller
         cannot see.
       tags: [Organizations]
-      security: [{ ApiKeyAuth: [] }]
+      security: [{}, { BearerAuth: [] }, { ApiKeyAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/OrganizationId'
       responses:
@@ -3401,7 +3399,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServiceTreeView'
-        '401': { description: Authentication required }
         '403':
           description: Services are not public and the caller is not a member, or beta features are off
           content:
@@ -3551,16 +3548,14 @@ paths:
       summary: Read the Markdown file of a consumption term (beta)
       description: |
         Returns the text of a consumption term's file, to render it. Read like the tree
-        (`GET /orgs/{organizationId}/services`): members, or any beta user when `servicesPublic`
-        is true. Members and visitors only read the files the saved tree names; OWNER and ADMIN
+        (`GET /orgs/{organizationId}/services`). Members and visitors only read the files
+        the saved tree names; OWNER and ADMIN
         also read the files of a draft they are editing. Clients render it as Markdown without
         raw HTML.
 
-        **Authentication**: User token
-
-        **Permission**: as `GET /orgs/{organizationId}/services`. Requires beta features.
+        **Permission**: as `GET /orgs/{organizationId}/services`.
       tags: [Organizations]
-      security: [{ ApiKeyAuth: [] }]
+      security: [{}, { BearerAuth: [] }, { ApiKeyAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/OrganizationId'
         - name: documentId
@@ -10103,7 +10098,7 @@ components:
                 description: Organization visibility. Private organizations also restrict their collections and pricings.
               servicesPublic:
                 type: boolean
-                description: Allow beta users outside the organization to read its services tree.
+                description: Allow visitors to read the services tree of a public organization.
               displayName:
                 type: string
                 description: Updated human-readable name for the organization (max 255 chars)
