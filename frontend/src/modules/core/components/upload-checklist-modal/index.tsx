@@ -119,7 +119,7 @@ function CheckRow({ check }: { check: Check }) {
   const quiet = check.status === 'pending' || check.status === 'skipped';
   const aside = check.status === 'passed' ? check.detail : check.status === 'pending' ? undefined : STATUS_TEXT[check.status];
   return (
-    <li className="flex gap-3 py-1.5" data-check={check.id} data-status={check.status}>
+    <li className="flex gap-3 py-1.5" data-check={check.id} data-status={check.status} tabIndex={check.status === 'failed' ? -1 : undefined}>
       <span className="pt-px">
         <StatusIcon status={check.status} />
       </span>
@@ -178,6 +178,13 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isOpen, close]);
+
+  useEffect(() => {
+    if (state?.phase !== 'failed') return;
+    const failed = dialogRef.current?.querySelector<HTMLElement>('[data-status="failed"]');
+    failed?.scrollIntoView({ block: 'start' });
+    failed?.focus({ preventScroll: true });
+  }, [state?.phase]);
 
   if (!state) return null;
 

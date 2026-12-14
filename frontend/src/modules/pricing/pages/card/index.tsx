@@ -1,3 +1,4 @@
+import type { PublishedEditorSource } from '../../../pricing-editor/services/pricing-loading';
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
@@ -40,7 +41,7 @@ import GetPricingMenu from '../../components/get-pricing-menu';
 import NewVersionMenu from '../../components/new-version-menu';
 import ForkPricingModal from '../../components/fork-pricing-modal';
 import type { VersionData, Tab, TreeAnalytics } from '../../types/card';
-import { hasAnalytics } from '../../../core/utils/pricing-analytics';
+import { formatAnalyticsPrice, hasAnalytics } from '../../../core/utils/pricing-analytics';
 import { pricingVersionNameMatches } from './pricing-version-validation';
 import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
 import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
@@ -354,7 +355,13 @@ export default function CardPage() {
 
   const handleNewVersionInEditor = (mode: 'visual' | 'code') => {
     const latest = versions[0];
-    if (latest) router.push(buildEditorPath(latest, mode));
+    if (latest && organizationId && slug) {
+      const publishedPricing: PublishedEditorSource = {
+        organizationId, slug, collectionSlug: collectionSlug || null,
+        name: pricingName || slug, version: latest.version, yaml: latest.yaml,
+      };
+      router.push(buildEditorPath(latest, mode), { state: { publishedPricing } });
+    }
   };
 
   const handleCopyLink = (v: VersionData) => {
@@ -868,8 +875,8 @@ export default function CardPage() {
         >
           {[
             { l: 'Configurations', v: a?.configurationSpaceSize?.toLocaleString() ?? '—' },
-            { l: 'Min price', v: a ? `$${a.minSubscriptionPrice.toFixed(2)}` : '—' },
-            { l: 'Max price', v: a ? `$${a.maxSubscriptionPrice.toFixed(2)}` : '—' },
+            { l: 'Min price', v: formatAnalyticsPrice(a?.minSubscriptionPrice, currentVersion?.currency ?? pricing?.currency) },
+            { l: 'Max price', v: formatAnalyticsPrice(a?.maxSubscriptionPrice, currentVersion?.currency ?? pricing?.currency) },
             { l: 'Versions', v: String(versions.length) },
           ].map(s => (
             <div key={s.l} className="rounded-xl border border-tp-hairline bg-tp-canvas p-3">

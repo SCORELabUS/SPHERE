@@ -8,6 +8,7 @@ import { processFileUris } from './FileService';
 import { sanitizePathSegment } from '../utils/path-utils';
 import { requirePricingFile, resolvePricingFile } from '../utils/pricing-files';
 import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
+import { PricingDataError, readPricingForPublish } from '../utils/pricing-publish-validation';
 import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
@@ -797,7 +798,8 @@ class PricingService {
 
       const filePath = typeof pricingFile === 'string' ? pricingFile : pricingFile.path;
       // Like retrievePricingFromPath, without losing `custom` when an older syntax is rewritten.
-      uploadedPricing = retrievePricingKeepingCustom(filePath);
+      const upload = forkedFrom ? { pricing: retrievePricingKeepingCustom(filePath), issues: [] } : readPricingForPublish(filePath);
+      uploadedPricing = upload.pricing;
 
       // A fork already knows which pricing (if any) it should attach a new version to,
       // resolved by origin rather than by name/slug: skip the usual name-based lookup.
@@ -876,6 +878,8 @@ class PricingService {
       if (!collectionId && previousPricing && previousPricing.versions[0]._collectionId) {
         collectionId = previousPricing.versions[0]._collectionId.toString();
       }
+
+      if (upload.issues.length > 0) throw new PricingDataError(upload.issues);
 
       // The release instant lives both in the database and in the YAML. When the
       // caller dictates it (a new version's release time, a fork's creation time),
@@ -1003,7 +1007,7 @@ class PricingService {
         return pricing;
       });
     } catch (err) {
-      if (err instanceof PreconditionFailedError) throw err;
+      if (err instanceof PreconditionFailedError || err instanceof PricingDataError) throw err;
       const error = err as Error & { code?: number };
       if (error.code === 11000 || error.message.includes('E11000')) {
         const pricingName = name || uploadedPricing?.saasName || 'Pricing';
