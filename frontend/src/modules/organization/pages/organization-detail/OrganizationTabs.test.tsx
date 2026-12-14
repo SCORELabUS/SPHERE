@@ -220,6 +220,27 @@ describe('Organization page tabs', () => {
       expect(selectedSection('Pricings')).toEqual(['pricings']);
     });
 
+    it('associates the section panel and moves focus with arrows without activating it', async () => {
+      await render('tab=members');
+      const panel = view.root.findByProps({ role: 'tabpanel' });
+      const members = view.root.findByProps({ 'data-section': 'members' });
+      const invitations = view.root.findByProps({ 'data-section': 'invitations' });
+      expect(panel.props['aria-labelledby']).toBe(members.props.id);
+      expect(members.props['aria-controls']).toBe(panel.props.id);
+      expect(members.props.tabIndex).toBe(0);
+      expect(invitations.props.tabIndex).toBe(-1);
+      const focus = vi.fn();
+      const preventDefault = vi.fn();
+      members.props.onKeyDown({
+        key: 'ArrowRight',
+        currentTarget: { parentElement: { querySelectorAll: () => [{}, { focus }, {}] } },
+        preventDefault,
+      });
+      expect(focus).toHaveBeenCalledOnce();
+      expect(preventDefault).toHaveBeenCalledOnce();
+      expect(selectedSection('People')).toEqual(['members']);
+    });
+
     it('gives a member People with Members and Invitations, and no Permissions or Settings', async () => {
       mocks.auth.user = { id: 'colleague', role: 'USER' };
       await render();

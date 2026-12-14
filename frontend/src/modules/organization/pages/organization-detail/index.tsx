@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import Iconify from '../../../core/components/iconify';
@@ -159,6 +159,8 @@ export default function OrganizationDetailPage() {
   const activeSection = resolveSection(searchParams.get(TAB_PARAM), sections);
   const activeTab = tabOf(activeSection);
   const activeTabSections = sectionsOf(activeTab, sections);
+  const sectionPanelId = useId();
+  const hasSectionTabs = activeTabSections.length > 1;
   /** The section each tab showed last, opened again when the tab is picked. */
   const lastSectionsRef = useRef<Partial<Record<OrgTab, OrgSection>>>({});
   useEffect(() => {
@@ -869,10 +871,11 @@ export default function OrganizationDetailPage() {
       </div>
 
       {/* ═══ TAB CONTENT ═══ */}
-      <div className="mx-auto max-w-5xl px-4 py-6 md:px-8">
-        {activeTabSections.length > 1 && (
+      {hasSectionTabs && (
+        <div className="mx-auto max-w-5xl px-4 pt-6 md:px-8">
           <SectionTabs
             label={TAB_META[activeTab].label}
+            panelId={sectionPanelId}
             active={activeSection}
             onSelect={selectSection}
             sections={activeTabSections.map(section => ({
@@ -881,7 +884,15 @@ export default function OrganizationDetailPage() {
               count: sectionCounts[section],
             }))}
           />
-        )}
+        </div>
+      )}
+      <div
+        className={`mx-auto max-w-5xl px-4 pb-6 md:px-8 ${hasSectionTabs ? '' : 'pt-6'}`}
+        id={hasSectionTabs ? sectionPanelId : undefined}
+        role={hasSectionTabs ? 'tabpanel' : undefined}
+        aria-labelledby={hasSectionTabs ? `${sectionPanelId}-${activeSection}` : undefined}
+        tabIndex={hasSectionTabs ? 0 : undefined}
+      >
         <AnimatePresence mode="wait">
           {activeSection === 'overview' && (
             <OverviewTab
