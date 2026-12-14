@@ -11,6 +11,7 @@ import {
   finalizePricingFile,
   isCompressiblePricingFile,
   isInternalPricingFileName,
+  MAX_STORED_PRICING_BYTES,
   PricingFileTooLargeError,
   readPricingFile,
   readPricingText,
@@ -102,6 +103,22 @@ describe('reading', () => {
 
     fs.rmSync(abs(UPLOADED));
     await expect(readPricingFile(UPLOADED, 1024)).rejects.toThrow('NOT FOUND');
+  });
+
+  it('keeps larger plain YAML readable unless the caller sets a limit', async () => {
+    const text = '#'.repeat(MAX_STORED_PRICING_BYTES + 1);
+    write(UPLOADED, text);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await finalizePricingFile(UPLOADED)).toBe('plain');
+      expect((await readPricingText(UPLOADED)).length).toBe(text.length);
+      await expect(readPricingText(UPLOADED, MAX_STORED_PRICING_BYTES)).rejects.toBeInstanceOf(PricingFileTooLargeError);
+      await writePricingText(UPLOADED, text);
+      expect(exists(`${UPLOADED}.gz`)).toBe(false);
+      expect((await readPricingText(UPLOADED)).length).toBe(text.length);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('applies the limit to the decompressed text, so a small file that expands is refused', async () => {

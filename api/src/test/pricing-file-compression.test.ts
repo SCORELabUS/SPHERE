@@ -301,13 +301,15 @@ describe('Compressed pricing files', { timeout: 60000 }, () => {
         zip.finalize();
       });
 
-      const response = await request(app)
+      const name = `BulkGz_${randomSuffix()}`;
+      const upload = () => request(app)
         .post(`${BASE_PATH}/collections/${organizationId}/bulk`)
         .set('Authorization', `Bearer ${user.token}`)
-        .field('name', `BulkGz_${randomSuffix()}`)
+        .field('name', name)
         .field('description', 'Compressed bulk upload')
         .field('private', 'false')
         .attach('zip', zipPath);
+      const response = await upload();
       expect(response.status).toBe(201);
       const collection = await PricingCollectionMongoose.findOne({ _organizationId: organizationId }).sort({ _id: -1 }).lean();
       collectionsToDelete.add(String(collection!._id));
@@ -320,6 +322,11 @@ describe('Compressed pricing files', { timeout: 60000 }, () => {
       const text = await readPricingText(stored);
       expect(text).not.toContain('smuggled');
       expect((yaml.load(text) as any).saasName).toBe(fixture.saasName);
+      const packed = await fs.readFile(`${resolvePricingFile(stored)}.gz`);
+
+      const duplicate = await upload();
+      expect(duplicate.body.error).toMatch(/already exists/i);
+      expect(await fs.readFile(`${resolvePricingFile(stored)}.gz`)).toEqual(packed);
     });
   });
 

@@ -16,7 +16,7 @@ const gunzipAsync = promisify(zlib.gunzip);
  */
 export const COMPRESSED_SUFFIX = '.gz';
 
-/** The most a stored pricing may take once decompressed, for reads that set no limit of their own. */
+/** The maximum uncompressed size for gzip copies when a reader sets no smaller limit. */
 export const MAX_STORED_PRICING_BYTES = 32 * 1024 * 1024;
 
 const PRICING_NAME = /\.ya?ml$/i;
@@ -172,7 +172,7 @@ type StoredRead = { bytes: Buffer; compressed: boolean } | 'missing' | 'too-larg
  * before they remove the old one, so one of them is always there; a read that
  * finds neither (it looked in between) looks once more.
  */
-async function readStored(absolute: string, maxBytes: number): Promise<StoredRead> {
+async function readStored(absolute: string, maxBytes: number, plainMaxBytes: number): Promise<StoredRead> {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (PRICING_NAME.test(absolute)) {
       // A compressed text is smaller than the text, but for a few bytes of header.
@@ -187,7 +187,7 @@ async function readStored(absolute: string, maxBytes: number): Promise<StoredRea
         }
       }
     }
-    const plain = await readRegularFile(absolute, maxBytes);
+    const plain = await readRegularFile(absolute, plainMaxBytes);
     if (plain === 'too-large') return 'too-large';
     if (plain !== 'missing') return { bytes: plain.bytes, compressed: false };
   }
@@ -196,20 +196,21 @@ async function readStored(absolute: string, maxBytes: number): Promise<StoredRea
 
 /**
  * The bytes of a pricing file whose path the database stores, read only when
- * it lands inside the pricing folders (`resolvePricingFile`) and holds at most
- * `maxBytes` (once decompressed). Compressed and plain files read the same.
+ * it lands inside the pricing folders (`resolvePricingFile`). An explicit
+ * `maxBytes` applies to both forms. By default, only gzip output is capped,
+ * since larger YAML files stay plain and were already accepted by SPHERE.
  * Throws NOT FOUND otherwise (`PricingFileTooLargeError` when it is too large).
  */
-export async function readPricingFile(stored: unknown, maxBytes: number): Promise<Buffer> {
+export async function readPricingFile(stored: unknown, maxBytes?: number): Promise<Buffer> {
   const file = requirePricingFile(stored);
-  const read = await readStored(file, maxBytes);
+  const read = await readStored(file, maxBytes ?? MAX_STORED_PRICING_BYTES, maxBytes ?? Infinity);
   if (read === 'too-large') throw new PricingFileTooLargeError();
   if (read === 'missing') throw new Error('NOT FOUND: Pricing file not found');
   return read.bytes;
 }
 
 /** The text of a stored pricing file, as `readPricingFile` reads it. */
-export async function readPricingText(stored: unknown, maxBytes = MAX_STORED_PRICING_BYTES): Promise<string> {
+export async function readPricingText(stored: unknown, maxBytes?: number): Promise<string> {
   return (await readPricingFile(stored, maxBytes)).toString('utf8');
 }
 
@@ -421,7 +422,7 @@ export async function writePricingText(stored: unknown, text: string): Promise<v
   const bytes = Buffer.from(text, 'utf8');
   await withFileLock(absolute, async () => {
     await fs.promises.mkdir(path.dirname(absolute), { recursive: true });
-    if (pricingFileCompressionEnabled() && isCompressiblePricingFile(absolute)) {
+    if (bytes.length <= MAX_STORED_PRICING_BYTES && pricingFileCompressionEnabled() && isCompressiblePricingFile(absolute)) {
       await writeCompressedCopy(absolute, bytes);
       await removeIfPresent(absolute);
       return;

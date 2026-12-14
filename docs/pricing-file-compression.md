@@ -162,3 +162,5 @@ docker exec -w /usr/src/server sphere-server npx tsx --tsconfig tsconfig.json sc
 ```
 
 Back up the volume before `--apply`, as with any change to stored files.
+
+The 32 MiB limit caps gzip output. Larger YAML files stay plain and remain readable by the pricing services. Collection ZIP imports use a new directory per upload and skip reserved gzip and partial files before writing any entries.
