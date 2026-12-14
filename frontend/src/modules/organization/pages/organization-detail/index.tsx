@@ -144,7 +144,8 @@ export default function OrganizationDetailPage() {
   /** Whose own rows the tabs mark and offer to leave: nobody's in a preview. */
   const tabsUserId = viewMode === 'self' ? authUser.user?.id : undefined;
   const previewCandidates = useMemo(() => previewMembers(members), [members]);
-  const showServices = useBetaFeature('organization-services');
+  const servicesBetaEnabled = useBetaFeature('organization-services');
+  const showServices = isPublicView ? org?.servicesPublic === true : servicesBetaEnabled;
 
   /* ─── Tabs ─── */
   // People groups Members, Invitations and Permissions, and Pricings groups

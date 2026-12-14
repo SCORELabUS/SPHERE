@@ -6,7 +6,7 @@ import path from 'path';
 import archiver from 'archiver';
 import { handleError } from '../utils/users/helpers';
 import { memberAudience } from '../services/OrganizationMemberViewService';
-import { resolvePricingFile } from '../utils/pricing-files';
+import { MAX_STORED_PRICING_BYTES, readPricingFile } from '../utils/pricing-files';
 
 class PricingCollectionController {
   private readonly pricingCollectionService: PricingCollectionService;
@@ -122,6 +122,27 @@ class PricingCollectionController {
         return;
       }
 
+      if (!process.env.COLLECTIONS_FOLDER) {
+        throw new Error('Collections folder not defined in the environment.');
+      }
+
+      // Read before anything is sent: files may be stored compressed, and a
+      // missing one is left out of the archive, as before.
+      const entries: Array<{ name: string; content: Buffer }> = [];
+      for (const pricing of pricingsToDownload) {
+        let content: Buffer;
+        try {
+          // Only files inside the pricing folders, whatever a stored path says.
+          content = await readPricingFile(pricing.yaml, MAX_STORED_PRICING_BYTES);
+        } catch {
+          continue;
+        }
+        const extension = path.extname(pricing.yaml) || '.yml';
+        // Archive names are a public collection format.  Do not leak or couple
+        // them to the internal, organization-namespaced storage path.
+        entries.push({ name: path.posix.join(pricing.name, `${pricing.version}${extension}`), content });
+      }
+
       const zipFileName = `${collectionSlug}.zip`;
       res.setHeader('Content-Disposition', `attachment; filename=${zipFileName}`);
       res.setHeader('Content-Type', 'application/zip');
@@ -139,22 +160,9 @@ class PricingCollectionController {
 
       archive.pipe(res);
 
-      if (!process.env.COLLECTIONS_FOLDER) {
-        throw new Error('Collections folder not defined in the environment.');
+      for (const entry of entries) {
+        archive.append(entry.content, { name: entry.name });
       }
-
-      pricingsToDownload.forEach(pricing => {
-        // Only files inside the pricing folders, whatever a stored path says.
-        const relativePath = resolvePricingFile(pricing.yaml);
-        if (!relativePath) return;
-        const extension = path.extname(pricing.yaml) || '.yml';
-
-        archive.file(relativePath, {
-          // Archive names are a public collection format.  Do not leak or couple
-          // them to the internal, organization-namespaced storage path.
-          name: path.posix.join(pricing.name, `${pricing.version}${extension}`),
-        });
-      });
 
       archive.on('error', (err: any) => {
         throw new Error(err);

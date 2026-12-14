@@ -16,6 +16,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import request from 'supertest';
 import fs from 'fs/promises';
 import path from 'path';
+import { readPricingText } from '../main/utils/pricing-files';
 import mongoose from 'mongoose';
 import unzipper from 'unzipper';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -163,7 +164,7 @@ describe('Private pricing versions are only for callers allowed to read them', {
     it('refuses a stored file path, and the version keeps serving its own file', async () => {
       const { organization, hidden, outsider } = await setup();
       const target: any = await PricingMongoose.findOne({ slug: hidden.name, _organizationId: organization.id }).lean();
-      const secret = await fs.readFile(path.resolve(process.cwd(), 'public', target.yaml), 'utf8');
+      const secret = await readPricingText(target.yaml);
 
       const ownName = `own-${randomSuffix()}`;
       expect((await publish(outsider.token, outsider.personalOrganizationId, ownName, '1.0.0', false)).status).toBe(200);

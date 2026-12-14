@@ -21,8 +21,11 @@ import VariablesEditor from './components/VariablesEditor';
 export function PricingRenderer({
   pricing,
   onApplyVariables,
+  fit = 'viewport',
 }: Readonly<PricingProps>): JSX.Element {
   const [variablesModalOpen, setVariablesModalOpen] = useState(false);
+  // Laid out by the box it is drawn in: the same steps as the window's (sm, md, lg).
+  const byBox = fit === 'container';
 
   const resolvedCurrency =
     pricing.currency in CURRENCIES
@@ -30,8 +33,8 @@ export function PricingRenderer({
       : pricing.currency;
 
   return (
-    <section className="py-6 sm:py-8">
-      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+    <section className={byBox ? '@container py-6' : 'py-6 sm:py-8'}>
+      <div className={`mx-auto w-full max-w-7xl ${byBox ? 'px-4 @2xl:px-6 @5xl:px-8' : 'px-4 sm:px-6 lg:px-8'}`}>
         {/* <PricingCard pricing={pricing} /> */}
 
         {Object.keys(pricing.variables ?? {}).length > 0 && (
@@ -63,14 +66,21 @@ export function PricingRenderer({
           addOns={pricing.addOns ?? {}}
           currency={resolvedCurrency}
           tags={pricing.tags}
+          fit={fit}
         />
 
         {pricing.addOns && Object.values(pricing.addOns).length > 0 && (
-          <div className="mt-12 sm:mt-16">
-            <h2 className="mb-6 text-center text-3xl font-extrabold tracking-tight text-tp-ink sm:text-4xl lg:text-5xl">
+          <div className={byBox ? 'mt-12 @2xl:mt-16' : 'mt-12 sm:mt-16'}>
+            <h2
+              className={`mb-6 text-center text-3xl font-extrabold tracking-tight text-tp-ink ${
+                byBox ? '@2xl:text-4xl @5xl:text-5xl' : 'sm:text-4xl lg:text-5xl'
+              }`}
+            >
               Add-Ons
             </h2>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div
+              className={`grid grid-cols-1 gap-4 ${byBox ? '@2xl:grid-cols-2 @5xl:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-3'}`}
+            >
               {(() => {
                 const publicPlanKeys = Object.entries(pricing.plans ?? {})
                   .filter(([, p]) => !p.private)

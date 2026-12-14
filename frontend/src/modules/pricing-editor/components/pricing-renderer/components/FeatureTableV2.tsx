@@ -6,6 +6,7 @@ import { camelToTitle } from '../shared/stringUtils';
 import { formatMoneyDisplay, formatUsageDisplay } from '../shared/value-helpers';
 import { useState } from 'react';
 import PALETTE from '../shared/planPalette';
+import type { PricingFit } from '../types.d';
 
 interface FeatureTableV2Props {
   plans: Record<string, Plan>;
@@ -14,6 +15,8 @@ interface FeatureTableV2Props {
   addOns: Record<string, AddOn> | undefined;
   currency?: string | undefined;
   tags?: string[];
+  /** `container`: the table only when the box it is drawn in has the room a window would need for it; plan cards otherwise. */
+  fit?: PricingFit;
 }
 
 type Row = { id: string; type: 'feature' | 'usageLimit'; key: string };
@@ -41,7 +44,16 @@ function hasNonEmptyValue(value: unknown): boolean {
   return true;
 }
 
-export function FeatureTableV2({ plans, features, usageLimits, addOns, currency, tags }: Readonly<FeatureTableV2Props>) {
+export function FeatureTableV2({
+  plans,
+  features,
+  usageLimits,
+  addOns,
+  currency,
+  tags,
+  fit = 'viewport',
+}: Readonly<FeatureTableV2Props>) {
+  const byBox = fit === 'container';
   const planKeys = Object.keys(plans);
   const featureKeys = Object.keys(features);
   const addOnKeys = Object.keys(addOns ?? {});
@@ -513,7 +525,7 @@ export function FeatureTableV2({ plans, features, usageLimits, addOns, currency,
     const publicPlanKeys = planKeys.filter(k => plans[k].private !== true);
 
     return (
-      <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className={`mt-8 grid grid-cols-1 gap-4 ${byBox ? '@2xl:grid-cols-2' : 'sm:grid-cols-2'}`}>
         {publicPlanKeys.map((planKey, index) => renderMobilePlanCard(planKey, index))}
       </div>
     );
@@ -524,7 +536,7 @@ export function FeatureTableV2({ plans, features, usageLimits, addOns, currency,
   return (
     <div className="mt-8 w-full">
       {/* Desktop: table view */}
-      <div className="hidden overflow-x-auto md:block">
+      <div className={`hidden overflow-x-auto ${byBox ? '@3xl:block' : 'md:block'}`}>
         {renderTable(untaggedFeatureKeys)}
 
         {sortedTags.map((tag, index) => {
@@ -572,7 +584,7 @@ export function FeatureTableV2({ plans, features, usageLimits, addOns, currency,
       </div>
 
       {/* Mobile: card view */}
-      <div className="block md:hidden">
+      <div className={byBox ? 'block @3xl:hidden' : 'block md:hidden'}>
         {renderMobileCards()}
 
         {sortedTags.map((tag, index) => {

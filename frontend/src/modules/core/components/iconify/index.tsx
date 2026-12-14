@@ -65,6 +65,7 @@ import {
   MdOutlineDescription,
   MdOutlineUploadFile,
   MdOutlineFileDownload,
+  MdOpenInFull,
   MdOutlineWidgets,
   MdOutlineSettings,
 } from 'react-icons/md';
@@ -155,6 +156,7 @@ const iconMap: Record<string, IconType> = {
   'mdi:widgets-outline': MdOutlineWidgets,
   'mdi:cog-outline': MdOutlineSettings,
   'mdi:language-markdown-outline': TbMarkdown,
+  'mdi:arrow-expand': MdOpenInFull,
 };
 
 type IconifyProps = {

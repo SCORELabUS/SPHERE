@@ -1,7 +1,7 @@
 import fs from 'fs';
 import yaml from 'js-yaml';
 import { Pricing } from 'pricing4ts';
-import { retrievePricingFromPath } from 'pricing4ts/server';
+import { retrievePricingFromPath, retrievePricingFromText } from 'pricing4ts/server';
 
 /** The top-level `custom` object of a Pricing2Yaml text, if it has one. */
 export function customOf(text: string): Record<string, unknown> | undefined {
@@ -34,4 +34,16 @@ export function retrievePricingKeepingCustom(filePath: string): Pricing {
     fs.writeFileSync(filePath, `${rewritten.replace(/\s*$/, '\n')}${yaml.dump({ custom }, { lineWidth: -1 })}`, 'utf8');
   }
   return { ...pricing, custom };
+}
+
+/**
+ * The same pricing `retrievePricingKeepingCustom` gives, parsed from a stored
+ * file's text (`readPricingText`): an older syntax is brought up to the latest
+ * in memory only, so the stored file is never rewritten.
+ */
+export function parsePricingKeepingCustom(text: string): Pricing {
+  const pricing = retrievePricingFromText(text);
+  if (!/^custom\s*:/m.test(text)) return pricing;
+  const custom = customOf(text);
+  return custom ? { ...pricing, custom } : pricing;
 }

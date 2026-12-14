@@ -383,18 +383,25 @@ describe('Service tree (beta) API integration', () => {
     expect(response.status).toBe(403);
   });
 
-  it('Shows a published tree to beta users outside the organization, but not to other visitors.', async () => {
+  it('Shows a published tree to visitors and keeps the beta and organization gates for other reads.', async () => {
     const { token, organizationId } = await betaOwner();
     const { user: outsider } = await createAndLoginUser('USER');
     const changed = await request(app).put(`${BASE_PATH}/orgs/${organizationId}`)
       .set('Authorization', `Bearer ${token}`).send({ servicesPublic: true });
     expect(changed.status).toBe(200);
-    expect((await request(app).get(servicesPath(organizationId))).status).toBe(403);
+    const visitor = await request(app).get(servicesPath(organizationId)).expect(200);
+    expect(visitor.body.canEdit).toBe(false);
     expect((await request(app).get(servicesPath(organizationId)).set('Authorization', `Bearer ${outsider.token}`)).status).toBe(403);
     await enableBeta(outsider.token);
     const published = await request(app).get(servicesPath(organizationId)).set('Authorization', `Bearer ${outsider.token}`);
     expect(published.status).toBe(200);
     expect(published.body.canEdit).toBe(false);
+    const settings = `${BASE_PATH}/orgs/${organizationId}`;
+    await request(app).put(settings)
+      .set('Authorization', `Bearer ${token}`).send({ visibility: 'private' }).expect(200);
+    await request(app).get(servicesPath(organizationId)).expect(404);
+    await request(app).put(settings)
+      .set('Authorization', `Bearer ${token}`).send({ visibility: 'public' }).expect(200);
     await request(app).put(`${BASE_PATH}/orgs/${organizationId}`)
       .set('Authorization', `Bearer ${token}`).send({ servicesPublic: false });
     expect((await request(app).get(servicesPath(organizationId)).set('Authorization', `Bearer ${outsider.token}`)).status).toBe(403);
@@ -507,6 +514,11 @@ describe('Service tree (beta) API integration', () => {
       expect((await readFile(token, organizationId, draft.body.id)).status).toBe(200);
       expect((await readFile(outsider.token, organizationId, named.body.id)).status).toBe(403);
       expect((await uploadFile(member.token, organizationId, { fileName: 'test-member.md', content: MARKDOWN })).status).toBe(403);
+      await request(app).put(`${BASE_PATH}/orgs/${organizationId}`)
+        .set('Authorization', `Bearer ${token}`).send({ servicesPublic: true }).expect(200);
+      const publicDocument = (id: string) => request(app).get(`${documentsPath(organizationId)}/${id}`);
+      expect((await publicDocument(named.body.id).expect(200)).body.content).toBe(MARKDOWN);
+      await publicDocument(draft.body.id).expect(404);
     });
 
     it('Keeps a file the tree stops naming for a day, then deletes it on a later save.', async () => {
