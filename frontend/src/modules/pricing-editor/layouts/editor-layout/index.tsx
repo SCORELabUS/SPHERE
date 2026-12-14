@@ -11,7 +11,7 @@ import { useCacheApi } from '../../components/pricing-renderer/api/cacheApi';
 import { v4 as uuidv4 } from 'uuid';
 import { serializeDraftToYaml } from '../../services/pricing2yaml';
 import type { PricingDraft } from '../../services/pricing2yaml';
-import { EditorOrbitPanel, EditorOrbitProvider, OrbitProposalReview } from '../../components/orbit-assistant';
+import { EditorOrbitButton, EditorOrbitPanel, EditorOrbitProvider, OrbitProposalReview } from '../../components/orbit-assistant';
 
 export default function EditorLayout({ children }: { children?: React.ReactNode }) {
   const [sharedLinkModalOpen, setSharedLinkModalOpen] = useState(false);
@@ -102,6 +102,7 @@ export default function EditorLayout({ children }: { children?: React.ReactNode 
           <EditorOrbitPanel />
         </div>
       </div>
+      <EditorOrbitButton />
 
       {/* Share Link Modal */}
       <AnimatePresence>

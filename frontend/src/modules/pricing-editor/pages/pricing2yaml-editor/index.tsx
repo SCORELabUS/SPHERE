@@ -39,7 +39,7 @@ import { pricingYamlRequestInit } from '../../../core/utils/pricing-yaml';
 import { usePricing2YamlLinter } from '../../hooks/usePricing2YamlLinter';
 import { usePricing2YamlSnippets } from '../../hooks/usePricing2YamlSnippets';
 import { useEditorOrbit } from '../../hooks/useEditorOrbit';
-import { ALERTS_BESIDE_ORBIT_PANEL } from '../../components/orbit-assistant';
+import { alertsClearOfOrbit, OrbitButtonSpace } from '../../components/orbit-assistant';
 import { templatesShortcutLabel } from '../../services/pricing2yaml/snippets';
 import type { LintDiagnostic, LintSeverity } from '../../services/pricing2yaml/linter';
 
@@ -620,6 +620,7 @@ export default function EditorPage() {
                   </div>
                 ) : <EditorSkeleton />}
               </div>
+              <OrbitButtonSpace />
             </div>
           </motion.div>
         )}
@@ -646,8 +647,8 @@ export default function EditorPage() {
         </div>
       ) : null}
 
-      {/* Kept clear of ORBIT's panel, whose message box it would cover. */}
-      <Alerts messages={errors} className={orbit.open ? ALERTS_BESIDE_ORBIT_PANEL : ''} />
+      {/* Kept clear of ORBIT's panel, whose message box it would cover, and of its button. */}
+      <Alerts messages={errors} className={alertsClearOfOrbit(orbit)} />
     </>
   );
 }

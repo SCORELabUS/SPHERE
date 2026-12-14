@@ -6,6 +6,7 @@ import { announcePanelOpen, closeWhenOtherPanelOpens } from '../../../core/utils
 import { useAssistantLauncher } from '../../../core/hooks/useAssistantLauncher';
 import { useOrbitChat } from '../../hooks/useOrbitChat';
 import OrbitAvatar from '../orbit-avatar';
+import OrbitBubble from '../orbit-bubble';
 import OrbitLogo from '../orbit-logo';
 import OrbitThread from '../orbit-thread';
 import OrbitComposer, { type OrbitComposerHandle } from '../orbit-composer';
@@ -215,22 +216,18 @@ export default function OrbitWidget() {
           {!open && !mounted && (
             <span className="pointer-events-none absolute inset-0 animate-pulse-ring rounded-full bg-tp-primary/20" />
           )}
-          <button
+          <OrbitBubble
             ref={bubbleRef}
-            type="button"
+            open={open}
+            busy={busy}
+            dot={unseenReply}
             onClick={() => (open ? setOpen(false) : openPanel())}
             onMouseEnter={() => setWarm(true)}
             onFocus={() => setWarm(true)}
             onTouchStart={() => setWarm(true)}
             aria-label={open ? 'Close ORBIT' : 'Open ORBIT, your SPHERE assistant'}
             aria-expanded={open}
-            className="relative flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-tp-primary text-tp-on-primary shadow-elevation-3 transition-transform duration-150 hover:scale-[1.06] active:scale-95"
-          >
-            {open ? <MdClose size={24} /> : <OrbitLogo busy={busy} className="h-8 w-8" />}
-            {unseenReply && !open && (
-              <span className="absolute -right-0.5 -top-0.5 h-3.5 w-3.5 rounded-full border-2 border-tp-canvas bg-tp-severity-success" />
-            )}
-          </button>
+          />
           {unseenReply && !open && (
             <button
               type="button"

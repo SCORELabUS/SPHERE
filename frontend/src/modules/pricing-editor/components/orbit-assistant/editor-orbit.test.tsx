@@ -44,7 +44,7 @@ vi.stubGlobal('window', new EventTarget());
 
 const { DiffEditor } = await import('@monaco-editor/react');
 const { EditorValueContext } = await import('../../contexts/editorValueContext');
-const { EditorOrbitButton, EditorOrbitPanel, EditorOrbitProvider, OrbitProposalReview } = await import('./index');
+const { EditorOrbitButton, EditorOrbitPanel, EditorOrbitProvider, OrbitButtonSpace, OrbitProposalReview, alertsClearOfOrbit } = await import('./index');
 
 type Node = ReactTestRenderer['root'];
 const textOf = (node: Node): string => node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
@@ -54,6 +54,10 @@ const button = (root: Node, label: string) => {
   expect(found, `button "${label}"`).toHaveLength(1);
   return found[0];
 };
+/** ORBIT's floating button, found by what it says to a screen reader: it shows only its logo. */
+const bubbles = (root: Node) =>
+  root.findAll(node => node.type === 'button' && String(node.props['aria-label'] ?? '').startsWith('Open ORBIT'));
+const spaces = (root: Node) => root.findAll(node => node.type === 'div' && node.props['data-orbit-button-space'] !== undefined);
 
 const PRICING = `saasName: Petclinic
 syntaxVersion: "3.1"
@@ -95,6 +99,7 @@ function Harness({ initial, mode = 'code', dirty = false }: { initial: string; m
         <EditorOrbitButton />
         <EditorOrbitPanel />
         <OrbitProposalReview />
+        <OrbitButtonSpace />
       </EditorOrbitProvider>
     </EditorValueContext.Provider>
   );
@@ -110,7 +115,9 @@ async function renderEditor(props: { initial?: string; mode?: 'code' | 'visual';
 
 async function openPanel(root: Node) {
   await act(async () => {
-    button(root, 'ORBIT').props.onClick();
+    const found = bubbles(root);
+    expect(found, 'ORBIT\'s button').toHaveLength(1);
+    found[0].props.onClick();
   });
 }
 
@@ -135,10 +142,40 @@ afterEach(() => {
 describe('ORBIT in the pricing editor', () => {
   it('shows nothing without the beta feature or a session', async () => {
     state.beta = false;
-    expect((await renderEditor()).findAllByType('button')).toHaveLength(0);
+    const withoutBeta = await renderEditor();
+    expect(withoutBeta.findAllByType('button')).toHaveLength(0);
+    expect(spaces(withoutBeta)).toHaveLength(0);
     state.beta = true;
     state.authUser = { isAuthenticated: false };
     expect((await renderEditor()).findAllByType('button')).toHaveLength(0);
+  });
+
+  it('opens from a floating button that never covers the panel, and leaves room to scroll past it', async () => {
+    state.orbit.sendEditorMessage = replyWith({ reply: 'Added PRO.', proposal: { yaml: WITH_PRO, changes: 1 }, notice: null });
+    const root = await renderEditor();
+    // In the bottom-right corner, as on every other page, with blank space under the preview.
+    expect(bubbles(root).map(node => node.props['aria-label'])).toEqual(['Open ORBIT']);
+    expect(root.findAll(node => node.type === 'div' && String(node.props.className).includes('fixed bottom-6 right-6'))).toHaveLength(1);
+    expect(spaces(root)).toHaveLength(1);
+    expect(spaces(root)[0].props['aria-hidden']).toBe('true');
+
+    // It steps aside while the panel is open, so it never covers the message box.
+    await openPanel(root);
+    expect(bubbles(root)).toHaveLength(0);
+    expect(root.findAllByType('textarea')).toHaveLength(1);
+
+    // Closed with a proposal left to review, the button says so.
+    await ask(root, 'Add a PRO plan');
+    await act(async () => button(root, 'Later').props.onClick());
+    await act(async () => root.find(node => node.type === 'button' && node.props['aria-label'] === 'Close ORBIT').props.onClick());
+    expect(bubbles(root).map(node => node.props['aria-label'])).toEqual(['Open ORBIT: a proposal waits for your review']);
+    expect(bubbles(root)[0].props.className).toContain('cursor-pointer');
+  });
+
+  it('keeps the editor\'s alerts clear of the button and of the open panel', () => {
+    expect(alertsClearOfOrbit({ enabled: false, open: false })).toBe('');
+    expect(alertsClearOfOrbit({ enabled: true, open: false })).toBe('pb-24');
+    expect(alertsClearOfOrbit({ enabled: true, open: true })).toBe('sm:right-[380px]');
   });
 
   it('sends the document, the message and the problems, and asks for the status once', async () => {
