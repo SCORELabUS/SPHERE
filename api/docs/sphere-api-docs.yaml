@@ -6119,6 +6119,8 @@ paths:
           description: Insufficient permissions
         '404':
           description: User not found
+        '409':
+          description: The organization already has a collection with this name.
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         default:

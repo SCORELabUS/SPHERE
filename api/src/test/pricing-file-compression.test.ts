@@ -324,9 +324,17 @@ describe('Compressed pricing files', { timeout: 60000 }, () => {
       expect((yaml.load(text) as any).saasName).toBe(fixture.saasName);
       const packed = await fs.readFile(`${resolvePricingFile(stored)}.gz`);
 
-      const duplicate = await upload();
-      expect(duplicate.body.error).toMatch(/already exists/i);
-      expect(await fs.readFile(`${resolvePricingFile(stored)}.gz`)).toEqual(packed);
+      // Some integration runs reach this route while Mongo is rebuilding indexes.
+      await PricingCollectionMongoose.collection.dropIndexes();
+      try {
+        const duplicate = await upload();
+        expect(duplicate.status, JSON.stringify(duplicate.body)).toBe(409);
+        expect(duplicate.body.error).toMatch(/already exists/i);
+        expect(await fs.readFile(`${resolvePricingFile(stored)}.gz`)).toEqual(packed);
+        expect(await PricingCollectionMongoose.countDocuments({ _organizationId: organizationId })).toBe(1);
+      } finally {
+        await PricingCollectionMongoose.createIndexes();
+      }
     });
   });
 
