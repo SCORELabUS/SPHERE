@@ -3,6 +3,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { randomUUID } from 'crypto';
 import { promisify } from 'util';
+import { sanitizePathSegment } from './path-utils';
 
 const gzipAsync = promisify(zlib.gzip);
 const gunzipAsync = promisify(zlib.gunzip);
@@ -121,6 +122,47 @@ export function resolvePricingFile(stored: unknown): string | null {
 export function requirePricingFile(stored: unknown): string {
   const file = resolvePricingFile(stored);
   if (!file) throw new Error('NOT FOUND: Pricing file not found');
+  return file;
+}
+
+/**
+ * Writes a pricing file the server made (the merge of a pull request) where
+ * uploads go, `static/pricings/uploaded/<organization>/<pricing>`, under a name
+ * no other write can take: a UUID, and `wx` refuses a file that already exists.
+ * Returns its absolute path.
+ */
+export function writeUploadedPricingFile(
+  organizationId: string,
+  pricingSlug: string,
+  version: string,
+  content: string,
+  tag: string
+): string {
+  const relative = [
+    'static',
+    'pricings',
+    'uploaded',
+    sanitizePathSegment(organizationId, 'unknown-organization'),
+    sanitizePathSegment(pricingSlug, 'unknown-saas'),
+    `${sanitizePathSegment(version, '0.0.0')}-${tag}-${Date.now()}-${randomUUID()}.yml`,
+  ].join('/');
+  const file = requirePricingFile(relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const descriptor = fs.openSync(file, 'wx');
+  try {
+    try {
+      fs.writeFileSync(descriptor, content, 'utf8');
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  } catch (error) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (cleanupError) {
+      console.error('[Pricing files] Could not remove an incomplete pull request file', cleanupError);
+    }
+    throw error;
+  }
   return file;
 }
 

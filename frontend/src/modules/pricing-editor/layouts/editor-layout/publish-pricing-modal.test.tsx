@@ -8,6 +8,7 @@ const apis = vi.hoisted(() => ({
     createPricingVersion: () => Promise.resolve(),
     getPermissionBasedUserPricings: () => Promise.resolve({ pricings: [], total: 0 }),
     getPricingBySlug: () => Promise.resolve(null),
+    getPricingPermissions: () => Promise.resolve({ GET: true, PUT: true, DELETE: true, CREATE: true }),
   },
   organizations: { getMyOrganizations: () => Promise.resolve([]) },
   router: { push: () => {} },
@@ -52,7 +53,7 @@ async function publishNewPricing(onClose = vi.fn()) {
   Object.assign(apis.organizations, { getMyOrganizations: () => Promise.resolve([ACME]) });
   let view: ReactTestRenderer;
   await act(async () => {
-    view = create(<PublishPricingModal yaml={DRAFT} onClose={onClose} />);
+    view = create(<PublishPricingModal yaml={DRAFT} onClose={onClose} onPropose={vi.fn()} />);
   });
   const root = view!.root;
   await act(async () => {
@@ -71,7 +72,7 @@ describe('PublishPricingModal', () => {
   it('offers the three visibilities for a new pricing and starts on Public (CA-2.1, CA-2.3)', async () => {
     let view: ReactTestRenderer;
     await act(async () => {
-      view = create(<PublishPricingModal yaml={'saasName: Petclinic\nversion: "1.0"\n'} onClose={vi.fn()} />);
+      view = create(<PublishPricingModal yaml={'saasName: Petclinic\nversion: "1.0"\n'} onClose={vi.fn()} onPropose={vi.fn()} />);
     });
     const picker = view!.root.findAll(node => node.type === 'fieldset').find(node => textOf(node.findByType('legend')) === 'Visibility')!;
     const choices = picker.findAllByType('button');

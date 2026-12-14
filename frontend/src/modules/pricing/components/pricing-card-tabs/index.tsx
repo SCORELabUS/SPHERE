@@ -8,6 +8,8 @@ export default function PricingCardTabs({
   showSettingsTab,
   showVersions = true,
   showDatasheet = false,
+  showPullRequests = false,
+  openPullRequests = null,
 }: {
   tab: Tab;
   setTab: (tab: Tab) => void;
@@ -15,6 +17,10 @@ export default function PricingCardTabs({
   showVersions?: boolean;
   /** The Datasheet tab of API products (beta): the caller decides it from the pricing and the user's beta switch. */
   showDatasheet?: boolean;
+  /** The Pull requests tab, for signed-in users. */
+  showPullRequests?: boolean;
+  /** The open pull requests the caller sees, shown on its tab; null until known. */
+  openPullRequests?: number | null;
 }) {
   return (
         <div className="mb-6 border-b border-tp-hairline">
@@ -33,6 +39,7 @@ export default function PricingCardTabs({
                 ['analytics', 'Analytics'],
                 ['config-space', 'Config Space'],
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
+                ...(showPullRequests ? [['pull-requests', 'Pull requests'] as const] : []),
                 ...(showSettingsTab ? [['settings', 'Settings'] as const] : []),
               ] as const
             ).map(([k, l]) => (
@@ -48,6 +55,9 @@ export default function PricingCardTabs({
               >
                 {l}
                 {k === 'datasheet' && <BetaBadge className="ml-1.5" />}
+                {k === 'pull-requests' && openPullRequests !== null && (
+                  <span className="ml-1.5 tabular-nums opacity-80">{openPullRequests}</span>
+                )}
               </button>
             ))}
           </div>
@@ -59,6 +69,7 @@ export default function PricingCardTabs({
                 ['analytics', 'Analytics'],
                 ['config-space', 'Configuration Space'],
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
+                ...(showPullRequests ? [['pull-requests', 'Pull requests'] as const] : []),
                 ...(showSettingsTab ? [['settings', 'Settings'] as const] : []),
               ] as const
             ).map(([k, l]) => (
@@ -70,6 +81,11 @@ export default function PricingCardTabs({
               >
                 {l}
                 {k === 'datasheet' && <BetaBadge className="ml-1.5" />}
+                {k === 'pull-requests' && openPullRequests !== null && (
+                  <span className="ml-1.5 rounded-full bg-tp-surface px-1.5 text-xs tabular-nums text-tp-slate">
+                    {openPullRequests}
+                  </span>
+                )}
                 {tab === k && (
                   <motion.div
                     layoutId="pricing-tab"

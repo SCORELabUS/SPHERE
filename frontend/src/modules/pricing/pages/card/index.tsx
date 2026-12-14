@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import { Pricing, retrievePricingFromYaml } from 'pricing4ts';
+import { Pricing } from 'pricing4ts';
 import { isPricingChangedError, PRICING_CHANGED_MESSAGE, usePricingsApi } from '../../api/pricingsApi';
+import { usePricingPullRequestsApi } from '../../api/pricingPullRequestsApi';
 import {
   useOrganizationsApi,
   getPublicOrganization,
 } from '../../../organization/api/organizationsApi';
 import { useAuth } from '../../../auth/hooks/useAuth';
 import { pricingYamlRequestInit } from '../../../core/utils/pricing-yaml';
+import { parsePricingForRender, withVariables } from '../../../core/utils/pricing-render';
+import { isPullRequestId } from '../../../core/utils/pull-request-state';
 import { permanentLinkUrl } from '../../../core/utils/permanent-link';
 import { useRecentItems } from '../../../core/hooks/useRecentItems';
 import PricingCardOverview from '../../components/pricing-card-overview';
@@ -39,7 +42,10 @@ import PricingImportModal from '../../components/pricing-import-modal';
 import GetPricingMenu from '../../components/get-pricing-menu';
 import NewVersionMenu from '../../components/new-version-menu';
 import ForkPricingModal from '../../components/fork-pricing-modal';
+import ForkProposal, { type ForkParentLocation } from '../../components/fork-proposal-modal';
+import PricingPullRequestsTab from '../../components/pricing-pull-requests';
 import type { VersionData, Tab, TreeAnalytics } from '../../types/card';
+import type { CreatedPullRequest, PullRequestMergeResult } from '../../types/pull-requests';
 import { hasAnalytics } from '../../../core/utils/pricing-analytics';
 import { pricingVersionNameMatches } from './pricing-version-validation';
 import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
@@ -65,15 +71,20 @@ const IMPORT_VERSION_CHECKS: CheckDefinition[] = [
 
 export default function CardPage() {
   const { organizationId, slug } = useParams<{ organizationId: string; slug: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const collectionParam = searchParams.get('collection');
   const collectionSlug =
     collectionParam && !['undefined', 'null'].includes(collectionParam) ? collectionParam : null;
   // Set by version permanent links (`/p/{pricingId}?version=…`): the version id, or its name.
   const requestedVersion = searchParams.get('version');
+  // `?tab=pull-requests&pr=<id>` opens the Pull requests tab on that pull request.
+  const tabParam = searchParams.get('tab');
+  const prParam = searchParams.get('pr');
+  const selectedPullRequest = isPullRequestId(prParam) ? prParam : null;
   const router = useRouter();
   const {
     getPricingBySlug,
+    getPricingPermissions,
     removePricingVersion,
     removePricingBySlug,
     updatePricing,
@@ -85,6 +96,7 @@ export default function CardPage() {
     unfollowPricing,
   } = usePricingsApi();
   const { getOrgMembers } = useOrganizationsApi();
+  const { listPullRequests } = usePricingPullRequestsApi();
   const { listAnonymousLinks } = useAnonymousLinksApi();
   const { authUser } = useAuth();
   const { addRecentPricing } = useRecentItems();
@@ -104,7 +116,9 @@ export default function CardPage() {
   const [unlisted, setUnlisted] = useState(false);
   const [yamlText, setYamlText] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(tabParam === 'pull-requests' ? 'pull-requests' : 'overview');
+  // Open pull requests the caller sees, shown on the tab; null until known.
+  const [openPullRequests, setOpenPullRequests] = useState<number | null>(null);
   // Beta: API products (custom.type: api-product in the version shown) get a Datasheet tab.
   const datasheetEnabled = useBetaFeature('pricing-datasheet');
   const [isLoading, setIsLoading] = useState(true);
@@ -154,26 +168,38 @@ export default function CardPage() {
           setCanDelete(false);
         }
 
-        try {
-          const baseUrl = import.meta.env.VITE_API_URL;
-          const token = authUser?.token;
-          const response = await fetch(
-            `${baseUrl}/pricings/${organizationId}/${slug}/permissions${collectionSlug ? `?collection=${encodeURIComponent(collectionSlug)}` : ''}`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-            }
-          );
-          if (response.ok) {
-            const data: EntityPermissions = await response.json();
-            setEntityPermissions(data);
+        // CREATE ("POST") publishes versions: only then is New version offered, with its
+        // editors and Upload file. Anyone else who reads the pricing proposes pull requests.
+        if (authUser.isAuthenticated) {
+          try {
+            setEntityPermissions(await getPricingPermissions(organizationId, slug, collectionSlug));
+          } catch {
+            setEntityPermissions(null);
           }
-        } catch {
-          setEntityPermissions(null);
         }
       })
       .catch(() => {})
       .finally(() => setIsLoading(false));
   }, [slug, organizationId, collectionSlug, requestedVersion]);
+
+  // A link to a pull request followed while the page is already open.
+  useEffect(() => {
+    if (tabParam === 'pull-requests') setTab('pull-requests');
+  }, [tabParam]);
+
+  useEffect(() => {
+    setOpenPullRequests(null);
+    if (!authUser.isAuthenticated || !pricingId) return;
+    let active = true;
+    listPullRequests(pricingId, { status: 'open' })
+      .then(result => {
+        if (active) setOpenPullRequests(result.counts.open);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [pricingId, authUser.isAuthenticated, listPullRequests]);
 
   useEffect(() => {
     setIsFollowing(null);
@@ -226,21 +252,10 @@ export default function CardPage() {
       .then(async text => {
         setYamlText(text);
         try {
-          setPricing(retrievePricingFromYaml(text));
-        } catch {
-          try {
-            const response = await fetch('/api/v1/pricings', {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ pricing: text }),
-            });
-            if (!response.ok) throw new Error('Failed to parse pricing');
-            setPricing(await response.json());
-            setErrors([]);
-          } catch (err) {
-            setErrors([(err as Error).message]);
-            setPricing(null);
-          }
+          setPricing(await parsePricingForRender(text));
+        } catch (err) {
+          setErrors([(err as Error).message]);
+          setPricing(null);
         }
       })
       .catch(() => {
@@ -253,33 +268,10 @@ export default function CardPage() {
   const handleApplyVariables = async (variables: Record<string, unknown>) => {
     if (!yamlText) return;
     try {
-      const ser = (v: unknown) => {
-        if (typeof v === 'string') return JSON.stringify(v);
-        if (typeof v === 'boolean') return v ? 'true' : 'false';
-        if (typeof v === 'number' && Number.isFinite(v)) return String(v);
-        return JSON.stringify(v);
-      };
-      const lines = ['variables:'];
-      for (const k of Object.keys(variables)) lines.push(`  ${k}: ${ser(variables[k])}`);
-      const block = lines.join('\n');
-      const re = /^variables:\n(?:[ \t]+.+\n?)*/gm;
-      const newYaml = re.test(yamlText)
-        ? yamlText.replace(re, block + '\n')
-        : yamlText + '\n' + block + '\n';
+      const newYaml = withVariables(yamlText, variables);
       setYamlText(newYaml);
-      try {
-        setPricing(retrievePricingFromYaml(newYaml));
-        setErrors([]);
-      } catch {
-        const response = await fetch('/api/v1/pricings', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pricing: newYaml }),
-        });
-        if (!response.ok) throw new Error('Failed to parse pricing');
-        setPricing(await response.json());
-        setErrors([]);
-      }
+      setPricing(await parsePricingForRender(newYaml));
+      setErrors([]);
     } catch (e) {
       setErrors([(e as Error).message]);
     }
@@ -340,8 +332,6 @@ export default function CardPage() {
       .catch(() => {});
   };
 
-  // The editor receives the pricing and version it starts from, so publishing
-  // can offer to continue from it.
   const buildEditorPath = (v: VersionData, mode: 'visual' | 'code') => {
     const params = new URLSearchParams({ source: `${organizationId}/${slug}`, version: v.version, mode });
     if (collectionSlug) params.set('collection', collectionSlug);
@@ -641,6 +631,21 @@ export default function CardPage() {
     });
   };
 
+  // A merge publishes a new version: the page takes the pricing's new ETag at once
+  // (a second merge would otherwise be refused) and reads the versions again.
+  const handlePullRequestMerged = (result: PullRequestMergeResult) => {
+    if (result.etag) setEtag(result.etag);
+    if (!slug || !organizationId) return;
+    getPricingBySlug(slug, organizationId, collectionSlug)
+      .then(data => {
+        setEtag(data.etag);
+        const vers = (data.versions ?? []) as VersionData[];
+        setVersions(vers);
+        if (vers.length > 0) setCurrentVersion(vers[0]);
+      })
+      .catch(() => {});
+  };
+
   const handleFork = async (targetOrganizationId: string, name?: string) => {
     if (!organizationId || !slug || !currentVersion) throw new Error('Pricing not loaded yet');
     return forkPricing(organizationId, slug, currentVersion.version, targetOrganizationId, name);
@@ -651,6 +656,13 @@ export default function CardPage() {
     router.push(url);
   };
 
+  // A proposal from this fork opens on the pricing it was forked from.
+  const handleForkProposed = (pullRequest: CreatedPullRequest, parent: ForkParentLocation) => {
+    const query = new URLSearchParams({ tab: 'pull-requests', pr: pullRequest.id });
+    if (parent.collectionSlug) query.set('collection', parent.collectionSlug);
+    router.push(`/pricings/${parent.organizationId}/${parent.slug}?${query.toString()}`);
+  };
+
   const handleForkSuccess = (result: { slug: string; _organizationId: string }) => {
     setShowForkModal(false);
     customAlert('Pricing forked successfully', 'success');
@@ -658,6 +670,50 @@ export default function CardPage() {
   };
 
   const showSettingsTab = entityPermissions?.PUT || entityPermissions?.DELETE;
+  // Pull requests need a SPHERE session: the tab is not offered to visitors.
+  const showPullRequestsTab = authUser.isAuthenticated && Boolean(pricingId);
+  const activeTab: Tab = tab === 'pull-requests' && !showPullRequestsTab ? 'overview' : tab;
+
+  // The URL keeps the tab only for pull requests (and the one open), replacing the entry.
+  const replaceQuery = (change: (query: URLSearchParams) => void) => {
+    const next = new URLSearchParams(searchParams);
+    change(next);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
+  };
+
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    replaceQuery(query => {
+      query.delete('pr');
+      if (next === 'pull-requests') query.set('tab', next);
+      else query.delete('tab');
+    });
+  };
+
+  // A merged pull request links to the version it published, shown on the Overview tab
+  // (a new history entry, so Back returns to the pull request).
+  const versionQuery = (versionId: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('tab');
+    next.delete('pr');
+    next.set('version', versionId);
+    return next;
+  };
+  const versionHref = (versionId: string) =>
+    `${import.meta.env.BASE_URL.replace(/\/$/, '')}/pricings/${organizationId}/${slug}?${versionQuery(versionId).toString()}`;
+  const openVersion = (versionId: string) => {
+    const known = versions.find(version => version.id === versionId);
+    if (known) setCurrentVersion(known);
+    setTab('overview');
+    setSearchParams(versionQuery(versionId));
+  };
+
+  const selectPullRequest = (id: string | null) =>
+    replaceQuery(query => {
+      query.set('tab', 'pull-requests');
+      if (id) query.set('pr', id);
+      else query.delete('pr');
+    });
   const showDatasheet = datasheetEnabled && isApiProduct(pricing);
   const isPrivateNoAccess = !entityPermissions?.GET && !currentVersion;
 
@@ -787,6 +843,15 @@ export default function CardPage() {
                   {currentVersion.forkedFrom.organizationDisplayName}
                 </button>
               )}
+              {authUser.isAuthenticated && pricingId && (
+                <ForkProposal
+                  forkPricingId={pricingId}
+                  forkedFrom={versions.find(v => v.forkedFrom)?.forkedFrom ?? null}
+                  canCreate={Boolean(entityPermissions?.CREATE)}
+                  latestVersionId={versions[0]?.id}
+                  onProposed={handleForkProposed}
+                />
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {authUser.isAuthenticated && isFollowing !== null && (
@@ -879,10 +944,17 @@ export default function CardPage() {
           ))}
         </motion.div>
 
-        <PricingCardTabs tab={tab} setTab={setTab} showSettingsTab={!!showSettingsTab} showDatasheet={showDatasheet} />
+        <PricingCardTabs
+          tab={activeTab}
+          setTab={selectTab}
+          showSettingsTab={!!showSettingsTab}
+          showDatasheet={showDatasheet}
+          showPullRequests={showPullRequestsTab}
+          openPullRequests={openPullRequests}
+        />
 
         <AnimatePresence mode="wait">
-          {tab === 'overview' && <PricingCardOverview isPrivateNoAccess={isPrivateNoAccess} isLoadingYaml={isLoadingYaml} pricing={pricing} errors={errors} handleApplyVariables={handleApplyVariables} aSafe={aSafe} yamlText={yamlText} hasVersion={!!currentVersion} />}
+          {activeTab === 'overview' && <PricingCardOverview isPrivateNoAccess={isPrivateNoAccess} isLoadingYaml={isLoadingYaml} pricing={pricing} errors={errors} handleApplyVariables={handleApplyVariables} aSafe={aSafe} yamlText={yamlText} hasVersion={!!currentVersion} />}
 
           {/* DATASHEET (beta) */}
           {tab === 'datasheet' && showDatasheet && organizationId && slug && (
@@ -890,7 +962,7 @@ export default function CardPage() {
           )}
 
           {/* ANALYTICS */}
-          {tab === 'analytics' && (
+          {activeTab === 'analytics' && (
             <motion.div
               key="analytics"
               initial={{ opacity: 0, y: 8 }}
@@ -918,7 +990,7 @@ export default function CardPage() {
           )}
 
           {/* CONFIGURATION SPACE */}
-          {tab === 'config-space' && (
+          {activeTab === 'config-space' && (
             <motion.div
               key="config-space"
               initial={{ opacity: 0, y: 8 }}
@@ -966,7 +1038,7 @@ export default function CardPage() {
           )}
 
           {/* VERSIONS */}
-          {tab === 'versions' && (
+          {activeTab === 'versions' && (
             <motion.div
               key="versions"
               initial={{ opacity: 0, y: 8 }}
@@ -1001,7 +1073,7 @@ export default function CardPage() {
                   onDelete={handleDeleteVersion}
                   onSelect={v => {
                     setCurrentVersion(v);
-                    setTab('overview');
+                    selectTab('overview');
                   }}
                   canChangeVisibility={!!entityPermissions?.PUT}
                   onToggleVisibility={handleToggleVersionVisibility}
@@ -1013,8 +1085,34 @@ export default function CardPage() {
             </motion.div>
           )}
 
+          {/* PULL REQUESTS */}
+          {activeTab === 'pull-requests' && pricingId && (
+            <motion.div
+              key="pull-requests"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={transitionDefault}
+            >
+              <PricingPullRequestsTab
+                pricingId={pricingId}
+                selectedId={selectedPullRequest}
+                onSelect={selectPullRequest}
+                onCountsChange={counts => setOpenPullRequests(counts.open)}
+                context={{
+                  versions,
+                  etag,
+                  onMerged: handlePullRequestMerged,
+                  onPricingChanged: offerReloadIfChanged,
+                  versionHref,
+                  openVersion,
+                }}
+              />
+            </motion.div>
+          )}
+
           {/* SETTINGS */}
-          {tab === 'settings' && (
+          {activeTab === 'settings' && (
             <motion.div
               key="settings"
               initial={{ opacity: 0, y: 8 }}
