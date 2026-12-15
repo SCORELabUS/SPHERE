@@ -9,7 +9,6 @@ WORKDIR /usr/src/server
 RUN npm install -g pnpm@9
 
 COPY package.json pnpm-lock.yaml ./
-COPY patches ./patches
 RUN --mount=type=cache,id=sphere-api-pnpm,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 

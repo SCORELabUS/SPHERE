@@ -4,11 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-patchedDependencies:
-  pricing4ts@0.12.1:
-    hash: h7zuz2mjcylylt5eefokdwktr4
-    path: patches/pricing4ts@0.12.1.patch
-
 importers:
 
   .:
@@ -119,8 +114,8 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1
       pricing4ts:
-        specifier: ^0.12.1
-        version: 0.12.1(patch_hash=h7zuz2mjcylylt5eefokdwktr4)(@openfeature/core@1.9.2)(minizinc@4.4.5)
+        specifier: 0.13.1
+        version: 0.13.1(@openfeature/core@1.9.2)(minizinc@4.4.5)
       prop-types:
         specifier: ^15.8.1
         version: 15.8.1
@@ -1749,6 +1744,7 @@ packages:
   eslint@9.39.4:
     resolution: {integrity: sha512-XoMjdBOwe/esVgEvLmNsD3IRHkm7fbKIUGvrleloJXUZgDHig2IPWNniv+GwjyJXzuNqVjlr5+4yVUZjycJwfQ==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+    deprecated: This version is no longer supported. Please see https://eslint.org/version-support for other options.
     hasBin: true
     peerDependencies:
       jiti: '*'
@@ -2232,6 +2228,7 @@ packages:
   jwt-simple@0.5.6:
     resolution: {integrity: sha512-40aUybvhH9t2h71ncA1/1SbtTNCVZHgsTsTgqPUxGWDmUDrXyDf2wMNQKEbdBjbf4AI+fQhbECNTV6lWxQKUzg==}
     engines: {node: '>= 0.4.0'}
+    deprecated: jwt-simple is no longer maintained. Please migrate to jose or jsonwebtoken.
 
   kareem@2.6.3:
     resolution: {integrity: sha512-C3iHfuGUXK2u8/ipq9LfjFfXFxAZMQJJq7vLS45r3D9Y2xQ/m4S8zaR4zMLFWh9AsNPXmcFfUDhTEO8UIC/V6Q==}
@@ -2711,8 +2708,8 @@ packages:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
     engines: {node: '>= 0.8.0'}
 
-  pricing4ts@0.12.1:
-    resolution: {integrity: sha512-kmJWvAhKvWq47WYfcq3Y5bTqVENixcCYTPkYNJgJpbVj20/kZBTioyE7VEG01xDsUID/Nz3KOUIjn6pyhHCfGg==}
+  pricing4ts@0.13.1:
+    resolution: {integrity: sha512-mwY8IaWAdUxhg4MSx8ameOPyc0C6U2JuBvrhEYiszMD+/oZPpPVacjRb+3XRVZivpmncSZV29C9UzMzLzTtzYg==}
     peerDependencies:
       minizinc: ^4.3.5
 
@@ -3132,6 +3129,7 @@ packages:
 
   uuid@10.0.0:
     resolution: {integrity: sha512-8XkAphELsDnEGrDxUOHB3RGvXz6TeuYSGEZBOjtTtPm2lwhGBjLgOzLHB63IUWfBpNucQjND6d3AOudO+H3RWQ==}
+    deprecated: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
     hasBin: true
 
   validator@13.15.35:
@@ -5749,7 +5747,7 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  pricing4ts@0.12.1(patch_hash=h7zuz2mjcylylt5eefokdwktr4)(@openfeature/core@1.9.2)(minizinc@4.4.5):
+  pricing4ts@0.13.1(@openfeature/core@1.9.2)(minizinc@4.4.5):
     dependencies:
       '@openfeature/server-sdk': 1.20.2(@openfeature/core@1.9.2)
       '@types/papaparse': 5.5.2

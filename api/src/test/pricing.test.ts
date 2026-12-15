@@ -76,6 +76,60 @@ describe('Pricings API integration', () => {
     await shutdownApp();
   });
 
+  describe('POST /api/v1/pricing-optima', () => {
+    it('optimizes a readable pricing version with scalable add-ons', async () => {
+      const { organizationId } = await createAndLoginUser('USER');
+      const name = `Seats_${randomSuffix()}`;
+      const version = '1.0.0';
+      const pricingYaml = yaml.dump({
+        saasName: name,
+        syntaxVersion: '3.0',
+        version,
+        createdAt: '2026-01-01',
+        currency: 'EUR',
+        features: { members: { type: 'DOMAIN', valueType: 'BOOLEAN', defaultValue: true } },
+        usageLimits: {
+          seats: { type: 'NON_RENEWABLE', valueType: 'NUMERIC', defaultValue: 100, linkedFeatures: ['members'] },
+        },
+        plans: { BASIC: { price: 10, features: null } },
+        addOns: {
+          highQuota: { price: 5, usageLimits: { seats: { value: 500 } } },
+          seatsPack: { price: 2, usageLimitsExtensions: { seats: { value: 50 } } },
+        },
+      });
+      const created = await request(app).post(`${BASE_PATH}/pricings/${organizationId}`)
+        .set('Authorization', `Bearer ${adminUser.token}`)
+        .field('private', 'true')
+        .attach('yaml', Buffer.from(pricingYaml), 'test-optimization.yaml')
+        .expect(200);
+      pricingsToDelete.add(created.body.id);
+
+      const endpoint = `${BASE_PATH}/pricing-optima/${organizationId}/${created.body.slug}/${version}`;
+      const payload = { filters: { usageLimits: { seats: 590 } } };
+      await request(app).post(endpoint).send(payload).expect(401);
+      await request(app).post(endpoint).set('Authorization', `Bearer ${testUser.token}`).send(payload).expect(404);
+
+      const result = await request(app).post(endpoint).set('Authorization', `Bearer ${adminUser.token}`)
+        .send(payload).expect(200);
+      expect(result.body).toEqual({
+        subscription: {
+          plan: 'BASIC',
+          addOns: ['highQuota', 'seatsPack'],
+          addOnQuantities: { highQuota: 1, seatsPack: 2 },
+          features: ['members'],
+          usageLimits: [{ seats: 600 }],
+        },
+        cost: 19,
+      });
+      expect(result.headers['cache-control']).toBe('no-store');
+
+      await request(app).post(endpoint).set('Authorization', `Bearer ${adminUser.token}`)
+        .send({ filters: { ...payload.filters, maxPrice: 18 } }).expect(422);
+      await request(app).post(endpoint).set('Authorization', `Bearer ${adminUser.token}`)
+        .send({ filters: { maxSubscriptionSize: '2' } }).expect(422);
+    });
+  });
+
   describe('GET /api/v1/pricings', () => {
     it('Return 200 and paginated pricing list with valid Bearer Authorization header.', async () => {
       const { organizationId } = await createAndLoginUser('USER');
