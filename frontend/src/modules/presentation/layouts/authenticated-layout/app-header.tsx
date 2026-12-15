@@ -1,3 +1,4 @@
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import { useState } from 'react';
 import { useRouter } from '../../../core/hooks/useRouter';
 import UserMenu from './user-menu';
@@ -12,6 +13,7 @@ const NAV_ITEMS = [
     children: [
       { label: 'Organizations', to: '/organizations' },
       { label: 'Pricings', to: '/pricings' },
+      {label:'Consumption Terms',to:'/consumption-terms'},
       { label: 'Collections', to: '/collections' },
     ],
   },
@@ -30,6 +32,7 @@ const NAV_ITEMS = [
 ];
 
 export default function AppHeader() {
+  const terms = useBetaFeature('consumption-terms');
   const router = useRouter();
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -93,7 +96,7 @@ export default function AppHeader() {
                     }`}
                   >
                     <div className="rounded-lg border border-tp-hairline bg-tp-canvas py-1 shadow-elevation-4">
-                      {item.children.map(child => (
+                      {item.children.filter(child=>terms || child.to!=="/consumption-terms").map(child => (
                         <button
                           key={child.to}
                           type="button"

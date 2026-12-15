@@ -1,3 +1,4 @@
+import { publicVersion } from './artifacts/rules';
 import container from '../config/container';
 import PricingFollowRepository from '../repositories/mongoose/PricingFollowRepository';
 import PricingRepository from '../repositories/mongoose/PricingRepository';
@@ -33,7 +34,7 @@ class PricingFollowService {
     if (!pricing || !pricing.versions?.length || !pricing.pricingId) return { pricing, visible: false };
     if (!await canReadPricingParents(organizationId, pricing.collection?.id, reqUser)) return { pricing, visible: false };
     const visible =
-      pricing.versions.some((version: { private?: boolean }) => version.private !== true) ||
+      pricing.versions.some(publicVersion) ||
       (await this.permissionService.canReadPrivateVersions(reqUser, {
         organizationId,
         slug: pricingSlug,

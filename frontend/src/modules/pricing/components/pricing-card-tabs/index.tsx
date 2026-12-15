@@ -7,6 +7,7 @@ export default function PricingCardTabs({
   setTab,
   showSettingsTab,
   showVersions = true,
+  showPricingTools = true,
   showDatasheet = false,
   showPullRequests = false,
   openPullRequests = null,
@@ -15,6 +16,7 @@ export default function PricingCardTabs({
   setTab: (tab: Tab) => void;
   showSettingsTab: boolean;
   showVersions?: boolean;
+  showPricingTools?: boolean;
   /** The Datasheet tab of API products (beta): the caller decides it from the pricing and the user's beta switch. */
   showDatasheet?: boolean;
   /** The Pull requests tab, for signed-in users. */
@@ -36,8 +38,7 @@ export default function PricingCardTabs({
               [
                 ['overview', 'Overview'],
                 ...(showDatasheet ? [['datasheet', 'Datasheet'] as const] : []),
-                ['analytics', 'Analytics'],
-                ['config-space', 'Config Space'],
+                ...(showPricingTools ? [['analytics', 'Analytics'] as const, ['config-space', 'Config Space'] as const] : []),
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
                 ...(showPullRequests ? [['pull-requests', 'Pull requests'] as const] : []),
                 ...(showSettingsTab ? [['settings', 'Settings'] as const] : []),
@@ -66,8 +67,7 @@ export default function PricingCardTabs({
               [
                 ['overview', 'Overview'],
                 ...(showDatasheet ? [['datasheet', 'Datasheet'] as const] : []),
-                ['analytics', 'Analytics'],
-                ['config-space', 'Configuration Space'],
+                ...(showPricingTools ? [['analytics', 'Analytics'] as const, ['config-space', 'Configuration Space'] as const] : []),
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
                 ...(showPullRequests ? [['pull-requests', 'Pull requests'] as const] : []),
                 ...(showSettingsTab ? [['settings', 'Settings'] as const] : []),

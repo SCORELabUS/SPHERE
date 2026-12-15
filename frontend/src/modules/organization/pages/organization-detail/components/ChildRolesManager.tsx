@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Iconify from '../../../../core/components/iconify';
@@ -360,13 +361,13 @@ export default function ChildRolesManager({
                             </div>
 
                             {canEditRole ? (
-                              <select
+                              <SphereSelect
                                 value={displayedRole}
-                                onChange={event =>
+                                onValueChange={choice =>
                                   handleRoleChange(
                                     organization.id,
                                     member,
-                                    event.target.value as OrgRole
+                                    choice as OrgRole
                                   )
                                 }
                                 disabled={isSaving}
@@ -379,7 +380,7 @@ export default function ChildRolesManager({
                               >
                                 <option value="MEMBER">Member</option>
                                 <option value="ADMIN">Admin</option>
-                              </select>
+                              </SphereSelect>
                             ) : (
                               <span
                                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${ROLE_COLORS[member.role]}`}

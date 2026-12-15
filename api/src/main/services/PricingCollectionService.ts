@@ -1,3 +1,8 @@
+import {detachTerms} from './artifacts/detach';
+import {authorize} from './artifacts/access';
+import {prepareMembers,attachMembers,importTerms} from './artifacts/collections';
+import {artifacts} from './artifacts/model';
+import {hasBetaFeatures} from '../middlewares/BetaFeaturesMiddleware';
 import container from '../config/container';
 import PricingCollectionRepository from '../repositories/mongoose/PricingCollectionRepository';
 import PricingRepository from '../repositories/mongoose/PricingRepository';
@@ -199,6 +204,7 @@ class PricingCollectionService {
       throw new Error(`PERMISSION ERROR: ${createResult.reason}`);
     }
 
+    const members = await prepareMembers(newCollection.consumptionTermIds, reqUser, organizationId);
     const pricingIds = await this._checkPricingsCanJoin(newCollection.pricings, organizationId, reqUser);
     // Pricings are moved into the new collection: none may come out of a
     // private collection the caller may not see.
@@ -267,6 +273,7 @@ class PricingCollectionService {
         newCollection.slug
       );
 
+      await attachMembers(members, collection.id);
       return collection;
     } catch (err) {
       await this._handleCollectionCreationError(
@@ -338,7 +345,12 @@ class PricingCollectionService {
       const collectionPath = this._getExtractPath(organizationId, newCollectionData.slug);
       await fs.promises.mkdir(collectionPath, { recursive: true });
       importPath = await fs.promises.mkdtemp(path.join(collectionPath, 'import-'));
-      const extractedFiles = await decompressZip(file.path, importPath);
+      const documents = new Map<string, string>();
+      const extractedFiles = await decompressZip(
+        file.path,
+        importPath,
+        hasBetaFeatures(reqUser) ? documents : undefined
+      );
       try {
         collection = await this.pricingCollectionRepository.create(newCollectionData);
       } catch (error) {
@@ -388,7 +400,7 @@ class PricingCollectionService {
         }
       }
 
-      await this.pricingRepository.create(pricingDatas);
+      if(pricingDatas.length) await this.pricingRepository.create(pricingDatas);
 
       // Each file is final once parsed: stored compressed from here on.
       for (const pricingData of pricingDatas) {
@@ -411,6 +423,7 @@ class PricingCollectionService {
         }
       }
 
+      await importTerms(documents, organizationId, collection.id, reqUser, pricingsWithErrors);
       return [collection, pricingsWithErrors];
     } catch (err) {
       try {
@@ -542,7 +555,8 @@ class PricingCollectionService {
     collectionSlug: string,
     deleteCascade: boolean,
     ignoreResult: boolean = false,
-    reqUser?: LeanUser
+    reqUser?: LeanUser,
+    includeTerms = false
   ) {
     if (!reqUser && !ignoreResult) {
       throw new Error(
@@ -589,6 +603,17 @@ class PricingCollectionService {
 
     let result;
 
+    const membership = { collectionId: String(collection.id), organizationId };
+    const deletedIds: string[] = [];
+    if (deleteCascade && includeTerms) {
+      if (!reqUser || !hasBetaFeatures(reqUser))
+        throw new Error('PERMISSION ERROR: Enable beta features first');
+      for await (const term of artifacts().find(membership)) {
+        deletedIds.push(term._id);
+        if (!(await authorize(term, reqUser))?.remove)
+          throw new Error('PERMISSION ERROR: Cannot delete every artifact in this collection');
+      }
+    }
     if (deleteCascade) {
       result = await this.pricingCollectionRepository.destroyWithPricings(collection.id);
 
@@ -601,6 +626,13 @@ class PricingCollectionService {
       result = await this.pricingCollectionRepository.destroy(collection.id);
     }
 
+    if (result) {
+      if (deletedIds.length) {
+        await artifacts().deleteMany({ ...membership, _id: { $in: deletedIds } });
+        await detachTerms(organizationId, deletedIds);
+      }
+      await artifacts().updateMany(membership, { $set: { collectionId: null }, $inc: { revision: 1 } });
+    }
     if (!result && !ignoreResult) {
       throw new Error('NOT FOUND: Collection not found');
     }

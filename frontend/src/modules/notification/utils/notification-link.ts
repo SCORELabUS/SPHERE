@@ -7,6 +7,7 @@ import type { Notification } from '../api/notificationsApi';
  */
 export function notificationLink(notification: Pick<Notification, 'kind' | 'data'>): string | null {
   const data = notification.data ?? {};
+  if(notification.kind==='System'&&typeof data.artifactId==='string')return '/ct/'+encodeURIComponent(data.artifactId);
   switch (notification.kind) {
     case 'OrganizationInvitation':
       return data.invitationCode ? `/orgs/join/${data.invitationCode}` : null;

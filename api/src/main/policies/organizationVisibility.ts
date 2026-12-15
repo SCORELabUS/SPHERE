@@ -26,7 +26,7 @@ export async function scopeOrganizationIds(user: any, ids: string[]): Promise<st
 }
 
 /** A pricing cannot be read when its organization or its containing collection is hidden. */
-export async function canReadPricingParents(organizationId: string, collectionId: unknown, user?: any, authType?: string): Promise<boolean> {
+export async function canReadArtifactParents(organizationId: string, collectionId: unknown, user?: any, authType?: string): Promise<boolean> {
   if (!await canReadOrganization(organizationId, user, authType)) return false;
   if (!collectionId) return true;
   const { default: container } = await import('../config/container');
@@ -34,3 +34,4 @@ export async function canReadPricingParents(organizationId: string, collectionId
   if (!collection || collection.organizationId !== organizationId) return false;
   return container.resolve<any>('permissionService').canViewCollection(user, collection);
 }
+export const canReadPricingParents = canReadArtifactParents;

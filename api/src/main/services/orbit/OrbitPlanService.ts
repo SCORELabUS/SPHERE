@@ -1,3 +1,4 @@
+import { runTermChange } from './orbitArtifacts';
 import mongoose from 'mongoose';
 import container from '../../config/container';
 import OrganizationRepository from '../../repositories/mongoose/OrganizationRepository';
@@ -168,6 +169,37 @@ class OrbitPlanService {
     initialWarnings: string[] = [],
     attachments: OrbitAttachment[] = []
   ): Promise<OrbitPlanBuildResult> {
+    if (draft.consumptionTerm) {
+      try {
+        if (
+          Object.keys(draft).some(
+            key => !['summary', 'consumptionTerm'].includes(key) && draft[key as keyof OrbitPlanDraft] != null
+          )
+        )
+          throw new Error('Propose one agreement action alone');
+        const input = { ...draft.consumptionTerm };
+        if (input.attachmentId) {
+          const file = attachments.find(f => f.id === input.attachmentId);
+          if (!file || !/[.](md|markdown)$/i.test(file.filename))
+            throw new Error('Choose a Markdown attachment in this conversation');
+          input.content = file.content;
+        }
+        const result = await runTermChange(actor, input, true);
+        const org = await this.organizationRepository.findById(String(input.organizationId));
+        const organization = { id: String(input.organizationId), label: String(org?.name) };
+        const description = 'Consumption Terms · ' + result.name + ' · ' + JSON.stringify(input);
+        const operation: OrbitOperation = { type: 'change_term', organization, input, description };
+        return {
+          ok: true,
+          summary: 'Consumption Terms · ' + input.action + ' · ' + result.name,
+          steps: [{ id: 's1', description, operation, status: 'PENDING', result: null, error: null }],
+          warnings: [],
+          confirmationPhrase: String(input.action).startsWith('delete') ? result.name : null,
+        };
+      } catch (error: any) {
+        return { ok: false, errors: [error.message], warnings: [] };
+      }
+    }
     const context = new BuildContext(actor, {
       organizationRepository: this.organizationRepository,
       organizationService: this.organizationService,
@@ -1577,6 +1609,7 @@ function describeOperation(operation: OrbitOperation): string {
       return operation.changes.length === 1
         ? `${operation.changes[0].label}: ${describeChannels(operation.changes[0])}`
         : `Change how ${plural(operation.changes.length, 'kind')} of notification reach you`;
+    case 'change_term': return operation.description;
     case 'update_profile': {
       if (operation.changes.length > 1) {
         return `Update your public profile: ${operation.changes.map(change => change.label).join(', ')}`;

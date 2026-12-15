@@ -1,6 +1,6 @@
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import GetPricingMenu from '.';
+import GetPricingMenu, { ArtifactDownloadMenu } from '.';
 
 /** `buttonRight`: where the menu's button ends on screen. */
 function render(onAnonymousLink?: () => void, buttonRight = 1248) {
@@ -48,6 +48,20 @@ describe('GetPricingMenu', () => {
 
   it('keeps the menu as it was for anyone else (CA-9.2)', () => {
     expect(items(render()).map(label)).toEqual(['Copy YAML link', 'Download current version', 'Download all versions (.zip)']);
+  });
+
+  it('links to the agreement and offers Markdown downloads without pricing actions', () => {
+    let view!: ReactTestRenderer;
+    const copy = vi.fn();
+    act(() => {
+      view = create(<ArtifactDownloadMenu id="doc" kind="ct" noun="consumption term" format="Markdown"
+        onCopyVersionLink={copy} onDownloadCurrent={vi.fn()} onDownloadAll={vi.fn()} />);
+    });
+    act(() => view.root.findByProps({ 'aria-haspopup': 'menu' }).props.onClick());
+    expect(view.root.findByType('input').props.value).toMatch(/\/ct\/doc$/);
+    expect(items(view).map(label)).toEqual(['Copy version link', 'Download current version', 'Download all versions (.zip)']);
+    act(() => items(view)[0].props.onClick());
+    expect(copy).toHaveBeenCalledOnce();
   });
 
   it('never grows wider than a phone screen (CA-9.4)', () => {

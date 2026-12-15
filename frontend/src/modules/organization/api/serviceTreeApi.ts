@@ -33,8 +33,8 @@ export interface ServiceLink {
   [field: string]: unknown;
 }
 
-/** MARKDOWN is the only kind so far; the type leaves room for others (e.g. a link). */
-export type ConsumptionTermType = 'MARKDOWN' | (string & {});
+/** ARTIFACT links the latest visible release. MARKDOWN is read-only legacy data. */
+export type ConsumptionTermType = 'MARKDOWN' | 'ARTIFACT' | (string & {});
 
 /**
  * A card about how the service's API is consumed (quotas, rate limits, fair use...).
@@ -173,29 +173,6 @@ export function useServiceTreeApi() {
     [fetchWithInterceptor]
   );
 
-  /** Uploads the Markdown file of a consumption term, before the tree that names it is saved. */
-  const uploadServiceDocument = useCallback(
-    async (
-      organizationId: string,
-      file: { fileName: string; content: string }
-    ): Promise<ServiceDocumentSummary> => {
-      const res = await fetchWithInterceptor(
-        `${BASE_PATH}/orgs/${organizationId}/services/documents`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileName: file.fileName, content: file.content }),
-        }
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Failed to upload the file');
-      }
-      return res.json();
-    },
-    [fetchWithInterceptor]
-  );
-
   /** The text of a consumption term's file, read like the tree (`publicView` sends no credentials). */
   const getServiceDocument = useCallback(
     async (organizationId: string, documentId: string, publicView = false): Promise<ServiceDocument> => {
@@ -214,7 +191,6 @@ export function useServiceTreeApi() {
     getServiceTree,
     getMemberServiceTree,
     saveServiceTree,
-    uploadServiceDocument,
     getServiceDocument,
   };
 }

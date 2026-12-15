@@ -57,7 +57,7 @@ const COLLECTION_INHERITED_GET: Policy = {
   name: 'collection-inherited-get',
   description: 'Pricing inherits GET permission from its parent collection',
   evaluate: (ctx) => {
-    if (ctx.action === 'GET' && ctx.entityType === 'pricing' && ctx.collectionSlug) {
+    if (ctx.action === 'GET' && ctx.entityType !== 'collection' && ctx.collectionSlug) {
       // If the pricing has no direct GET permission but has a collection
       if (!ctx.entityPermissions?.GET && ctx.collectionPermissions?.GET) {
         return { allowed: true, reason: 'Inherited GET from parent collection' };
@@ -86,15 +86,15 @@ const ENTITY_PUT: Policy = {
   description: 'PUT requires both GET (can see) and PUT (can edit) permissions',
   evaluate: (ctx) => {
     if (ctx.action === 'PUT') {
-      const containedPricing = ctx.entityType === 'pricing' && Boolean(ctx.collectionSlug);
+      const containedArtifact = ctx.entityType !== 'collection' && Boolean(ctx.collectionSlug);
       // Reading a private pricing may already be granted by its collection.
-      const mayRead = ctx.entityPermissions?.GET || (containedPricing && ctx.collectionPermissions?.GET);
+      const mayRead = ctx.entityPermissions?.GET || (containedArtifact && ctx.collectionPermissions?.GET);
       if (ctx.isPrivate && !mayRead) {
         return { allowed: false, reason: 'PUT requires GET permission on private entity' };
       }
-      const permissions = containedPricing && !ctx.requireDirectPricingPut ? ctx.collectionPermissions : ctx.entityPermissions;
+      const permissions = containedArtifact && !ctx.requireDirectPricingPut ? ctx.collectionPermissions : ctx.entityPermissions;
       if (permissions?.PUT) {
-        return { allowed: true, reason: containedPricing && !ctx.requireDirectPricingPut ? 'PUT inherited from collection' : 'PUT permission granted' };
+        return { allowed: true, reason: containedArtifact && !ctx.requireDirectPricingPut ? 'PUT inherited from collection' : 'PUT permission granted' };
       }
       return { allowed: false, reason: 'PUT permission required' };
     }

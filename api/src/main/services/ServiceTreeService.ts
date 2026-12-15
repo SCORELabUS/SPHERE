@@ -1,10 +1,11 @@
+import {artifacts} from './artifacts/model';
+import {listTerms} from './artifacts/service';
 import container from '../config/container';
 import ServiceTreeRepository from '../repositories/mongoose/ServiceTreeRepository';
 import { LeanUser } from '../types/models/User';
 import { OrgRole } from '../types/models/Organization';
 import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumentRepository';
-import { MarkdownDocument, MarkdownDocumentSummary } from '../types/models/MarkdownDocument';
-import { parseMarkdownUpload } from '../utils/markdown-document';
+import { MarkdownDocument } from '../types/models/MarkdownDocument';
 import {
   ConsumptionTermType,
   InterfaceChannel,
@@ -42,11 +43,6 @@ export const SERVICE_TREE_LIMITS = {
   linkDescriptionLength: 1000,
   linkLength: 4000,
   termsPerNode: 20,
-  termTitleLength: 200,
-  termDescriptionLength: 1000,
-  termLength: 4000,
-  /** Uploads no saved tree names yet, per organization: enough for a long edit, not for filling the database. */
-  detachedDocuments: 50,
   /** How long a file no saved tree names is kept, so an edit still open keeps its uploads. */
   detachedGraceMs: 24 * 60 * 60 * 1000,
 };
@@ -74,10 +70,10 @@ export const RESERVED_ATTRIBUTES = [
 const INTERFACE_FIELDS = ['name', 'channel', 'pending', 'description', 'mechanisms'];
 /** The fields of a link; any other name is a free field of it. */
 const LINK_FIELDS = ['url', 'title', 'topic', 'description'];
-/** The fields of a consumption term; any other name is a free field of it. */
+/** Allow resolved fields on a read/write round trip. Only the reference is authoritative. */
 const TERM_FIELDS = ['type', 'title', 'description', 'documentId', 'fileName', 'size'];
 /** The kinds of consumption term taken so far; others (e.g. LINK) can join without a new shape. */
-const TERM_TYPES: ConsumptionTermType[] = ['MARKDOWN'];
+const TERM_TYPES: ConsumptionTermType[] = ['MARKDOWN','ARTIFACT'];
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const CHANNELS: InterfaceChannel[] = ['INTERACTIVE', 'PROGRAMMATIC', 'CONVERSATIONAL', 'AGENTIC', 'EVENT'];
 const ATTRIBUTE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -130,7 +126,13 @@ function assertStorable(value: unknown, what: string, depth = 1): void {
 
 /** The Markdown files the consumption terms of these services name. */
 function documentIdsOf(nodes: ServiceNode[]): string[] {
-  return [...new Set(nodes.flatMap(node => node.consumptionTerms.map(term => term.documentId)))];
+  return [
+    ...new Set(
+      nodes.flatMap(node =>
+        node.consumptionTerms.filter(term => term.type === 'MARKDOWN').map(term => term.documentId)
+      )
+    ),
+  ];
 }
 
 /** Who may change an organization's tree: its OWNER and ADMIN members. */
@@ -155,28 +157,6 @@ class ServiceTreeService {
   }
 
   /**
-   * Stores a Markdown file for a consumption term. It is uploaded on its own,
-   * before the tree that names it is saved, so editing the tree never sends
-   * file contents; it is only shown to members once a saved tree names it.
-   */
-  async uploadDocument(
-    organizationId: string,
-    body: unknown,
-    reqUser: LeanUser & { orgRole?: OrgRole | null }
-  ): Promise<MarkdownDocumentSummary> {
-    if (!canEditServiceTree(reqUser.orgRole)) {
-      throw new Error('PERMISSION ERROR: Only owners and admins can edit the services');
-    }
-    const upload = parseMarkdownUpload(body);
-    if ((await this.markdownDocumentRepository.countDetached(organizationId)) >= SERVICE_TREE_LIMITS.detachedDocuments) {
-      throw new Error(
-        `CONFLICT: ${SERVICE_TREE_LIMITS.detachedDocuments} files are waiting for the services to be saved. Save or discard the changes first`
-      );
-    }
-    return this.markdownDocumentRepository.createServiceTerm(organizationId, upload, reqUser.id);
-  }
-
-  /**
    * The text of a consumption term's file, for who may read the tree: only
    * files the saved tree names, except for its editors, who also read the files
    * of the draft they are editing.
@@ -189,7 +169,7 @@ class ServiceTreeService {
     const id = String(documentId).toLowerCase();
     if (!canEditServiceTree(reqUser?.orgRole)) {
       const tree = await this.serviceTreeRepository.findByOrganizationId(organizationId);
-      const named = tree.nodes.some(node => node.consumptionTerms.some(term => term.documentId === id));
+      const named = tree.nodes.some(node => node.consumptionTerms.some(term => term.type==="MARKDOWN" && term.documentId === id));
       if (!named) throw new Error('NOT FOUND: Document not found');
     }
     const document = await this.markdownDocumentRepository.findOne(organizationId, 'service-term', id);
@@ -206,6 +186,7 @@ class ServiceTreeService {
   /** The tree as any plain member reads it: only the linked pricings such a member may list, never editable. */
   async showAsPlainMember(organizationId: string): Promise<ServiceTreeView> {
     const tree = await this.serviceTreeRepository.findByOrganizationId(organizationId);
+    await this.resolveTerms(tree, organizationId, undefined, true);
     return this.describe(
       tree,
       () => this.pricingService.indexByOrganizationIdAsPlainMember(organizationId, { limit: 10000, offset: 0 }),
@@ -230,7 +211,7 @@ class ServiceTreeService {
       throw new Error(`INVALID DATA: These pricings do not belong to the organization: ${foreign.join(', ')}`);
     }
 
-    await this.attachDocuments(organizationId, nodes);
+    await this.validateTermLinks(organizationId, nodes);
 
     const saved = await this.serviceTreeRepository.replace(organizationId, nodes, revision, reqUser.id);
     if (!saved) {
@@ -246,25 +227,41 @@ class ServiceTreeService {
     return this.view(organizationId, saved, reqUser);
   }
 
-  /**
-   * Checks that every consumption term names a file uploaded to this
-   * organization, and copies its name and size from the stored file.
-   */
-  private async attachDocuments(organizationId: string, nodes: ServiceNode[]): Promise<void> {
-    const ids = documentIdsOf(nodes);
-    if (!ids.length) return;
-    const stored = await this.markdownDocumentRepository.findSummaries(organizationId, 'service-term', ids);
-    const missing = ids.filter(id => !stored.has(id));
-    if (missing.length) {
-      throw new Error(`INVALID DATA: These consumption terms name files that were not uploaded to the organization: ${missing.join(', ')}`);
-    }
+  private async validateTermLinks(organizationId: string, nodes: ServiceNode[]): Promise<void> {
+    const linked = new Set(
+      nodes.flatMap(n => n.consumptionTerms.filter(t => t.type === 'ARTIFACT').map(t => t.documentId))
+    );
+    if (
+      linked.size &&
+      (await artifacts().countDocuments({
+        kind: 'consumption-term',
+        organizationId,
+        _id: { $in: [...linked] },
+      })) !== linked.size
+    )
+      throw new Error('INVALID DATA: Unknown consumption term in this organization');
+    if (!documentIdsOf(nodes).length) return;
+    // Never accept new legacy references, moves between nodes, or edits to their metadata.
+    const previous = await this.serviceTreeRepository.findByOrganizationId(organizationId);
     for (const node of nodes) {
-      for (const term of node.consumptionTerms) {
-        const file = stored.get(term.documentId)!;
-        term.fileName = file.fileName;
-        term.size = file.size;
-      }
+      const original = previous.nodes.find(n => n.id === node.id);
+      node.consumptionTerms = node.consumptionTerms.map(term => {
+        if (term.type === 'ARTIFACT') return term;
+        const old = original?.consumptionTerms.find(t => t.type === 'MARKDOWN' && t.documentId === term.documentId);
+        if (!old) throw new Error('INVALID DATA: Link an existing consumption term artifact');
+        return old;
+      });
     }
+  }
+
+  private async resolveTerms(tree:ServiceTree,org:string,user?:LeanUser,plain=false){
+    if(!tree.nodes.some(n=>n.consumptionTerms.some(t=>t.type==='ARTIFACT')))return;
+    const terms=new Map((user||plain?await listTerms(user,org,undefined,false,false,plain?org:undefined):[]).map(t=>[t.id,t]));
+    for(const node of tree.nodes)node.consumptionTerms=node.consumptionTerms.flatMap(term=>{
+      if(term.type!=='ARTIFACT')return [term];
+      const current=terms.get(term.documentId);
+      return current?[{...term,title:current.name,description:current.description,fileName:current.version}]:[];
+    });
   }
 
   private async view(
@@ -272,6 +269,7 @@ class ServiceTreeService {
     tree: ServiceTree,
     reqUser?: LeanUser & { orgRole?: OrgRole | null }
   ): Promise<ServiceTreeView> {
+    await this.resolveTerms(tree, organizationId, reqUser);
     return this.describe(
       tree,
       () => this.pricingService.indexByOrganizationId(organizationId, reqUser, { limit: 10000, offset: 0 }),
@@ -394,56 +392,28 @@ class ServiceTreeService {
     };
   }
 
-  /**
-   * The consumption terms of a service, written in one order (named fields
-   * first) so equal lists compare equal. Each names an uploaded Markdown file by
-   * `documentId`; its `fileName` and `size` are filled from the file on save.
-   */
   private parseConsumptionTerms(raw: unknown, where: string): ServiceConsumptionTerm[] {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) throw new Error(`INVALID DATA: The consumptionTerms of ${where} must be a list`);
     if (raw.length > SERVICE_TREE_LIMITS.termsPerNode) {
       throw new Error(`INVALID DATA: A service has at most ${SERVICE_TREE_LIMITS.termsPerNode} consumption terms`);
     }
+    const seen = new Set<string>();
     return raw.map((item, index) => {
       const what = `consumption term #${index + 1} of ${where}`;
       if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`INVALID DATA: ${what} must be an object`);
       const entry = item as Record<string, unknown>;
-      const type = parseLabel(entry.type ?? 'MARKDOWN', TERM_TYPES, `The type of ${what}`);
-      if (type !== 'MARKDOWN') {
-        throw new Error(`INVALID DATA: The type of ${what} must be markdown, the only kind of consumption term so far`);
-      }
-      const title = typeof entry.title === 'string' ? entry.title.trim() : '';
-      if (!title || title.length > SERVICE_TREE_LIMITS.termTitleLength) {
-        throw new Error(`INVALID DATA: ${what} needs a title of 1 to ${SERVICE_TREE_LIMITS.termTitleLength} characters`);
-      }
-      const description = entry.description ?? '';
-      if (typeof description !== 'string' || description.length > SERVICE_TREE_LIMITS.termDescriptionLength) {
-        throw new Error(`INVALID DATA: The description of ${what} must be text of at most ${SERVICE_TREE_LIMITS.termDescriptionLength} characters`);
-      }
-      if (typeof entry.documentId !== 'string' || !OBJECT_ID.test(entry.documentId)) {
-        throw new Error(`INVALID DATA: ${what} needs the documentId of an uploaded Markdown file`);
-      }
-      const extra = Object.fromEntries(Object.entries(entry).filter(([key]) => !TERM_FIELDS.includes(key)));
-      for (const key of Object.keys(extra)) {
-        if (!ATTRIBUTE_NAME.test(key)) {
-          throw new Error(`INVALID DATA: "${key}" cannot name a field of ${what}: use a letter followed by letters, digits, - or _`);
-        }
-      }
-      assertStorable(extra, `the fields of ${what}`);
-      const parsed: ServiceConsumptionTerm = {
-        type,
-        title,
-        description: description.trim(),
-        documentId: entry.documentId.toLowerCase(),
-        fileName: '',
-        size: 0,
-        ...extra,
-      };
-      if (JSON.stringify(parsed).length > SERVICE_TREE_LIMITS.termLength) {
-        throw new Error(`INVALID DATA: ${what} takes more than ${SERVICE_TREE_LIMITS.termLength} characters`);
-      }
-      return parsed;
+      const type = parseLabel(entry.type ?? 'ARTIFACT', TERM_TYPES, `The type of ${what}`);
+      if (type !== 'ARTIFACT' && type !== 'MARKDOWN')
+        throw new Error('INVALID DATA: Link an existing consumption term artifact');
+      if (type === 'ARTIFACT' && Object.keys(entry).some(key => !TERM_FIELDS.includes(key)))
+        throw new Error('INVALID DATA: A consumption term only accepts an artifact reference');
+      if (typeof entry.documentId !== 'string' || !OBJECT_ID.test(entry.documentId))
+        throw new Error('INVALID DATA: Invalid consumption term id');
+      const documentId = entry.documentId.toLowerCase();
+      if (seen.has(documentId)) throw new Error('INVALID DATA: Consumption term already linked');
+      seen.add(documentId);
+      return { type, documentId, title: 'Consumption term', description: '', fileName: '', size: 0 };
     });
   }
 

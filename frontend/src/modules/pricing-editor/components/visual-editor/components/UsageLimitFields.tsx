@@ -1,10 +1,9 @@
 import { useId, useState } from 'react';
-import { FaChevronDown } from 'react-icons/fa6';
+import SphereSelect from '../../../../core/components/SphereSelect';
 import type { DraftUsageLimit } from '../../../services/pricing2yaml';
 import { PERIOD_UNITS } from '../../../services/pricing2yaml/linter/rules/constants';
 import { INPUT_CLS, USAGE_LIMIT_TYPES } from '../utils/constants';
 import { Field } from './SidePanel';
-import './usage-limit-fields.css';
 
 const LIMIT_TYPES = [
   { value: 'RENEWABLE', label: 'Renewable' },
@@ -45,13 +44,10 @@ export function UsageLimitSelect<T extends string>({ label, value, options, onCh
   const id = useId();
   return (
     <Field label={label} htmlFor={id}>
-      <div className="relative">
-        <select id={id} value={value} onChange={event => onChange(event.target.value as T)}
-          className={`usage-limit-select ${INPUT_CLS} cursor-pointer appearance-none pr-9 focus-visible:outline-2 focus-visible:outline-indigo-600`}>
-          {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        <FaChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 size-3 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
-      </div>
+      <SphereSelect id={id} value={value} onValueChange={choice => onChange(choice as T)}
+        className={INPUT_CLS}>
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </SphereSelect>
     </Field>
   );
 }

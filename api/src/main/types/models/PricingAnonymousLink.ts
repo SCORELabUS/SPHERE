@@ -4,12 +4,7 @@
  * origin of a fork). See PricingAnonymousLinkService.
  */
 
-/** 24 random bytes: 192 bits, written as 32 base64url characters. */
-export const ANONYMOUS_TOKEN_BYTES = 24;
-export const ANONYMOUS_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32}$/;
-
-/** Links of one pricing, active or suspended; revoking one makes room. */
-export const MAX_ANONYMOUS_LINKS_PER_PRICING = 20;
+export { ANONYMOUS_TOKEN_BYTES, ANONYMOUS_TOKEN_PATTERN, MAX_ARTIFACT_LINKS as MAX_ANONYMOUS_LINKS_PER_PRICING } from '../../services/artifacts/rules';
 
 /** The largest pricing file an anonymous link serves, as the synchronization API. */
 export const MAX_ANONYMOUS_YAML_BYTES = 5 * 1024 * 1024;

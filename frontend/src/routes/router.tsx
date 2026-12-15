@@ -15,6 +15,8 @@ import OrgDetailSkeleton from '../modules/core/components/skeletons/org-detail-s
 import OrgJoinSkeleton from '../modules/core/components/skeletons/org-join-skeleton';
 import EditorSkeleton from '../modules/core/components/skeletons/editor-skeleton';
 
+const ExploreTerms = lazy(() => import('../modules/artifacts/TermList'));
+const TermPage = lazy(() => import('../modules/artifacts/TermPage'));
 export const HomePage = lazy(() => import('../modules/presentation/pages/home'));
 export const DashboardPage = lazy(() => import('../modules/presentation/pages/dashboard'));
 export const TeamPage = lazy(() => import('../modules/presentation/pages/team'));
@@ -91,6 +93,7 @@ export default function Router() {
 
     // What an anonymous link shows: outside AppLayout, so nothing on the page
     // names an account, an organization or where the pricing lives.
+    {path:'/at/:token',element:<Suspense><TermPage/></Suspense>},
     {
       path: '/a/:token',
       element: (
@@ -126,6 +129,8 @@ export default function Router() {
           path: '/organizations',
           element: <PublicOrganizationsPage />,
         },
+        {path:'/consumption-terms',element:<Suspense><ExploreTerms/></Suspense>},
+        {path:'/ct/:id',element:<Suspense><TermPage/></Suspense>},
         {
           path: '/pricings',
           element: (

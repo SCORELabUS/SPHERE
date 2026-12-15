@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import Iconify from '../../../../core/components/iconify';
@@ -67,14 +68,14 @@ export default function AddMemberModal({ orgId, onClose, onAdded }: Props) {
           </div>
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium uppercase tracking-wide text-tp-steel">Role</label>
-            <select
+            <SphereSelect
               value={role}
-              onChange={(e) => setRole(e.target.value as OrgRole)}
+              onValueChange={choice => setRole(choice as OrgRole)}
               className="rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 text-sm text-tp-ink outline-none transition-colors focus:border-tp-primary focus:ring-1 focus:ring-tp-primary/20 dark:focus:ring-tp-primary/20"
             >
               <option value="MEMBER">Member</option>
               <option value="ADMIN">Admin</option>
-            </select>
+            </SphereSelect>
           </div>
           <div className="flex justify-end gap-3 pt-1">
             <button type="button" onClick={onClose} className="cursor-pointer rounded-lg border border-tp-hairline-strong px-4 py-2 text-sm font-medium text-tp-slate transition-colors hover:bg-tp-surface">

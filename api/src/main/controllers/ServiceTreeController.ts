@@ -11,7 +11,6 @@ class ServiceTreeController {
     this.show = this.show.bind(this);
     this.showAsMember = this.showAsMember.bind(this);
     this.replace = this.replace.bind(this);
-    this.uploadDocument = this.uploadDocument.bind(this);
     this.showDocument = this.showDocument.bind(this);
   }
 
@@ -67,16 +66,6 @@ class ServiceTreeController {
     try {
       const tree = await this.serviceTreeService.replace(req.params.organizationId, req.body, req.user);
       res.json(tree);
-    } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
-    }
-  }
-
-  async uploadDocument(req: any, res: any) {
-    try {
-      const document = await this.serviceTreeService.uploadDocument(req.params.organizationId, req.body, req.user);
-      res.status(201).json(document);
     } catch (err: any) {
       const { status, message } = handleError(err);
       res.status(status).send({ error: message });

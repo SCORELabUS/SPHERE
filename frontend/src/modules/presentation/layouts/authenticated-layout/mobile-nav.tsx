@@ -1,3 +1,4 @@
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useRouter } from '../../../core/hooks/useRouter';
@@ -15,6 +16,7 @@ const NAV_STRUCTURE = [
     children: [
       { label: 'Organizations', to: '/organizations' },
       { label: 'Pricings', to: '/pricings' },
+      {label:'Consumption Terms',to:'/consumption-terms'},
       { label: 'Collections', to: '/collections' },
     ],
   },
@@ -40,6 +42,7 @@ const NAV_STRUCTURE = [
 ];
 
 export default function MobileNav({ isOpen, onClose }: Props) {
+  const terms = useBetaFeature('consumption-terms');
   const router = useRouter();
   const { authUser, logout } = useAuth();
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
@@ -143,7 +146,7 @@ export default function MobileNav({ isOpen, onClose }: Props) {
                               className="overflow-hidden"
                             >
                               <div className="ml-3 border-l border-tp-hairline py-1 pl-3">
-                                {item.children.map(child => (
+                                {item.children.filter(child=>terms || child.to!=="/consumption-terms").map(child => (
                                   <button
                                     key={child.to}
                                     type="button"

@@ -1,3 +1,5 @@
+import { useRequest } from '../../../artifacts/api';
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Iconify from '../../../core/components/iconify';
 import { FaFileInvoiceDollar } from 'react-icons/fa';
@@ -63,6 +65,13 @@ const permissionsMatch = (left: EntityPermissions, right: EntityPermissions) =>
     permission => left[permission] === right[permission]
   );
 
+interface TermAccess {
+  _id: string;
+  name: string;
+  revision: number;
+  grants: Record<string, EntityPermissions>;
+}
+
 export default function PermissionsTab({ organizationId, canManage }: PermissionsTabProps) {
   const {
     getOrgMembers,
@@ -73,6 +82,9 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
   } = useOrganizationsApi();
 
   const [members, setMembers] = useState<OrgMemberWithUser[]>([]);
+  const showTerms = useBetaFeature('consumption-terms') && canManage;
+  const request = useRequest();
+  const [terms, setTerms] = useState<TermAccess[]>([]);
   const [permissions, setPermissions] = useState<EntityPermission[]>([]);
   const [draftPermissions, setDraftPermissions] = useState<EntityPermission[]>([]);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -97,15 +109,33 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
   const getOrgCollectionsRef = useRef(getOrgCollections);
   getOrgCollectionsRef.current = getOrgCollections;
 
+  const entityLabel = entityTab === 'consumption-term' ? 'consumption term' : entityTab;
+  const entityTypes: EntityType[] = ['pricing', 'collection'];
+  if (showTerms) entityTypes.push('consumption-term');
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [membersData, permissionsData] = await Promise.all([
+      const [membersData, permissionsData, termData] = await Promise.all([
         getOrgMembers(organizationId),
         getOrgPermissions(organizationId),
+        showTerms ? request('/orgs/' + organizationId + '/term-permissions') as Promise<TermAccess[]> : ([] as TermAccess[]),
+
       ]);
       setMembers(membersData);
-      const nextPermissions = clonePermissions(permissionsData);
+      setTerms(termData);
+      const directGrants = termData.flatMap(term =>
+        Object.entries(term.grants).map(([userId, grants]): EntityPermission => ({
+          id: 'term:' + term._id + ':' + userId,
+          _organizationId: organizationId,
+          _userId: userId,
+          entityType: 'consumption-term',
+          entitySlug: term._id,
+          entityName: term.name,
+          permissions: grants,
+        }))
+      );
+      const nextPermissions = clonePermissions([...permissionsData, ...directGrants]);
       setPermissions(nextPermissions);
       setDraftPermissions(clonePermissions(nextPermissions));
       if (!selectedMemberId && membersData.length > 0) {
@@ -117,14 +147,14 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
       setIsLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId]);
+  }, [organizationId, showTerms]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   useEffect(() => {
-    if (!showAddModal) return;
+    if (!showAddModal || entityTab === 'consumption-term') return;
     (async () => {
       try {
         const [pricingData, collectionData] = await Promise.all([
@@ -137,7 +167,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
         customAlert(err.message, 'error');
       }
     })();
-  }, [showAddModal, organizationId]);
+  }, [showAddModal, organizationId, entityTab]);
 
   const selectedMember = useMemo(
     () => members.find(m => m.user.id === selectedMemberId) ?? null,
@@ -181,6 +211,8 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
             label: p.name,
             sub: p.collection?.name ?? 'No collection',
           }))
+        : entityTab === 'consumption-term'
+        ? terms.map(term => ({ slug: term._id, label: term.name, sub: 'Consumption term' }))
         : collections.map(c => ({
             slug: c.slug,
             label: c.name,
@@ -192,7 +224,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
         if (!addSearch.trim()) return true;
         return e.label.toLowerCase().includes(addSearch.toLowerCase());
       });
-  }, [entityTab, pricings, collections, entityScopedPermissions, addSearch]);
+  }, [entityTab, terms, pricings, collections, entityScopedPermissions, addSearch]);
 
   const persistedPermissionsByTarget = useMemo(
     () => new Map(permissions.map(permission => [permissionTarget(permission), permission])),
@@ -329,14 +361,45 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
 
     setIsSaving(true);
     try {
-      const result = await setOrgPermissionsBulk(organizationId, {
-        permissions: pendingUpserts,
-        removePermissionIds: pendingRemovalIds,
-      });
-      const savedByTarget = new Map(
-        result.permissions.map(permission => [permissionTarget(permission), permission])
+      // Terms use their own revisions. Commit each successful grant to the baseline
+      // immediately so a retry after a partial save only sends outstanding changes.
+      const termRemovals = permissions.filter(p =>
+        p.entityType === 'consumption-term' && pendingRemovalIds.includes(p.id)
       );
-      const savedPermissions = draftPermissions.map(permission => {
+      const revisions = new Map(terms.map(t => [t._id, t.revision]));
+      const changes = [
+        ...pendingUpserts.filter(p => p.entityType === 'consumption-term'),
+        ...termRemovals.map(p => ({
+          userId: p._userId, entitySlug: p.entitySlug, permissions: EMPTY_PERMISSIONS,
+        })),
+      ];
+      for (const change of changes) {
+        const id = change.entitySlug!;
+        const revision = revisions.get(id)!;
+        const granted = Object.keys(change.permissions).filter(k => change.permissions[k as PermissionType]);
+        await request('/consumption-terms/' + id, {
+          action: 'grant', userId: change.userId, permissions: granted, revision,
+        });
+        revisions.set(id, revision + 1);
+        setTerms(previous => previous.map(t => t._id === id ? { ...t, revision: revision + 1 } : t));
+        const matches = (p: EntityPermission) => p.entityType === 'consumption-term' &&
+          p.entitySlug === id && p._userId === change.userId;
+        const saved = draftPermissions.filter(matches);
+        setPermissions(previous => [...previous.filter(p => !matches(p)), ...saved]);
+      }
+      const upserts = pendingUpserts.filter(p => p.entityType !== 'consumption-term');
+      const removals = pendingRemovalIds.filter(id => !termRemovals.some(p => p.id === id));
+      const result = upserts.length || removals.length
+        ? await setOrgPermissionsBulk(organizationId, {
+            permissions: upserts, removePermissionIds: removals,
+          })
+        : { permissions: [] };
+      const savedByTarget = new Map(
+        result.permissions.map(permission => [permissionTarget(permission), permission] as const)
+      );
+      const savedPermissions = draftPermissions.filter(p =>
+        p.entityType !== 'consumption-term' || Object.values(p.permissions).some(Boolean)
+      ).map(permission => {
         const saved = savedByTarget.get(permissionTarget(permission));
         return saved
           ? { ...permission, ...saved, entityName: permission.entityName }
@@ -362,6 +425,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
     pendingChangeCount,
     pendingRemovalIds,
     pendingUpserts,
+    permissions, terms, request,
     setOrgPermissionsBulk,
   ]);
 
@@ -371,7 +435,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
         <div>
           <h2 className="font-display text-lg text-tp-ink">Entity Permissions</h2>
           <p className="text-xs text-tp-steel">
-            Configure which pricings and collections each member can access.
+            Configure which {showTerms ? 'pricings, consumption terms and collections' : 'pricings and collections'} each member can access.
           </p>
         </div>
         {canManage && (
@@ -499,7 +563,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
                   <Iconify icon="mdi:shield-check-outline" width={20} className="text-tp-primary" />
                   <p className="text-sm text-tp-ink">
                     <span className="font-semibold">{selectedMember.role}</span> users have full
-                    access to all pricings and collections in this organization. No granular
+                    access to all {showTerms ? 'pricings, consumption terms and collections' : 'pricings and collections'} in this organization. No granular
                     permissions needed.
                   </p>
                 </div>
@@ -531,6 +595,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
                   </h3>
                   <p className="mb-3 text-[11px] text-tp-muted">
                     Grants the ability to create new pricings or collections in this organization.
+                    {showTerms && ' Pricing CREATE also allows creating consumption terms.'}
                   </p>
                   <div className="flex gap-3">
                     {(['pricing', 'collection'] as EntityType[]).map(type => {
@@ -568,12 +633,12 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
 
                 {/* ── Entity-scoped permissions ── */}
                 <div>
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap gap-2 items-center justify-between">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-tp-steel">
                       Entity-level
                     </h3>
-                    <div className="flex gap-1 rounded-lg border border-tp-hairline bg-tp-surface p-0.5">
-                      {(['pricing', 'collection'] as EntityType[]).map(type => (
+                    <div className="flex flex-wrap gap-1 rounded-lg border border-tp-hairline bg-tp-surface p-0.5">
+                      {entityTypes.map(type => (
                         <button
                           key={type}
                           type="button"
@@ -584,7 +649,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
                               : 'text-tp-steel hover:text-tp-ink'
                           }`}
                         >
-                          {type === 'pricing' ? 'Pricings' : 'Collections'}
+                          {type === 'pricing' ? 'Pricings' : type === 'collection' ? 'Collections' : 'Consumption terms'}
                         </button>
                       ))}
                     </div>
@@ -598,7 +663,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
                         className="mx-auto text-tp-muted"
                       />
                       <p className="mt-2 text-xs text-tp-steel">
-                        No {entityTab} permissions configured yet.
+                        No {entityLabel} permissions configured yet.
                       </p>
                       {canManage && (
                         <button
@@ -716,7 +781,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
                           className="mt-3 flex cursor-pointer items-center gap-1.5 rounded-lg border border-tp-hairline-strong px-3 py-1.5 text-xs font-medium text-tp-slate transition-colors hover:bg-tp-surface"
                         >
                           <Iconify icon="mdi:plus" width={14} />
-                          Add {entityTab}
+                          Add {entityLabel}
                         </button>
                       )}
                     </>
@@ -740,7 +805,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
           >
             <div className="mb-5 flex items-center justify-between">
               <h2 className="font-display text-xl text-tp-ink">
-                Grant {entityTab === 'pricing' ? 'pricing' : 'collection'} access
+                Grant {entityLabel} access
               </h2>
               <button
                 type="button"
@@ -758,7 +823,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
               type="text"
               value={addSearch}
               onChange={e => setAddSearch(e.target.value)}
-              placeholder={`Search ${entityTab}s...`}
+              placeholder={`Search ${entityLabel}s...`}
               autoFocus
               className="mb-4 h-9 w-full rounded-lg border border-tp-input-border bg-tp-input-bg px-3 text-sm text-tp-ink placeholder-tp-muted transition-colors focus:border-tp-primary focus:outline-none"
             />
@@ -766,7 +831,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
             <div className="max-h-48 divide-y divide-tp-hairline overflow-y-auto rounded-lg border border-tp-hairline">
               {availableEntities.length === 0 && (
                 <div className="py-6 text-center text-xs text-tp-steel">
-                  No {entityTab}s available.
+                  No {entityLabel}s available.
                 </div>
               )}
               {availableEntities.map(entity => {
@@ -782,7 +847,7 @@ export default function PermissionsTab({ organizationId, canManage }: Permission
                       {entityTab === 'pricing' ? (
                         <FaFileInvoiceDollar size={16} />
                       ) : (
-                        <Iconify icon="mdi:folder-outline" width={16} />
+                        <Iconify icon={entityTab === 'consumption-term' ? 'mdi:file-document-outline' : 'mdi:folder-outline'} width={16} />
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
