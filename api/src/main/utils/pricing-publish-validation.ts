@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import yaml from 'js-yaml';
 import type { Pricing, Feature } from 'pricing4ts';
+import { retrievePricingFromText } from 'pricing4ts/server';
 import { retrievePricingKeepingCustom } from './pricing-custom';
 
 export interface PricingDataIssue {
@@ -58,8 +59,10 @@ export function checkPricingPublishData(rawDocument: unknown, pricing: Pricing):
 }
 
 /** Inspect the submitted field names before Pricing4TS can normalize the file. */
-export function readPricingForPublish(filePath: string): { pricing: Pricing; issues: PricingDataIssue[] } {
+export function readPricingForPublish(
+  filePath: string, { preserveSyntax = false }: { preserveSyntax?: boolean } = {}
+): { pricing: Pricing; issues: PricingDataIssue[] } {
   const originalText = fs.readFileSync(filePath, 'utf8');
-  const pricing = retrievePricingKeepingCustom(filePath);
+  const pricing = preserveSyntax ? retrievePricingFromText(originalText) : retrievePricingKeepingCustom(filePath);
   return { pricing, issues: checkPricingPublishData(yaml.load(originalText), pricing) };
 }

@@ -13,6 +13,7 @@ import { useAuth } from '../../../auth/hooks/useAuth';
 import EditorAccountMenu from './editor-account-menu';
 import EditorPreferenceSwitch from './editor-preference-switch';
 import PublishPricingModal from './publish-pricing-modal';
+import ProposeChangesModal, { type ProposalBase, type ProposalTarget } from './propose-changes-modal';
 
 interface Props {
   onShareLink: () => void;
@@ -32,6 +33,8 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
   const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
   const [pendingMode, setPendingMode] = useState<EditorMode | null>(null);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  // The draft proposed as a pull request, to a pricing the user may not publish versions of.
+  const [proposal, setProposal] = useState<{ target: ProposalTarget; base: ProposalBase | null; yaml: string } | null>(null);
 
   useEffect(() => {
     if (originalValue === '' && editorValue) {
@@ -348,8 +351,19 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
 
       <AnimatePresence>
         {publishModalOpen ? (
-          <PublishPricingModal yaml={editorValue} onClose={() => setPublishModalOpen(false)} />
+          <PublishPricingModal
+            yaml={editorValue}
+            onClose={() => setPublishModalOpen(false)}
+            onPropose={({ target, base }) => {
+              setPublishModalOpen(false);
+              setProposal({ target, base, yaml: editorValue });
+            }}
+          />
         ) : null}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {proposal ? <ProposeChangesModal {...proposal} onClose={() => setProposal(null)} /> : null}
       </AnimatePresence>
 
       <AnimatePresence>

@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   pricing4ts@0.12.1:
-    hash: 96d8c0419c8417f1648862d6a17d5cea3f61dad9bb26154cd57d47c383be2e2b
+    hash: h7zuz2mjcylylt5eefokdwktr4
     path: patches/pricing4ts@0.12.1.patch
 
 importers:
@@ -120,7 +120,7 @@ importers:
         version: 4.0.1
       pricing4ts:
         specifier: ^0.12.1
-        version: 0.12.1(patch_hash=96d8c0419c8417f1648862d6a17d5cea3f61dad9bb26154cd57d47c383be2e2b)(@openfeature/core@1.9.2)(minizinc@4.4.5)
+        version: 0.12.1(patch_hash=h7zuz2mjcylylt5eefokdwktr4)(@openfeature/core@1.9.2)(minizinc@4.4.5)
       prop-types:
         specifier: ^15.8.1
         version: 15.8.1
@@ -5749,7 +5749,7 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  pricing4ts@0.12.1(patch_hash=96d8c0419c8417f1648862d6a17d5cea3f61dad9bb26154cd57d47c383be2e2b)(@openfeature/core@1.9.2)(minizinc@4.4.5):
+  pricing4ts@0.12.1(patch_hash=h7zuz2mjcylylt5eefokdwktr4)(@openfeature/core@1.9.2)(minizinc@4.4.5):
     dependencies:
       '@openfeature/server-sdk': 1.20.2(@openfeature/core@1.9.2)
       '@types/papaparse': 5.5.2

@@ -15,7 +15,7 @@ import type monaco from 'monaco-editor';
 import { useEditorValue } from '../../hooks/useEditorValue';
 import { parseEncodedYamlToStringYaml } from '../../services/export.service';
 import { takePricingFragment, type PricingFragment } from '../../services/pricing-fragment';
-import { EDITOR_WAIT_MS, LOADING_INDICATOR_DELAY_MS, editorSourceFromNavigation } from '../../services/pricing-loading';
+import { EDITOR_WAIT_MS, LOADING_INDICATOR_DELAY_MS, editorSourceFromNavigation, type PublishedEditorSource } from '../../services/pricing-loading';
 import { useCacheApi } from '../../components/pricing-renderer/api/cacheApi';
 import { TEMPLATE_PETCLINIC_PRICING } from './templates/petclinic';
 import { PRICING2YAML_SNIPPETS } from './templates/snippets';
@@ -200,17 +200,11 @@ export default function EditorPage() {
         const [organizationId, slug] = sourceParam.split('/');
         const collectionSlug = query.get('collection');
         const requestedVersion = query.get('version');
-        const openVersion = async (sourceVersion: { yaml: string; version: string }, name: string) => {
-          const yamlUrl = sourceVersion.yaml.startsWith('http') ? sourceVersion.yaml : `${import.meta.env.VITE_API_URL}${sourceVersion.yaml}`;
+        const openVersion = async ({ yaml: sourceUrl, ...source }: PublishedEditorSource) => {
+          const yamlUrl = sourceUrl.startsWith('http') ? sourceUrl : `${import.meta.env.VITE_API_URL}${sourceUrl}`;
           const yaml = await fetchYaml(yamlUrl, { ...pricingYamlRequestInit(yamlUrl, authUser?.token), signal: request.signal });
           if (request.signal.aborted) return;
-          setSourcePricing({
-            organizationId,
-            slug,
-            collectionSlug: collectionSlug && collectionSlug !== 'undefined' ? collectionSlug : null,
-            name,
-            version: sourceVersion.version,
-          });
+          setSourcePricing({ ...source, baseYaml: yaml });
           const visual = query.get('mode') === 'visual';
           setEditorMode(visual ? 'visual' : 'code');
           showPricing(visual ? ensureSyntaxVersion31(yaml) : yaml);
@@ -221,7 +215,7 @@ export default function EditorPage() {
         const knownVersion = editorSourceFromNavigation(location.state, query);
         if (knownVersion) {
           try {
-            await openVersion(knownVersion, knownVersion.name);
+            await openVersion(knownVersion);
             return;
           } catch {
             if (request.signal.aborted) return;
@@ -229,10 +223,19 @@ export default function EditorPage() {
           }
         }
         const data = await getPricingBySlug(slug, organizationId, collectionSlug, request.signal);
-        const versions: { version: string; yaml: string }[] = data.versions ?? [];
+        const versions: { id: string; version: string; yaml: string }[] = data.versions ?? [];
         const version = versions.find(candidate => candidate.version === requestedVersion) ?? versions[0];
         if (!version) throw new Error('The pricing to edit has no versions.');
-        return openVersion(version, data.name ?? slug);
+        return openVersion({
+          organizationId,
+          slug,
+          collectionSlug: collectionSlug && collectionSlug !== 'undefined' ? collectionSlug : null,
+          name: data.name ?? slug,
+          version: version.version,
+          yaml: version.yaml,
+          pricingId: data.pricingId,
+          versionId: version.id,
+        });
       }
 
       const yaml = pricingUrl

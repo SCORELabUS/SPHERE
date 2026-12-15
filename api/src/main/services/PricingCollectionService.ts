@@ -6,7 +6,9 @@ import { CollectionIndexQueryParams } from '../types/services/PricingCollection'
 import { decompressZip } from '../utils/zip-manager';
 import { PricingService as PricingAnalytics } from 'pricing4ts/server';
 import { PricingDataError, readPricingForPublish } from '../utils/pricing-publish-validation';
+import { finalizePricingFile } from '../utils/pricing-files';
 import fs from 'fs';
+import path from 'path';
 import { analyticsMetric, calculateAnalyticsForPricings, withAnalytics } from '../utils/pricing-collections-utils';
 import { LeanUser } from '../types/models/User';
 import { PermissionEngine } from '../policies/PermissionEngine';
@@ -322,41 +324,31 @@ class PricingCollectionService {
       throw new Error(`PERMISSION ERROR: ${createResult.reason}`);
     }
 
-    let collection: any;
+    let collection: RetrievedCollection | undefined;
+    let importPath: string | undefined;
     try {
-      const extractPath = this._getExtractPath(organizationId, newCollectionData.name);
-      const zipPath = file.path;
-
-      const extractedFiles = await decompressZip(zipPath, extractPath);
-
       newCollectionData._organizationId = organizationId;
-      if (!newCollectionData.slug && newCollectionData.name) {
-        newCollectionData.slug = generateSlug(newCollectionData.name);
+      newCollectionData.slug = generateSlug(newCollectionData.name);
+      const conflict = 'CONFLICT: A collection with this name already exists. Please choose another name.';
+      if (await this.pricingCollectionRepository.findRefByFolder(organizationId, newCollectionData.slug)) {
+        throw new Error(conflict);
       }
 
-      // Create collection and keep reference so we only attempt cleanup if it was created
-      collection = await this.pricingCollectionRepository.create(newCollectionData);
-
-      if (orgRole === 'MEMBER') {
-        try {
-          await this.permissionService.grantEntityPermission(
-            reqUser.id,
-            organizationId,
-            'collection',
-            newCollectionData.slug,
-            { GET: true, PUT: true, DELETE: true, CREATE: true }
-          );
-        } catch {
-          // Permission grant failure should not block collection creation
-        }
+      // A failed or concurrent upload must never write to a previous import's files.
+      const collectionPath = this._getExtractPath(organizationId, newCollectionData.slug);
+      await fs.promises.mkdir(collectionPath, { recursive: true });
+      importPath = await fs.promises.mkdtemp(path.join(collectionPath, 'import-'));
+      const extractedFiles = await decompressZip(file.path, importPath);
+      try {
+        collection = await this.pricingCollectionRepository.create(newCollectionData);
+      } catch (error) {
+        if ((error as { code?: number }).code === 11000) throw new Error(conflict);
+        throw error;
       }
 
       const pricingDatas = [];
       const pricingsWithErrors = [];
       for (const pricing of extractedFiles) {
-        if (!(pricing.endsWith('.yaml') || pricing.endsWith('.yml'))) {
-          continue;
-        }
         try {
           const { pricing: uploadedPricing, issues } = readPricingForPublish(pricing);
           if (issues.length > 0) throw new PricingDataError(issues);
@@ -377,7 +369,7 @@ class PricingCollectionService {
               uploadedPricing.saasName.split(' ')[0].slice(1).toLowerCase(),
             version: uploadedPricing.version,
             // The stored collection comes without `_id` (toObject transform).
-            _collectionId: collection.id ?? collection._id,
+            _collectionId: collection.id,
             _organizationId: organizationId,
             currency: uploadedPricing.currency,
             createdAt: new Date(uploadedPricing.createdAt),
@@ -398,16 +390,41 @@ class PricingCollectionService {
 
       await this.pricingRepository.create(pricingDatas);
 
+      // Each file is final once parsed: stored compressed from here on.
+      for (const pricingData of pricingDatas) {
+        await finalizePricingFile(pricingData.yaml);
+      }
+
       await this.updateCollectionAnalytics(collection.id);
+
+      if (orgRole === 'MEMBER') {
+        try {
+          await this.permissionService.grantEntityPermission(
+            reqUser.id,
+            organizationId,
+            'collection',
+            newCollectionData.slug,
+            { GET: true, PUT: true, DELETE: true, CREATE: true }
+          );
+        } catch {
+          // Permission grant failure should not block collection creation
+        }
+      }
 
       return [collection, pricingsWithErrors];
     } catch (err) {
-      throw await this._handleCollectionCreationError(
-        err as Error,
-        collection,
-        newCollectionData,
-        organizationId
-      );
+      try {
+        if (collection) await this.pricingCollectionRepository.destroyWithPricings(collection.id);
+        if (importPath) await fs.promises.rm(importPath, { recursive: true, force: true });
+      } catch (cleanupError) {
+        console.error('Error cleaning up a failed collection import:', cleanupError);
+      }
+      if (err instanceof Error && err.message.startsWith('CONFLICT:')) throw err;
+      throw await this._handleCollectionCreationError(err as Error, undefined, newCollectionData, organizationId);
+    } finally {
+      await fs.promises.rm(file.path, { force: true }).catch(error => {
+        console.error('Error removing an uploaded collection ZIP:', error);
+      });
     }
   }
 
@@ -672,7 +689,12 @@ class PricingCollectionService {
   }
 
   _getExtractPath(organizationId: string, collectionSlug: string) {
-    return `${process.env.SERVER_STATICS_FOLDER || "public/"}${process.env.COLLECTIONS_FOLDER || "static/collections"}/${organizationId}/${collectionSlug}`;
+    return path.join(
+      process.env.SERVER_STATICS_FOLDER || 'public/',
+      process.env.COLLECTIONS_FOLDER || 'static/collections',
+      organizationId,
+      collectionSlug
+    );
   }
 
   async _handleCollectionCreationError(

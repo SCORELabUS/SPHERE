@@ -1,4 +1,3 @@
-import fs from 'fs';
 import { retrievePricingFromText } from 'pricing4ts/server';
 import container from '../config/container';
 import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumentRepository';
@@ -6,7 +5,7 @@ import PricingRepository from '../repositories/mongoose/PricingRepository';
 import { MarkdownDocument } from '../types/models/MarkdownDocument';
 import { LeanUser } from '../types/models/User';
 import { parseMarkdownUpload } from '../utils/markdown-document';
-import { resolvePricingFile } from '../utils/pricing-files';
+import { readPricingText } from '../utils/pricing-files';
 import PermissionService from './PermissionService';
 import PricingService from './PricingService';
 
@@ -122,10 +121,9 @@ class PricingDatasheetService {
       collection: lookup.collection,
     });
     for (const version of stored?.versions ?? []) {
-      const file = resolvePricingFile(version.yaml);
-      if (!file) continue;
       try {
-        const text = await fs.promises.readFile(file, 'utf8');
+        // Stored plain or compressed; only from inside the pricing folders.
+        const text = await readPricingText(version.yaml);
         if (declaresApiProduct(retrievePricingFromText(text) as any)) return;
       } catch {
         // A missing or invalid file declares nothing.

@@ -10,6 +10,8 @@ export interface VersionData {
   analytics: Record<string, number> | null;
   currency?: string;
   forkedFrom: {
+    /** The pricing it was forked from. */
+    pricingId?: string;
     organizationId: string;
     organizationName: string;
     organizationDisplayName: string;
@@ -22,7 +24,7 @@ export interface VersionData {
   } | null;
 }
 
-export type Tab = 'overview' | 'datasheet' | 'analytics' | 'config-space' | 'versions' | 'settings';
+export type Tab = 'overview' | 'datasheet' | 'analytics' | 'config-space' | 'versions' | 'pull-requests' | 'settings';
 
 export interface TreeAnalytics {
   numberOfPlans: number; numberOfFeatures: number; numberOfAddOns: number; numberOfUsageLimits: number;

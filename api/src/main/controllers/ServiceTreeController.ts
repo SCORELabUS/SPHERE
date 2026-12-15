@@ -27,7 +27,9 @@ class ServiceTreeController {
     const access = await container.resolve<any>('permissionService').actingAccess(req.user, organizationId, req.authType);
     if (req.authType === 'api-key' && !access.reachable) throw new Error('PERMISSION ERROR: API key is outside its scope');
     const member = access.reachable && (access.role || access.isGlobalAdmin);
+    if (!member && org.visibility === 'private') throw new Error('NOT FOUND: Organization not found');
     if (!member && !org.servicesPublic) throw new Error('PERMISSION ERROR: Services are not public');
+    if (!req.user) return undefined;
     return {
       ...req.user,
       orgRole: member ? (access.isGlobalAdmin ? 'OWNER' : access.role) : null,
@@ -53,6 +55,7 @@ class ServiceTreeController {
   async show(req: any, res: any) {
     try {
       const tree = await this.serviceTreeService.show(req.params.organizationId, await this.reader(req));
+      res.set('Cache-Control', 'private, no-store');
       res.json(tree);
     } catch (err: any) {
       const { status, message } = handleError(err);
