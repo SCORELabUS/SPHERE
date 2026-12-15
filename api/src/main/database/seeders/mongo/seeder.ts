@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { up as initializeOAuth } from '../../../migrations/mongo/20261024120000-create-oauth-collections';
 import { up as assignPricingIdentities } from '../../../migrations/mongo/2026092005000-pricing-identities';
 import { up as initializeServiceTrees } from '../../../migrations/mongo/20261104120000-create-service-trees';
+import { up as initializePricingPullRequests } from '../../../migrations/mongo/20261111120000-create-pricing-pull-requests';
 import { up as initializeAnonymousLinks } from '../../../migrations/mongo/20261117120000-create-pricing-anonymous-links';
 import { up as initializeMarkdownDocuments } from '../../../migrations/mongo/20261130120000-create-markdown-documents';
 import { up as stampPricingAddedAt } from '../../../migrations/mongo/20261106120000-pricing-added-at';
@@ -36,6 +37,8 @@ export const seedDatabase = async () => {
     await initializeOAuth(mongoose.connection);
     // Service trees (beta) are not seeded either: only their empty indexed collection.
     await initializeServiceTrees(mongoose.connection);
+    // Nor pricing pull requests: only their empty indexed collection.
+    await initializePricingPullRequests(mongoose.connection);
     // Nor are anonymous links of pricings: only their empty indexed collection.
     await initializeAnonymousLinks(mongoose.connection);
     // Nor are uploaded Markdown files (consumption terms, datasheets): only their empty indexed collection.

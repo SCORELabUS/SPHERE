@@ -2,23 +2,35 @@ import { formatPricingEtag, PreconditionFailedError, PricingRevisionContext } fr
 import { withPricingRevisionLock, withPricingRevisionLocks } from '../utils/pricing-revision-lock';
 import { Pricing } from 'pricing4ts';
 import { Pricing as PricingModel } from '../types/database/Pricing';
-import { ForkedFrom, PricingGraphLane } from '../types/models/Pricing';
+import { ForkedFrom, MergedFrom, PricingGraphLane, PricingGraphMergeSource } from '../types/models/Pricing';
 import container from '../config/container';
 import { processFileUris } from './FileService';
 import { sanitizePathSegment } from '../utils/path-utils';
-import { requirePricingFile, resolvePricingFile } from '../utils/pricing-files';
-import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
+import {
+  finalizePricingFile,
+  MAX_STORED_PRICING_BYTES,
+  readPricingFile,
+  readPricingText,
+  requirePricingFile,
+  writePricingText,
+} from '../utils/pricing-files';
+import { parsePricingKeepingCustom } from '../utils/pricing-custom';
+import { PricingDataError, readPricingForPublish } from '../utils/pricing-publish-validation';
 import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
   PricingService as PricingAnalytics,
+  type OptimizationFilters,
+  type OptimizationObjective,
   retrievePricingFromText,
 } from 'pricing4ts/server';
 import { PricingIndexQueryParams } from '../types/services/PricingService';
 import PricingCollectionService from './PricingCollectionService';
 import PricingRepository from '../repositories/mongoose/PricingRepository';
+import PricingPullRequestRepository from '../repositories/mongoose/PricingPullRequestRepository';
 import CacheService, { INTERNAL_CACHE_PREFIX } from './CacheService';
 import { LeanUser } from '../types/models/User';
+import type { PricingPullRequest } from '../types/models/PricingPullRequest';
 import { PermissionEngine } from '../policies/PermissionEngine';
 import { generateSlug, generateTextFromSlug, deduplicateSlug } from '../utils/slug-manager';
 import { OrgRole } from '../types/models/Organization';
@@ -61,6 +73,7 @@ const GRAPH_MAX_LANES = 20;
 
 class PricingService {
   private pricingRepository: PricingRepository;
+  private pricingPullRequestRepository: PricingPullRequestRepository;
   private pricingCollectionService: PricingCollectionService;
   private cacheService: CacheService;
   private permissionEngine: PermissionEngine;
@@ -70,6 +83,7 @@ class PricingService {
 
   constructor() {
     this.pricingRepository = container.resolve('pricingRepository');
+    this.pricingPullRequestRepository = container.resolve('pricingPullRequestRepository');
     this.pricingCollectionService = container.resolve('pricingCollectionService');
     this.cacheService = container.resolve('cacheService');
     this.permissionEngine = new PermissionEngine();
@@ -208,7 +222,7 @@ class PricingService {
       name: string;
       slug: string;
       collection?: { id?: string | null; name?: string; slug?: string };
-      versions: (PricingModel & { id?: string; private?: boolean; collectionName?: string | null; forkedFrom?: any })[];
+      versions: (PricingModel & { id?: string; private?: boolean; collectionName?: string | null; forkedFrom?: any; mergedFrom?: MergedFrom })[];
     } | null = await this.pricingRepository.findOne(slug, organizationId, {
       ...lookup,
       // A slug can belong to different pricing identities in different collections.
@@ -272,6 +286,26 @@ class PricingService {
       lanes.push((await this._graphLaneOf(id, 'source', reqUser)) ?? this._unavailableSourceLane(id, current.versions));
     }
 
+    // The merged pull requests of every lane, read in one query.
+    const prIds = lanes.flatMap(lane => lane.versions.flatMap(version => (version.mergedFrom ? [version.mergedFrom.prId] : [])));
+    const pullRequests = new Map(
+      (await this.pricingPullRequestRepository.findByIds(prIds)).map(pullRequest => [pullRequest.id, pullRequest])
+    );
+    // Forks already looked up, so several merges from one fork read it once.
+    const forkLanes = new Map<string, Promise<PricingGraphLane | null>>();
+    for (const lane of lanes) {
+      for (const version of lane.versions) {
+        if (version.mergedFrom) {
+          version.mergedFrom.from = await this._mergeSource(
+            pullRequests.get(version.mergedFrom.prId) ?? null,
+            lane.pricingId,
+            forkLanes,
+            reqUser
+          );
+        }
+      }
+    }
+
     return {
       pricingId: currentId,
       lanes,
@@ -316,8 +350,33 @@ class PricingService {
         forkedFrom: version.forkedFrom?.pricingId
           ? { pricingId: String(version.forkedFrom.pricingId), version: String(version.forkedFrom.version) }
           : null,
+        // Only on merged versions; `graph()` resolves where the proposal came from.
+        ...(version.mergedFrom
+          ? { mergedFrom: { number: version.mergedFrom.number, prId: String(version.mergedFrom.prId), from: null } }
+          : {}),
       })),
     };
+  }
+
+  /**
+   * The fork a merged pull request of `pricingId` was proposed from, as `show()`
+   * lets the caller read it. Null when the pull request is gone, was not made
+   * from a fork, or its author edited the proposal by hand (the version is then
+   * not the fork's), and when the fork is gone or the caller may not read it.
+   */
+  private async _mergeSource(
+    pullRequest: Pick<PricingPullRequest, 'pricingId' | 'origin'> | null,
+    pricingId: string,
+    forkLanes: Map<string, Promise<PricingGraphLane | null>>,
+    reqUser?: LeanUser
+  ): Promise<PricingGraphMergeSource | null> {
+    if (!pullRequest || pullRequest.pricingId !== pricingId || !pullRequest.origin || pullRequest.origin.edited) return null;
+    const forkId = pullRequest.origin.pricingId;
+    if (!forkLanes.has(forkId)) forkLanes.set(forkId, this._graphLaneOf(forkId, 'source', reqUser));
+    const lane = await forkLanes.get(forkId);
+    // A slug can name another pricing of the organization in another collection.
+    if (!lane || lane.pricingId !== pullRequest.origin.pricingId) return null;
+    return { pricingId: lane.pricingId, name: lane.name, slug: lane.slug, organization: lane.organization };
   }
 
   /** A source the caller may not read: only what its forks already say about it. */
@@ -502,7 +561,7 @@ class PricingService {
     pricingSlug: string,
     pricingVersion: string,
     reqUser?: LeanUser,
-    queryParams?: { collectionSlug?: string; limit?: string; offset?: string }
+    queryParams?: { collectionSlug?: string; collection?: string; collectionId?: string; limit?: string; offset?: string }
   ) {
     await assertOrganizationReadable(organizationId, reqUser);
     // Validations
@@ -519,30 +578,7 @@ class PricingService {
       offset: queryParams?.offset ? parseInt(queryParams.offset) : undefined,
     };
 
-    const { collection: collectionFilter, collectionId: collectionIdFilter } = (queryParams ?? {}) as {
-      collection?: string;
-      collectionId?: string;
-    };
-    const retrievedPricing = await this.pricingRepository.findOne(
-      pricingSlug,
-      organizationId,
-      {
-        version: pricingVersion,
-        includePrivate: true,
-      }
-    );
-    const canSeeVersion = retrievedPricing && await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing) && (
-      !retrievedPricing.versions[0]?.private ||
-      await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)
-    ) && this._matchesCollectionFilter(
-      retrievedPricing,
-      await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing),
-      collectionFilter,
-      collectionIdFilter
-    );
-    if (!retrievedPricing || !canSeeVersion) {
-      throw new Error('NOT FOUND: Pricing not found');
-    }
+    const version = await this._findReadableVersion(organizationId, pricingSlug, pricingVersion, reqUser, queryParams);
 
     if (!process.env.SERVER_STATICS_FOLDER) {
       throw new Error('SERVER_STATICS_FOLDER env not set');
@@ -557,8 +593,9 @@ class PricingService {
     if (cachedConfigurationSpace) {
       configurationSpace = cachedConfigurationSpace;
     } else {
-      // Configuariton space calculation
-      const pricingInfo: Pricing = retrievePricingKeepingCustom(requirePricingFile(retrievedPricing.versions[0].yaml));
+      // Configuration space calculation, parsed from the stored text: the
+      // path reader would rewrite a stored file in an older syntax.
+      const pricingInfo: Pricing = parsePricingKeepingCustom(await readPricingText(version.yaml));
       const pricingAnalytics = new PricingAnalytics(pricingInfo);
       configurationSpace = await pricingAnalytics.getConfigurationSpace();
       await this.cacheService.set(key, configurationSpace, 60 * 60 * 24);
@@ -574,6 +611,54 @@ class PricingService {
       configurationSpace.slice(startPaginationIndex, endPaginationIndex),
       configurationSpace.length,
     ];
+  }
+
+  async getOptimalSubscription(
+    organizationId: string,
+    pricingSlug: string,
+    pricingVersion: string,
+    reqUser: LeanUser,
+    filters: OptimizationFilters,
+    objective: OptimizationObjective
+  ) {
+    await assertOrganizationReadable(organizationId, reqUser);
+    if (!(await this.permissionService.actingAccess(reqUser, organizationId)).reachable) {
+      throw new Error('PERMISSION ERROR: API key does not have access to this organization');
+    }
+    const version = await this._findReadableVersion(organizationId, pricingSlug, pricingVersion, reqUser);
+    const pricing = parsePricingKeepingCustom(await readPricingText(version.yaml));
+    try {
+      return await new PricingAnalytics(pricing).getOptimalSubscription(filters, objective);
+    } catch (err) {
+      if (err instanceof Error && /^(?:No solution found|The maximum subscription cost is unbounded|Set maxPrice or maxSubscriptionSize)/.test(err.message)) {
+        throw new Error(`INVALID DATA: ${err.message}`);
+      }
+      // Solver diagnostics can include internal paths and pricing inputs.
+      throw new Error('Could not optimize this pricing version', { cause: err });
+    }
+  }
+
+  private async _findReadableVersion(
+    organizationId: string,
+    pricingSlug: string,
+    pricingVersion: string,
+    reqUser?: LeanUser,
+    queryParams?: { collection?: string; collectionId?: string }
+  ) {
+    const retrievedPricing = await this.pricingRepository.findOne(pricingSlug, organizationId, {
+      version: pricingVersion,
+      includePrivate: true,
+    });
+    const version = retrievedPricing?.versions[0];
+    if (!retrievedPricing || !version) throw new Error('NOT FOUND: Pricing not found');
+
+    const collectionVisible = await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing);
+    if (!collectionVisible ||
+        !this._matchesCollectionFilter(retrievedPricing, collectionVisible, queryParams?.collection, queryParams?.collectionId) ||
+        (version.private && !(await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)))) {
+      throw new Error('NOT FOUND: Pricing not found');
+    }
+    return version;
   }
 
   async create(
@@ -610,7 +695,9 @@ class PricingService {
     reqUser: LeanUser,
     collectionId?: string,
     createdAt?: Date,
-    revisionContext?: PricingRevisionContext
+    revisionContext?: PricingRevisionContext,
+    // Only the merge of a pull request passes it; no request field reaches it.
+    mergedFrom?: MergedFrom
   ) {
     return this._createPricingVersion(
       pricingFile,
@@ -623,7 +710,9 @@ class PricingService {
       undefined,
       undefined,
       createdAt,
-      revisionContext
+      revisionContext,
+      {},
+      mergedFrom
     );
   }
 
@@ -672,10 +761,8 @@ class PricingService {
 
     const sourceVersionDoc = sourcePricing.versions[0];
 
-    const sourceAbsolutePath = resolvePricingFile(sourceVersionDoc.yaml);
-    if (!sourceAbsolutePath || !fs.existsSync(sourceAbsolutePath)) {
-      throw new Error('NOT FOUND: Pricing file not found');
-    }
+    // The source's bytes, whether its file is stored plain or compressed.
+    const sourceBytes = await readPricingFile(sourceVersionDoc.yaml, MAX_STORED_PRICING_BYTES);
 
     // Copy before ever parsing: pricing4ts's retrievePricingFromPath can rewrite the file
     // it's given (schema/version normalization) as a side effect, and the source YAML
@@ -683,12 +770,12 @@ class PricingService {
     const uploadBaseFolder = path.resolve(process.cwd(), 'public', 'static', 'pricings', 'uploaded');
     const draftDir = path.resolve(uploadBaseFolder, sanitizePathSegment(sourcePricing.name, 'unknown-saas'));
     fs.mkdirSync(draftDir, { recursive: true });
-    const ext = path.extname(sourceAbsolutePath) || '.yml';
+    const ext = /^\.ya?ml$/i.test(path.extname(sourceVersionDoc.yaml)) ? path.extname(sourceVersionDoc.yaml) : '.yml';
     const copiedAbsolutePath = path.resolve(
       draftDir,
       `${sanitizePathSegment(sourceVersionDoc.version, '0.0.0')}-fork-${Date.now()}${ext}`
     );
-    fs.copyFileSync(sourceAbsolutePath, copiedAbsolutePath);
+    fs.writeFileSync(copiedAbsolutePath, sourceBytes);
 
     let versionCreated = false;
 
@@ -778,7 +865,8 @@ class PricingService {
     previousPricingOverride?: any,
     createdAtOverride?: Date,
     revisionContext?: PricingRevisionContext,
-    options: CreatePricingOptions = {}
+    options: CreatePricingOptions = {},
+    mergedFrom?: MergedFrom
   ) {
     if (!pricingFile) {
       throw new Error('INVALID DATA: Pricing file is required');
@@ -796,8 +884,12 @@ class PricingService {
       );
 
       const filePath = typeof pricingFile === 'string' ? pricingFile : pricingFile.path;
-      // Like retrievePricingFromPath, without losing `custom` when an older syntax is rewritten.
-      uploadedPricing = retrievePricingKeepingCustom(filePath);
+      // Preserve the source syntax of forks and the reviewed bytes of merged proposals.
+      // Existing versions may be forked even if they predate the publishing checks.
+      const upload = forkedFrom
+        ? { pricing: retrievePricingFromText(fs.readFileSync(filePath, 'utf8')), issues: [] }
+        : readPricingForPublish(filePath, { preserveSyntax: Boolean(mergedFrom) });
+      uploadedPricing = upload.pricing;
 
       // A fork already knows which pricing (if any) it should attach a new version to,
       // resolved by origin rather than by name/slug: skip the usual name-based lookup.
@@ -877,6 +969,8 @@ class PricingService {
         collectionId = previousPricing.versions[0]._collectionId.toString();
       }
 
+      if (upload.issues.length > 0) throw new PricingDataError(upload.issues);
+
       // The release instant lives both in the database and in the YAML. When the
       // caller dictates it (a new version's release time, a fork's creation time),
       // the stored YAML must say the same.
@@ -917,6 +1011,7 @@ class PricingService {
       const pricingData = {
         ...(isAddingVersion && previousPricing.pricingId ? { pricingId: previousPricing.pricingId } : {}),
         ...(forkedFrom ? { forkedFrom } : {}),
+        ...(mergedFrom ? { mergedFrom } : {}),
         name: pricingName,
         slug: pricingSlug,
         version: uploadedPricing.version,
@@ -965,6 +1060,10 @@ class PricingService {
           }
         }
 
+        // The file is final (upgraded, stamped, named): stored compressed from
+        // here on where SPHERE compresses. Never fails the publish.
+        await finalizePricingFile(yamlPath);
+
         processFileUris(pricing[0], ['yaml']);
 
         // A version added to a pricing that sits in a private collection the
@@ -1003,7 +1102,7 @@ class PricingService {
         return pricing;
       });
     } catch (err) {
-      if (err instanceof PreconditionFailedError) throw err;
+      if (err instanceof PreconditionFailedError || err instanceof PricingDataError) throw err;
       const error = err as Error & { code?: number };
       if (error.code === 11000 || error.message.includes('E11000')) {
         const pricingName = name || uploadedPricing?.saasName || 'Pricing';
@@ -1161,16 +1260,19 @@ class PricingService {
           if (!yamlRelativePath || processedPaths.has(yamlRelativePath)) continue;
 
           processedPaths.add(yamlRelativePath);
-          // Never a file outside the pricing folders, whatever the row says.
-          const absolutePath = resolvePricingFile(yamlRelativePath);
+          // Never a file outside the pricing folders, whatever the row says;
+          // plain or compressed, it is written back in the form SPHERE stores.
+          let yamlContent: string;
+          try {
+            yamlContent = await readPricingText(yamlRelativePath);
+          } catch {
+            continue;
+          }
 
-          if (!absolutePath || !fs.existsSync(absolutePath)) continue;
-
-          const yamlContent = fs.readFileSync(absolutePath, 'utf8');
           const yamlData = yaml.load(yamlContent) as Record<string, any>;
           if (yamlData && typeof yamlData === 'object') {
             yamlData['saasName'] = data.name;
-            fs.writeFileSync(absolutePath, yaml.dump(yamlData, { lineWidth: -1 }), 'utf8');
+            await writePricingText(yamlRelativePath, yaml.dump(yamlData, { lineWidth: -1 }));
           }
         }
       }

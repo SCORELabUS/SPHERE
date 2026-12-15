@@ -1,7 +1,7 @@
 {
   "name": "sphere-frontend",
   "private": true,
-  "version": "2.14.0",
+  "version": "2.15.0",
   "type": "module",
   "scripts": {
     "build": "tsc -b && vite build",
@@ -20,6 +20,7 @@
     "@types/prop-types": "^15.7.13",
     "@types/react-router-dom": "^5.3.3",
     "@types/react-transition-group": "^4.4.11",
+    "acorn": "^8.16.0",
     "crypto-js": "^4.2.0",
     "date-fns": "^4.1.0",
     "framer-motion": "^12.23.16",
@@ -27,7 +28,7 @@
     "js-yaml": "^4.2.0",
     "lz-string": "^1.5.0",
     "monaco-editor": "^0.52.0",
-    "pricing4ts": "^0.12.1",
+    "pricing4ts": "0.13.1",
     "prop-types": "^15.8.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

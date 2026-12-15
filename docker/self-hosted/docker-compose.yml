@@ -43,7 +43,7 @@ services:
       retries: 10
 
   server:
-    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.14.0}
+    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.15.0}
     restart: unless-stopped
     environment:
       ENVIRONMENT: production
@@ -88,7 +88,7 @@ services:
         condition: service_healthy
 
   client:
-    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.14.0}
+    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.15.0}
     restart: unless-stopped
 
   nginx:
@@ -108,7 +108,7 @@ services:
   # Built for linux/amd64 only.
 
   choco-analysis-engine:
-    image: ghcr.io/scorelabus/choco-pricing-analysis-engine:1.3.0@sha256:3f3b8e631b4d14b73ed53108d77c13a07180406d326deb48e924ddb6d4565b6c
+    image: ghcr.io/scorelabus/choco-pricing-analysis-engine:1.4.1@sha256:4340b3547d470fd9d7110a77cb7aefa710a129f857fefc2b2293a7dc0c878232
     platform: linux/amd64
     profiles: [ai]
     restart: unless-stopped
@@ -117,7 +117,7 @@ services:
       - LOG_LEVEL=INFO
 
   analysis-engine:
-    image: ghcr.io/scorelabus/pricing-analysis-engine:1.3.0@sha256:b4489dc79f1f19877884d45bdcf98db45abb92af72c9df1f3f1a0f0f86aba7ba
+    image: ghcr.io/scorelabus/pricing-analysis-engine:1.4.1@sha256:8ee9329edcc7757d8da1122580168b944727ef573765bc3f9135d1b2886dc468
     platform: linux/amd64
     profiles: [ai]
     restart: unless-stopped
@@ -131,7 +131,7 @@ services:
       - choco-analysis-engine
 
   a-mint:
-    image: ghcr.io/scorelabus/a-mint:1.3.0@sha256:bb0ec9436fa6b84a6a16227d9acd10f2c04e90f244a47d5ec2c3020f3818cb51
+    image: ghcr.io/scorelabus/a-mint:1.4.1@sha256:2397705fc1bd63b9236337fb3fd7c667c6813f4a0457ccb2c12ce013f31c46ce
     platform: linux/amd64
     profiles: [ai]
     restart: unless-stopped
@@ -146,7 +146,7 @@ services:
       - analysis-engine
 
   mcp-server:
-    image: ghcr.io/scorelabus/pi-mcp-server:1.3.0@sha256:baa89c353dacf8610c0d08dd28d4892abfc043b9ee931ab4441c7344f16c8033
+    image: ghcr.io/scorelabus/pi-mcp-server:1.4.1@sha256:25b3f3657d1791b290f591e1d33b96896b515eac11b3ce59853643c8cf25d511
     platform: linux/amd64
     profiles: [ai]
     restart: unless-stopped
@@ -169,7 +169,7 @@ services:
       - analysis-engine
 
   harvey:
-    image: ghcr.io/scorelabus/harvey:1.3.0@sha256:0c5652fd458ebeaa3dc535aca95d05787463f6621db7d83f5859bd0ad0818290
+    image: ghcr.io/scorelabus/harvey:1.4.1@sha256:c6fa19bc4a675ffa0c3789df13d3f40d4defacdb2b9ef06a75b15fd0c3a6db5c
     platform: linux/amd64
     profiles: [ai]
     restart: unless-stopped

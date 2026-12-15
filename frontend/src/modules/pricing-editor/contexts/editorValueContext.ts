@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { PricingDraft } from "../services/pricing2yaml";
+import { DEFAULT_EDITOR_PREFERENCES, type EditorPreferences } from "../hooks/useEditorPreferences";
 
 export type EditorMode = 'code' | 'visual';
 
@@ -10,11 +11,18 @@ export interface EditorSourcePricing {
     collectionSlug: string | null;
     name: string;
     version: string;
+    pricingId?: string;
+    /** The id of the version opened: a pull request proposed from here is written on it. */
+    versionId?: string;
+    /** The YAML of that version, to say what a pull request changes. */
+    baseYaml?: string;
 }
 
 export interface EditorValueContextInteface {
     editorValue: string;
     setEditorValue: (editorValue: string) => void;
+    preferences: EditorPreferences;
+    setEditorPreference: (key: keyof EditorPreferences, enabled: boolean) => void;
     editorMode: EditorMode;
     setEditorMode: (mode: EditorMode) => void;
     isDirty: boolean;
@@ -29,6 +37,8 @@ export interface EditorValueContextInteface {
 export const EditorValueContext = createContext<EditorValueContextInteface>({
     editorValue: '',
     setEditorValue: () => {},
+    preferences: DEFAULT_EDITOR_PREFERENCES,
+    setEditorPreference: () => {},
     editorMode: 'code',
     setEditorMode: () => {},
     isDirty: false,

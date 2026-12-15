@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { To, useNavigate } from 'react-router-dom';
+import { type NavigateOptions, To, useNavigate } from 'react-router-dom';
 
 
 export function useRouter() {
@@ -10,7 +10,7 @@ export function useRouter() {
       back: () => navigate(-1),
       forward: () => navigate(1),
       reload: () => window.location.reload(),
-      push: (href: To) => navigate(href),
+      push: (href: To, options?: NavigateOptions) => navigate(href, options),
       replace: (href: To) => navigate(href, { replace: true }),
     }),
     [navigate]

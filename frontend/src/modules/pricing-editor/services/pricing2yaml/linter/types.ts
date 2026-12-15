@@ -46,6 +46,7 @@ export type LintRuleCode =
   | 'value-type-mismatch'
   | 'empty-addon'
   | 'invalid-subscription-constraints'
+  | 'pricing-not-enforceable'
   // Referential integrity
   | 'unknown-feature-reference'
   | 'unknown-usage-limit-reference'

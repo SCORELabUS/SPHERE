@@ -4,6 +4,12 @@ export const VERSION_ORDER = { createdAt: -1, addedAt: -1, _id: -1 } as const;
 /** The same order for versions already turned into `{ id, createdAt, addedAt }`. */
 export const VERSION_ITEM_ORDER = { createdAt: -1, addedAt: -1, id: -1 } as const;
 
+/**
+ * Newest received first, whatever the release dates: what a pricing added after
+ * a point of its history (a fork's copy, a version a pull request took in).
+ */
+export const ARRIVAL_ORDER = { addedAt: -1, _id: -1 } as const;
+
 const time = (value: unknown) => {
   if (value === undefined || value === null) return Number.NEGATIVE_INFINITY;
   const ms = new Date(value as string | Date).getTime();

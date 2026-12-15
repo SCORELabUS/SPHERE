@@ -160,6 +160,12 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  {
+    path: '/pricing-optima/*/*/*',
+    methods: ['POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // The version graph of a pricing. PricingService.graph reads every lane with the
   // visibility rules of show(), so it is public like reading a pricing.
   {
@@ -182,6 +188,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   {
     path: '/pricing-follows/*/*',
     methods: ['GET', 'PUT', 'DELETE'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
+  // Pull requests of pricings. PricingPullRequestService checks who may read the pricing,
+  // propose to it and maintain it, and only web sessions are served; this only requires login.
+  {
+    path: '/pricing-pull-requests',
+    methods: ['GET', 'POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/pricing-pull-requests/**',
+    methods: ['GET', 'POST', 'PUT'],
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 

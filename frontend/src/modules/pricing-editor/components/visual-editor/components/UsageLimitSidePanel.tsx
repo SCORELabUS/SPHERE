@@ -2,26 +2,32 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { SidePanel, Field } from './SidePanel';
 import { INPUT_CLS } from '../utils/constants';
+import { UsageLimitScheduleFields, UsageLimitSelect, useUsageLimitSchedule, type UsageLimitSchedule } from './UsageLimitFields';
 import { camelToTitle } from '../../pricing-renderer/shared/stringUtils';
 
-export function UsageLimitSidePanel({ featureKeys, onClose, onSave }: {
+export function UsageLimitSidePanel({ featureKeys, usageLimitKeys, onClose, onSave }: {
   featureKeys: string[];
+  usageLimitKeys: string[];
   onClose: () => void;
-  onSave: (data: { name: string; unit: string; linkedFeature: string; type: 'RENEWABLE' | 'NON_RENEWABLE'; defaultValue: number }) => void;
+  onSave: (data: { name: string; unit: string; linkedFeature: string; defaultValue: number } & UsageLimitSchedule) => void;
 }) {
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('');
   const [linkedFeature, setLinkedFeature] = useState('');
-  const [ulType, setUlType] = useState<'RENEWABLE' | 'NON_RENEWABLE'>('RENEWABLE');
+  const schedule = useUsageLimitSchedule();
+  const [submitted, setSubmitted] = useState(false);
   const [defaultValue, setDefaultValue] = useState('0');
   const [error, setError] = useState('');
 
   const handleSave = () => {
     const trimmedName = name.trim().replace(/\s+/g, '');
     if (!trimmedName) { setError('Name is required'); return; }
-    if (!linkedFeature) { setError('Please select a feature to link'); return; }
+    if (usageLimitKeys.includes(trimmedName)) { setError('A usage limit already uses this key'); return; }
     setError('');
-    onSave({ name: trimmedName, unit: unit.trim() || 'unit', linkedFeature, type: ulType, defaultValue: Number(defaultValue) || 0 });
+    const fields = schedule.toSchedule();
+    setSubmitted(true);
+    if (!fields) return;
+    onSave({ name: trimmedName, unit: unit.trim() || 'unit', linkedFeature, defaultValue: Number(defaultValue) || 0, ...fields });
   };
 
   return (
@@ -39,20 +45,11 @@ export function UsageLimitSidePanel({ featureKeys, onClose, onSave }: {
           >{error}</motion.div>
         )}
         <Field label="Key"><input value={name} onChange={(e) => { setName(e.target.value); setError(''); }} placeholder="e.g. maxStorage" className={INPUT_CLS} /></Field>
-        <Field label="Linked Feature *">
-          <select value={linkedFeature} onChange={(e) => { setLinkedFeature(e.target.value); setError(''); }} className={INPUT_CLS}>
-            <option value="">Select a feature...</option>
-            {featureKeys.map(fk => <option key={fk} value={fk}>{camelToTitle(fk)}</option>)}
-          </select>
-        </Field>
+        <UsageLimitSelect label="Linked feature" value={linkedFeature} onChange={value => { setLinkedFeature(value); setError(''); }}
+          options={[{ value: '', label: 'No linked feature' }, ...featureKeys.map(value => ({ value, label: camelToTitle(value) }))]} />
         <Field label="Unit"><input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. GB, pet, visit" className={INPUT_CLS} /></Field>
         <Field label="Default Value"><input type="number" value={defaultValue} onChange={(e) => setDefaultValue(e.target.value)} className={INPUT_CLS} /></Field>
-        <Field label="Limit Type">
-          <select value={ulType} onChange={(e) => setUlType(e.target.value as typeof ulType)} className={INPUT_CLS}>
-            <option value="RENEWABLE">RENEWABLE</option>
-            <option value="NON_RENEWABLE">NON_RENEWABLE</option>
-          </select>
-        </Field>
+        <UsageLimitScheduleFields state={schedule} showErrors={submitted} />
       </div>
     </SidePanel>
   );
