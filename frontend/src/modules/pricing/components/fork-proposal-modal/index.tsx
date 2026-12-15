@@ -1,3 +1,4 @@
+import SphereSelect from '../../../core/components/SphereSelect';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { FiGitPullRequest, FiInfo, FiX } from 'react-icons/fi';
@@ -197,10 +198,10 @@ function ForkProposalDialog({
             <label htmlFor="fork-proposal-version" className="text-xs font-medium text-tp-ink">
               Version to propose
             </label>
-            <select
+            <SphereSelect
               id="fork-proposal-version"
               value={versionId}
-              onChange={event => pickVersion(event.target.value)}
+              onValueChange={choice => pickVersion(choice)}
               className="h-8 min-w-0 max-w-full cursor-pointer rounded-lg border border-tp-input-border bg-tp-input-bg px-2.5 text-xs text-tp-ink outline-none transition-colors focus:border-tp-primary focus:ring-1 focus:ring-tp-primary/20"
             >
               {versions.map((option, index) => (
@@ -208,7 +209,7 @@ function ForkProposalDialog({
                   {forkVersionLabel(option, index === 0)}
                 </option>
               ))}
-            </select>
+            </SphereSelect>
           </div>
         )}
 

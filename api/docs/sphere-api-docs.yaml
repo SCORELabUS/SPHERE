@@ -151,6 +151,119 @@ tags:
       follow a pricing family by its immutable `pricingId`. See `docs/permanent-links.md`.
 
 paths:
+  /orgs/{organizationId}/term-permissions:
+    parameters:
+      - {in: path, name: organizationId, required: true, schema: {type: string}}
+    get:
+      summary: List consumption terms and member grants for People (beta administrators)
+      security: [{BearerAuth: []}]
+      responses:
+        '200':
+          description: Term IDs, names, current revisions and direct permissions by member ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [_id, name, revision, grants]
+                  properties:
+                    _id: {type: string}
+                    name: {type: string}
+                    revision: {type: integer}
+                    grants:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          GET: {type: boolean}
+                          CREATE: {type: boolean}
+                          PUT: {type: boolean}
+                          DELETE: {type: boolean}
+        '403': {description: Requires a beta owner or administrator web session}
+  /orgs/{organizationId}/term-badges:
+    parameters:
+      - {in: path, name: organizationId, required: true, schema: {type: string}}
+    get:
+      summary: Read the organization's shared consumption term badges (beta members)
+      security: [{BearerAuth: []}]
+      responses:
+        '200':
+          description: Shared badge definitions with stable IDs
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TermBadgeCatalog'}
+        '403': {description: Beta access and organization membership required}
+    post:
+      summary: Replace shared badges as an organization owner or admin (beta)
+      description: Omit id for a new badge. Renames and color changes affect every assignment. Omitting a badge removes it from all agreements.
+      security: [{BearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TermBadgeCatalog'}
+      responses:
+        '200':
+          description: Updated catalog
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TermBadgeCatalog'}
+        '400': {description: Invalid badge or duplicate name}
+        '403': {description: Beta access and management permission required}
+        '409': {description: Catalog has changed}
+  /consumption-terms:
+    get:
+      summary: List readable consumption terms (beta)
+      security: [{BearerAuth: []}]
+      parameters:
+        - {in: query, name: organizationId, schema: {type: string}}
+        - {in: query, name: collectionId, schema: {type: string}}
+        - {in: query, name: as, schema: {type: string}, description: Member ID or any or visitor for organization previews}
+      responses:
+        '200': {description: Visible summaries without Markdown. Organization listings include canEdit and canMove for card actions. Movable terms include the revision for optimistic concurrency.}
+    post:
+      summary: Create or fork a Markdown artifact (beta)
+      security: [{BearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArtifactChange'}
+      responses:
+        '201': {description: Stable artifact ID}
+        '409': {description: Name already taken}
+  /consumption-terms/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    get:
+      summary: Read an agreement with visible versions and proposals
+      security: [{BearerAuth: []}]
+      responses:
+        '200': {description: Markdown history and authorized actions}
+        '404': {description: Unavailable}
+    post:
+      summary: Apply an authorized artifact action
+      description: Publishing returns the new versionId even for a historical release.
+      security: [{BearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArtifactChange'}
+      responses:
+        '200': {description: Action applied}
+        '403': {description: Action unavailable}
+        '409': {description: Stale revision or conflict}
+  /anonymous-terms/{token}:
+    get:
+      summary: Read a revocable Markdown link
+      security: []
+      parameters:
+        - {in: path, name: token, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Public version labels and Markdown only}
+        '404': {description: Unavailable}
   /auth/config:
     get:
       summary: Read the selected runtime authentication provider
@@ -3421,12 +3534,9 @@ paths:
         `parentId` in the tree and no cycles; names of 1 to 120 characters, descriptions of at
         most 1000; `dependency` only for `DEPENDENT` services; at most 50 pricings per service,
         each a live pricing (`pricingId`) of the organization; at most 20 consumption terms per
-        service, each naming a Markdown file uploaded to the organization with
-        `POST /orgs/{organizationId}/services/documents` (its `fileName` and `size` are copied
-        from the file).
-
-        **Files of consumption terms**: a save attaches the files the tree names. A file the saved
-        tree stops naming, or an upload no save took, is deleted a day later, on a later save.
+        service, each linking a consumption term artifact of this organization by stable ID.
+        The tree resolves the latest visible version. Existing legacy Markdown references
+        can only be retained on their original service or removed.
       tags: [Organizations]
       security: [{ ApiKeyAuth: [] }]
       parameters:
@@ -3490,63 +3600,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /orgs/{organizationId}/services/documents:
-    post:
-      summary: Upload the Markdown file of a consumption term (beta)
-      description: |
-        Stores a Markdown file for a consumption term of a service, before the tree that names
-        it is saved (`PUT /orgs/{organizationId}/services`, with the returned `id` as the term's
-        `documentId`). Editing the tree never sends file contents. The text is kept in its own
-        document (`markdownDocuments`), never inline in the tree.
-
-        **Authentication**: User token
-
-        **Permission**: OWNER or ADMIN of the organization. Requires beta features.
-
-        **Validation**: `fileName` ends in `.md` or `.markdown` (at most 120 characters, no
-        slashes); `content` is text (no NUL characters, a leading byte order mark is dropped) of
-        1 byte to 256 KB in UTF-8. At most 50 uploads of an organization may wait for a save
-        (409 past that).
-      tags: [Organizations]
-      security: [{ ApiKeyAuth: [] }]
-      parameters:
-        - $ref: '#/components/parameters/OrganizationId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MarkdownUpload'
-      responses:
-        '201':
-          description: The stored file, without its text
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MarkdownDocumentSummary'
-        '401': { description: Authentication required }
-        '403':
-          description: Not an OWNER or ADMIN of the organization, or beta features are off
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Too many uploads wait for the services to be saved
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          description: The file is not Markdown text, or is too large
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
   /orgs/{organizationId}/services/documents/{documentId}:
     get:
-      summary: Read the Markdown file of a consumption term (beta)
+      summary: Read a legacy service document (beta)
       description: |
         Returns the text of a consumption term's file, to render it. Read like the tree
         (`GET /orgs/{organizationId}/services`). Members and visitors only read the files
@@ -4287,6 +4343,9 @@ paths:
       description: |
         Retrieves a paginated list of pricings belonging to the specified organization.
         Supports entity-level permission filtering for organization members.
+        With excludePricingsInCollection=true, authenticated members receive canMove
+        on each pricing indicating independent edit and required private read access.
+        The destination collection requires separate edit permission.
 
         **Authentication**: Public
 
@@ -5089,8 +5148,8 @@ paths:
         OWNER/ADMIN, an explicit PUT on the pricing, or the PUT of its collection; never a VIEW
         API key. Requires beta features.
 
-        **Validation**: as `POST /orgs/{organizationId}/services/documents` (a `.md` or
-        `.markdown` name and at most 256 KB of text), and some version of the pricing must say
+        **Validation**: a `.md` or
+        `.markdown` name and at most 256 KB of text, and some version of the pricing must say
         `custom.type: api-product` in its YAML (422 otherwise).
       tags: [Pricings]
       security: [{ ApiKeyAuth: [] }]
@@ -6198,6 +6257,9 @@ paths:
                 pricingSlug:
                   type: string
                   description: Slug of the pricing to add to the collection
+                unassignedPricingId:
+                  type: string
+                  description: Only add this pricing identity if still outside a collection. Returns 409 if the selection changed.
       responses:
         '200':
           description: Operation Completed
@@ -6209,6 +6271,8 @@ paths:
                   message:
                     type: string
                     example: Pricing added to collection successfully
+        '409':
+          description: Selected pricing is no longer available to add
         '403':
           description: Insufficient permissions
         '404':
@@ -6277,6 +6341,7 @@ paths:
         - $ref: '#/components/parameters/Username'
         - $ref: '#/components/parameters/CollectionSlug'
         - $ref: '#/components/parameters/CollectionCascade'
+        - {in: query, name: includeTerms, schema: {type: boolean, default: false}, description: Also remove consumption terms when cascading (beta).}
       responses:
         '200':
           description: Operation Completed
@@ -8250,6 +8315,47 @@ paths:
 
 components:
   schemas:
+    TermBadgeCatalog:
+      type: object
+      required: [revision, badges]
+      properties:
+        revision: {type: integer, minimum: 0}
+        badges:
+          type: array
+          items:
+            type: object
+            required: [name, color]
+            properties:
+              id: {type: string}
+              name: {type: string, maxLength: 40}
+              color: {type: string, pattern: '^#[0-9a-fA-F]{6}$'}
+    ArtifactChange:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [create, fork, publish, settings, visibility, move, delete, deleteVersion, follow, unfollow, share, revoke, propose, editProposal, merge, update, reject, withdraw, grant]}
+        organizationId: {type: string}
+        name: {type: string, maxLength: 120}
+        description: {type: string, maxLength: 1000}
+        createdAt: {type: string, format: date-time, description: 'Optional UTC release instant for publish, in ISO 8601 format ending in Z. Future dates are rejected. Defaults to receipt time. Releases sort by this instant and then server-assigned addedAt.'}
+        badgeIds: {type: array, uniqueItems: true, maxItems: 8, items: {type: string}, description: IDs from the organization catalog}
+        badges: {type: array, maxItems: 8, items: {type: string}, description: Existing organization badge names as an alternative to badgeIds}
+        allVersions: {type: boolean, description: 'For visibility only. Applies to every version and requires edit and private read access. Omit versionId and set unlisted when making visible.'}
+        version: {type: string}
+        versionId: {type: string}
+        sourceId: {type: string}
+        baseId: {type: string}
+        collectionId: {type: string, nullable: true}
+        content: {type: string, description: Markdown up to 256 KiB}
+        private: {type: boolean}
+        unlisted: {type: boolean}
+        revision: {type: integer}
+        number: {type: integer}
+        title: {type: string}
+        reason: {type: string}
+        token: {type: string}
+        userId: {type: string}
+        permissions: {type: array, items: {type: string, enum: [GET, PUT, CREATE, DELETE]}}
     PricingGraph:
       type: object
       required: [pricingId, lanes, truncated]
@@ -9295,46 +9401,18 @@ components:
 
     ServiceConsumptionTerm:
       type: object
-      required: [title, documentId]
-      additionalProperties: true
-      description: >-
-        A card about how the service's API is consumed. Its text lives in an uploaded Markdown file
-        (`POST /orgs/{organizationId}/services/documents`), named by `documentId`, never in the tree. Any field
-        besides the named ones is kept as given, with the same rules as the free fields of an interface; the
-        term takes at most 4000 characters as JSON.
+      required: [documentId]
+      description: Link to an existing consumption term. MARKDOWN is reserved for retained legacy references.
       properties:
-        type:
-          type: string
-          enum: [MARKDOWN]
-          default: MARKDOWN
-          description: The kind of term, sent in any case and stored in capitals. Only MARKDOWN so far.
-        title:
-          type: string
-          minLength: 1
-          maxLength: 200
-        description:
-          type: string
-          maxLength: 1000
-          description: What it covers; empty when not given.
-        documentId:
-          type: string
-          pattern: '^[0-9a-fA-F]{24}$'
-          description: The id of a Markdown file uploaded to the organization.
-        fileName:
-          type: string
-          readOnly: true
-          description: The name of the file, copied from it on save.
-        size:
-          type: integer
-          readOnly: true
-          description: Bytes of the file's text (UTF-8), copied from it on save.
+        type: {type: string, enum: [ARTIFACT, MARKDOWN], default: ARTIFACT}
+        documentId: {type: string, pattern: '^[0-9a-fA-F]{24}$', description: Stable consumption term ID}
+        title: {type: string, readOnly: true}
+        description: {type: string, readOnly: true}
+        fileName: {type: string, readOnly: true, description: Latest visible version label or legacy file name}
+        size: {type: integer, readOnly: true}
       example:
-        type: MARKDOWN
-        title: Rate limits
-        description: Requests per minute of each plan
+        type: ARTIFACT
         documentId: 674b1c2f9e1d4a0012345678
-        fileName: rate-limits.md
-        size: 1834
 
     MarkdownUpload:
       type: object
@@ -11175,7 +11253,7 @@ components:
                 type: string
                 format: uri
     CollectionCreate:
-      description: Collection creation object
+      description: A collection may contain both pricings and consumption terms (beta).
       required: true
       content:
         application/json:
@@ -11196,6 +11274,11 @@ components:
                 type: boolean
                 description: Whether the collection to be created should be private or not
                 default: false
+              consumptionTermIds:
+                type: array
+                items: {type: string}
+                maxItems: 500
+                description: Stable IDs of agreements in the same organization (beta).
               pricings:
                 type: array
                 description: List of pricing names to be added to the collection upon creation
@@ -11204,7 +11287,7 @@ components:
                 example: ["Zoom", "Google Meet"]
 
     CollectionBulkCreate:
-      description: Collection bulk creation object
+      description: ZIP with YAML pricings and, in beta, Markdown files or consumption-terms/name/version.md in release order.
       required: true
       content:
         application/json:

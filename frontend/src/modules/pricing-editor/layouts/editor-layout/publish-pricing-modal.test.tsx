@@ -1,3 +1,4 @@
+import SphereSelect from '../../../core/components/SphereSelect';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -57,7 +58,7 @@ async function publishNewPricing(onClose = vi.fn()) {
   });
   const root = view!.root;
   await act(async () => {
-    root.findByType('select').props.onChange({ target: { value: ACME.id } });
+    root.findByType(SphereSelect).props.onValueChange(ACME.id);
   });
   const publish = root.findAll(node => node.type === 'button' && textOf(node) === 'Publish')[0];
   await act(async () => {

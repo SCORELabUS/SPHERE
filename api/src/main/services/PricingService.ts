@@ -1,3 +1,4 @@
+import { publicVersion } from './artifacts/rules';
 import { formatPricingEtag, PreconditionFailedError, PricingRevisionContext } from '../utils/pricing-etag';
 import { withPricingRevisionLock, withPricingRevisionLocks } from '../utils/pricing-revision-lock';
 import { Pricing } from 'pricing4ts';
@@ -147,6 +148,23 @@ class PricingService {
       collectionVisibility
     );
 
+    if (queryParams?.excludePricingsInCollection && pricings.pricings?.length) {
+      const write = await this.permissionService.putContext(reqUser, organizationId);
+      const candidates: { pricingId?: string; slug: string; private: boolean; canMove?: boolean }[] = pricings.pricings;
+      const reader = await this.permissionService.privateReader(reqUser, organizationId);
+      // One query per page for mixed-visibility families, never one per card.
+      const restricted = await this.pricingRepository.privatePricingIds(
+        candidates.flatMap(p => p.pricingId && !reader('pricing', p.slug) ? [p.pricingId] : [])
+      );
+      for (const p of candidates) {
+        p.canMove = !!write && !!p.pricingId && !restricted.has(p.pricingId) &&
+          this.permissionEngine.evaluate({
+            ...write, entityType: 'pricing', entitySlug: p.slug, action: 'PUT',
+            isPrivate: p.private, requireDirectPricingPut: true,
+            entityPermissions: write.batch.entityPermissions.get('pricing:' + p.slug),
+          }).allowed;
+      }
+    }
     return pricings;
   }
 
@@ -1090,7 +1108,8 @@ class PricingService {
     pricingSlug: string,
     organizationId: string,
     collectionSlug: string,
-    reqUser?: LeanUser
+    reqUser?: LeanUser,
+    unassignedPricingId?: string
   ) {
     try {
       const collection = await this.pricingCollectionService.show(
@@ -1124,9 +1143,17 @@ class PricingService {
         }
       }
 
+      if (unassignedPricingId !== undefined &&
+          (typeof unassignedPricingId !== 'string' || !/^[a-f0-9]{24}$/i.test(unassignedPricingId))) {
+        throw new Error('INVALID DATA: Invalid pricing id');
+      }
       const pricing = await this.pricingRepository.findOne(pricingSlug, organizationId, {
         includePrivate: true,
+        ...(unassignedPricingId && { unassignedPricingId }),
       });
+      if (unassignedPricingId && (!pricing || pricing.versions.some((v: { _collectionId?: string }) => v._collectionId))) {
+        throw new Error('CONFLICT: This pricing is no longer available to add.');
+      }
       const notFound =
         "NOT FOUND: Pricing not found. Please check that: 1) the pricing is created, 2) that you're a member of the organization, and 3) that the collectionName you've specified is correct (the collectionName is case-sensitive).";
       if (!pricing) {
@@ -1160,7 +1187,8 @@ class PricingService {
         pricingSlug,
         organizationId,
         collection.id,
-        pricing.pricingId
+        pricing.pricingId,
+        !!unassignedPricingId
       );
       await this.pricingCollectionService.updateCollectionAnalytics(collection.id);
 
@@ -1262,7 +1290,7 @@ class PricingService {
   private async _withReadableVersions(pricing: any, organizationId: string, reqUser?: LeanUser) {
     if (!pricing?.versions) return pricing;
     if (!(await this._canSeePrivateVersions(reqUser, organizationId, pricing.slug, pricing.collection?.slug))) {
-      pricing.versions = pricing.versions.filter((version: { private?: boolean }) => version.private !== true);
+      pricing.versions = pricing.versions.filter(publicVersion);
     }
     return pricing;
   }

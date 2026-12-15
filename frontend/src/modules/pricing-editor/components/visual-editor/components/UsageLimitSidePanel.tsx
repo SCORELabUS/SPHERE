@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { SidePanel, Field } from './SidePanel';
@@ -40,18 +41,18 @@ export function UsageLimitSidePanel({ featureKeys, onClose, onSave }: {
         )}
         <Field label="Key"><input value={name} onChange={(e) => { setName(e.target.value); setError(''); }} placeholder="e.g. maxStorage" className={INPUT_CLS} /></Field>
         <Field label="Linked Feature *">
-          <select value={linkedFeature} onChange={(e) => { setLinkedFeature(e.target.value); setError(''); }} className={INPUT_CLS}>
+          <SphereSelect value={linkedFeature} onValueChange={choice => { setLinkedFeature(choice); setError(''); }} className={INPUT_CLS}>
             <option value="">Select a feature...</option>
             {featureKeys.map(fk => <option key={fk} value={fk}>{camelToTitle(fk)}</option>)}
-          </select>
+          </SphereSelect>
         </Field>
         <Field label="Unit"><input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. GB, pet, visit" className={INPUT_CLS} /></Field>
         <Field label="Default Value"><input type="number" value={defaultValue} onChange={(e) => setDefaultValue(e.target.value)} className={INPUT_CLS} /></Field>
         <Field label="Limit Type">
-          <select value={ulType} onChange={(e) => setUlType(e.target.value as typeof ulType)} className={INPUT_CLS}>
+          <SphereSelect value={ulType} onValueChange={choice => setUlType(choice as typeof ulType)} className={INPUT_CLS}>
             <option value="RENEWABLE">RENEWABLE</option>
             <option value="NON_RENEWABLE">NON_RENEWABLE</option>
-          </select>
+          </SphereSelect>
         </Field>
       </div>
     </SidePanel>

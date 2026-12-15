@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { permanentLinkUrl } from '../../utils/permanent-link';
 
-export default function PermanentLink({ kind, id }: { kind: 'p' | 'c'; id?: string }) {
+export default function PermanentLink({ kind, id }: { kind: 'p' | 'c' | 'ct'; id?: string }) {
   const [copied, setCopied] = useState(false);
   const [fallback, setFallback] = useState(false);
   if (!id) return null;

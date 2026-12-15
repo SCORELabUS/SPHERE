@@ -6,24 +6,26 @@ import { permanentLinkUrl } from '../../../core/utils/permanent-link';
 /** The menu's width (`w-72`) plus the page gutter it must keep. */
 const MENU_ROOM = 288 + 16;
 
-interface Props {
-  pricingId?: string;
-  yamlLink?: string;
-  onCopyYamlLink: () => void;
+interface Downloads {
   onDownloadCurrent: () => void;
   onDownloadAll: () => Promise<void>;
-  /** Only for who may edit the pricing: opens the anonymous link dialog. */
   onAnonymousLink?: () => void;
 }
 
-export default function GetPricingMenu({
-  pricingId,
-  yamlLink,
-  onCopyYamlLink,
-  onDownloadCurrent,
-  onDownloadAll,
-  onAnonymousLink,
-}: Props) {
+export default function GetPricingMenu({pricingId, yamlLink, onCopyYamlLink, ...downloads}:Downloads & {
+  pricingId?:string; yamlLink?:string; onCopyYamlLink:()=>void;
+}) {
+  return pricingId ? <ArtifactDownloadMenu {...downloads} id={pricingId} kind="p" noun="pricing" format="YAML"
+    onCopyVersionLink={yamlLink ? onCopyYamlLink : undefined} copyLabel="Copy YAML link" /> : null;
+}
+
+export function ArtifactDownloadMenu({
+  id, kind, noun, format, copyLabel='Copy version link', onCopyVersionLink,
+  onDownloadCurrent, onDownloadAll, onAnonymousLink
+}: Downloads & {
+  id:string; kind:Parameters<typeof permanentLinkUrl>[0]; noun:string; format:string;
+  copyLabel?:string;onCopyVersionLink?:()=>void;
+}) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -46,8 +48,7 @@ export default function GetPricingMenu({
     };
   }, [open]);
 
-  if (!pricingId) return null;
-  const permanentLink = permanentLinkUrl('p', pricingId);
+  const permanentLink = permanentLinkUrl(kind,id);
 
   const copyPermanentLink = async () => {
     try {
@@ -95,7 +96,7 @@ export default function GetPricingMenu({
             d="M15.75 8.25l-3.5 3.5m0 0l-3.5-3.5m3.5 3.5V3.75M5.25 14.25v3A2.25 2.25 0 007.5 19.5h9a2.25 2.25 0 002.25-2.25v-3"
           />
         </svg>
-        Get pricing
+        {`Get ${noun}`}
         <svg
           className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`}
           fill="none"
@@ -117,7 +118,7 @@ export default function GetPricingMenu({
             </div>
             <div className="flex items-center gap-1.5 rounded-md border border-tp-input-border bg-tp-input-bg p-1">
               <input
-                aria-label="Permanent pricing link"
+                aria-label={`Permanent ${noun} link`}
                 readOnly
                 value={permanentLink}
                 onFocus={event => event.currentTarget.select()}
@@ -210,12 +211,12 @@ export default function GetPricingMenu({
               </span>
             </button>
           )}
-          {yamlLink && (
+          {onCopyVersionLink && (
             <button
               type="button"
               role="menuitem"
               onClick={() => {
-                onCopyYamlLink();
+                onCopyVersionLink();
                 setOpen(false);
               }}
               className="flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-2 text-left text-xs text-tp-ink hover:bg-tp-surface"
@@ -234,7 +235,7 @@ export default function GetPricingMenu({
                 />
               </svg>
               <span>
-                <span className="block font-medium">Copy YAML link</span>
+                <span className="block font-medium">{copyLabel}</span>
                 <span className="mt-0.5 block text-[11px] text-tp-steel">
                   Link to the selected version
                 </span>
@@ -266,7 +267,7 @@ export default function GetPricingMenu({
             <span>
               <span className="block font-medium">Download current version</span>
               <span className="mt-0.5 block text-[11px] text-tp-steel">
-                Save the selected YAML file
+                Save the selected {format} file
               </span>
             </span>
           </button>

@@ -1,3 +1,5 @@
+import { useTerms } from '../../../../artifacts/api';
+import { useBetaFeature } from '../../../../beta/hooks/useBetaFeatures';
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import Iconify from '../../../../core/components/iconify';
@@ -16,6 +18,7 @@ interface Props {
   collectionPage: number;
   collectionSearch: string;
   orgId: string;
+  previewUserId?: string;
   myRole: OrgRole | null;
   isPublicView: boolean;
   /** An owner's or admin's preview of someone else's view: it offers no edits of its own. */
@@ -24,8 +27,15 @@ interface Props {
   onSearchChange: (value: string) => void;
 }
 
-export default function CollectionsTab({ collections, collectionsTotal, collectionPage, collectionSearch, orgId, myRole, isPublicView, readOnly = false, onPageChange, onSearchChange }: Props) {
+export default function CollectionsTab({ collections, collectionsTotal, collectionPage, collectionSearch, orgId, previewUserId, myRole, isPublicView, readOnly = false, onPageChange, onSearchChange }: Props) {
   const { authUser } = useAuth();
+  const showTerms = useBetaFeature('consumption-terms');
+  const audience = isPublicView ? 'visitor' : previewUserId;
+  const terms = useTerms(orgId, undefined, audience, false, 0, showTerms && !!orgId);
+  const counts = new Map<string, number>();
+  for (const { collectionId } of terms.data ?? []) {
+    if (collectionId) counts.set(collectionId, (counts.get(collectionId) ?? 0) + 1);
+  }
   const viewOnly = isPublicView || readOnly;
   const { getOrgPermissions } = useOrganizationsApi();
   const router = useRouter();
@@ -110,7 +120,11 @@ export default function CollectionsTab({ collections, collectionsTotal, collecti
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {collections.map((collection) => (
-                <CollectionCard key={collection.id} collection={collection} />
+                <CollectionCard
+                  key={collection.id}
+                  collection={collection}
+                  termCount={showTerms ? (terms.data ? counts.get(collection.id) ?? 0 : terms.error ? '—' : '…') : undefined}
+                />
               ))}
             </div>
           )}

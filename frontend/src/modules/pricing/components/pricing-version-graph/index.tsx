@@ -116,20 +116,8 @@ export default function PricingVersionGraph({
   onSelectVersion,
 }: PricingVersionGraphProps) {
   const { getPricingGraph } = usePricingsApi();
-  const router = useRouter();
   const [graph, setGraph] = useState<PricingGraph | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  // The version pointed at, whose links stand out like the picked one's.
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Set<string> | 'all'>(() => new Set());
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const labelsRef = useRef<HTMLUListElement>(null);
-  const sectionRef = useRef<HTMLElement>(null);
-  // The version whose changes are shown in a card, and where the card goes.
-  const [card, setCard] = useState<{ key: string; left: number; top: number } | null>(null);
-  const [viewWidth, setViewWidth] = useState(0);
-
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -141,13 +129,55 @@ export default function PricingVersionGraph({
     return () => controller.abort();
   }, [getPricingGraph, organizationId, slug, collectionSlug, refreshKey]);
 
+  return (
+    <ArtifactVersionGraph
+      graph={graph}
+      error={error}
+      currentVersionId={currentVersionId}
+      onSelectVersion={onSelectVersion}
+      href={laneHref}
+      noun="pricing"
+    />
+  );
+}
+
+interface ArtifactGraphProps extends Pick<PricingVersionGraphProps, 'currentVersionId' | 'onSelectVersion'> {
+  graph: PricingGraph | null;
+  error?: string | null;
+  href: typeof laneHref;
+  noun: string;
+  renderChange?: (versionId: string, position: { top: number; left: number }) => React.ReactNode;
+}
+
+/** Layout, folding, branch selection and navigation are shared by all versioned artifacts. */
+export function ArtifactVersionGraph({
+  graph,
+  error,
+  href,
+  noun,
+  renderChange,
+  currentVersionId,
+  onSelectVersion,
+}: ArtifactGraphProps) {
+  const router = useRouter();
+  const labels = { ...ROLE_LABEL, current: 'This ' + noun };
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // The version pointed at, whose links stand out like the picked one's.
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string> | 'all'>(() => new Set());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const labelsRef = useRef<HTMLUListElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  // The version whose changes are shown in a card, and where the card goes.
+  const [card, setCard] = useState<{ key: string; left: number; top: number } | null>(null);
+  const [viewWidth, setViewWidth] = useState(0);
+
   // The version on the page and the one picked always stay in view, never folded away.
   const currentPricing = graph?.lanes.find(lane => lane.role === 'current');
   const shownVersion = currentPricing?.versions.find(version => version.id === currentVersionId);
   const shownKey =
     currentPricing && shownVersion ? nodeKey(currentPricing.pricingId, shownVersion.version) : null;
-  const small =
-    (graph?.lanes ?? []).reduce((count, lane) => count + lane.versions.length, 0) < FOLD_FROM;
+  const small = (graph?.lanes ?? []).reduce((count, lane) => count + lane.versions.length, 0) < FOLD_FROM;
   const layout = useMemo(
     () =>
       graph
@@ -242,13 +272,11 @@ export default function PricingVersionGraph({
       edge => (edge.from === focus && edge.to === node) || (edge.to === focus && edge.from === node)
     );
   const selectedLane = selected ? layout.lanes[selected.lane] : null;
-  const parentOfSelected = selected
-    ? (layout.edges.find(edge => edge.to === selected)?.from ?? null)
-    : null;
+  const parentOfSelected = selected ? (layout.edges.find(edge => edge.to === selected)?.from ?? null) : null;
   const openNode = (node: GraphNode) => {
     const lane = layout.lanes[node.lane];
     if (lane.role === 'current') onSelectVersion(node.version.id);
-    else if (lane.available) router.push(laneHref(lane, node.version.id));
+    else if (lane.available) router.push(href(lane, node.version.id));
   };
 
   // The card sits under the dot, kept inside the graph's width.
@@ -283,8 +311,8 @@ export default function PricingVersionGraph({
           <h3 className="text-sm font-semibold text-tp-ink">Version graph</h3>
           <p className="text-xs text-tp-steel">
             {graph.lanes.length === 1
-              ? `${totalVersions} versions, in the order they were released.`
-              : `${totalVersions} versions. A branch joins the pricing it was forked from to its first version.`}
+              ? totalVersions === 1 ? '1 version.' : `${totalVersions} versions, in the order they were released.`
+              : `${totalVersions} versions. A branch joins the ${noun} it was forked from to its first version.`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -294,18 +322,12 @@ export default function PricingVersionGraph({
           >
             {(['source', 'current'] as const).map(role => (
               <li key={role} className="flex items-center gap-1.5">
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${ROLE_COLORS[role].dot}`}
-                  aria-hidden="true"
-                />
-                {ROLE_LABEL[role]}
+                <span className={`h-2.5 w-2.5 rounded-full ${ROLE_COLORS[role].dot}`} aria-hidden="true" />
+                {labels[role]}
               </li>
             ))}
             <li className="flex items-center gap-1.5">
-              <span
-                className="h-2.5 w-2.5 rounded-full border-2 border-tp-steel"
-                aria-hidden="true"
-              />
+              <span className="h-2.5 w-2.5 rounded-full border-2 border-tp-steel" aria-hidden="true" />
               Private
             </li>
             {anyMerged && (
@@ -326,9 +348,7 @@ export default function PricingVersionGraph({
               onClick={() => setExpanded(current => (current === 'all' ? new Set() : 'all'))}
               className={toolButton}
             >
-              {expanded === 'all'
-                ? 'Fold quiet versions'
-                : `Show all versions (+${foldedVersions})`}
+              {expanded === 'all' ? 'Fold quiet versions' : `Show all versions (+${foldedVersions})`}
             </button>
           )}
         </div>
@@ -353,12 +373,9 @@ export default function PricingVersionGraph({
                       className={`h-2 w-2 shrink-0 rounded-full ${ROLE_COLORS[lane.role].dot}`}
                       aria-hidden="true"
                     />
-                    {ROLE_LABEL[lane.role]}
+                    {labels[lane.role]}
                   </span>
-                  <span
-                    className="block truncate text-sm font-medium text-tp-ink"
-                    title={lane.name}
-                  >
+                  <span className="block truncate text-sm font-medium text-tp-ink" title={lane.name}>
                     {lane.name}
                   </span>
                   <span
@@ -379,7 +396,7 @@ export default function PricingVersionGraph({
                     {!isCurrent && lane.available ? (
                       <button
                         type="button"
-                        onClick={() => router.push(laneHref(lane))}
+                        onClick={() => router.push(href(lane))}
                         title={`Open ${lane.name}`}
                         className="min-w-0 cursor-pointer text-left hover:[&>span:nth-child(2)]:underline"
                       >
@@ -399,7 +416,7 @@ export default function PricingVersionGraph({
             height={height}
             className="shrink-0"
             role="img"
-            aria-label={`${layout.nodes.length} versions in ${layout.lanes.length} pricings`}
+            aria-label={`${layout.nodes.length} versions in ${layout.lanes.length} ${noun}s`}
           >
             {layout.lanes.map((lane, index) => {
               const laneNodes = layout.nodes.filter(node => node.lane === index);
@@ -454,11 +471,7 @@ export default function PricingVersionGraph({
                   <g
                     key={`${edge.from.key}>${edge.to.key}`}
                     className={`transition-opacity duration-200 ${
-                      dimmed && !touches(hoveredKey)
-                        ? 'opacity-25'
-                        : quiet
-                          ? 'opacity-40'
-                          : 'opacity-100'
+                      dimmed && !touches(hoveredKey) ? 'opacity-25' : quiet ? 'opacity-40' : 'opacity-100'
                     }`}
                   >
                     {/* A gap in what it crosses, so the branch reads above the lanes. */}
@@ -636,6 +649,7 @@ export default function PricingVersionGraph({
         </div>
       </div>
 
+      {card && cardNode && renderChange?.(cardNode.version.id, card)}
       {card && cardNode && cardLane && changesTarget && (
         <ChangeSummaryCard
           pricingName={cardLane.name}
@@ -702,9 +716,7 @@ export default function PricingVersionGraph({
                 onClick={() => openNode(selected)}
                 className="cursor-pointer rounded-lg border border-tp-hairline-strong px-3 py-1.5 text-xs font-medium text-tp-ink transition-colors hover:border-tp-primary/40"
               >
-                {selected.lane === currentLaneIndex
-                  ? 'Show this version'
-                  : `Open in ${selectedLane.name}`}
+                {selected.lane === currentLaneIndex ? 'Show this version' : `Open in ${selectedLane.name}`}
               </button>
             )}
           </div>

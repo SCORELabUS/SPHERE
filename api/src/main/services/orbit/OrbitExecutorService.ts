@@ -1,3 +1,4 @@
+import { runTermChange } from './orbitArtifacts';
 import fs from 'fs';
 import path from 'path';
 import container from '../../config/container';
@@ -540,6 +541,7 @@ class PlanRun {
         return { changed: operation.changes.map(change => change.label) };
       }
 
+      case 'change_term': return runTermChange(this.actor,operation.input);
       case 'update_profile': {
         const profile: Record<string, string> = {};
         const socialLinks: Record<string, string> = {};

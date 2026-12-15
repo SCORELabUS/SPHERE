@@ -18,10 +18,7 @@ const loadFileRoutes = function (app: express.Application) {
     .get(requireBetaForAuthenticatedReads, serviceTreeController.show)
     .put(requireBetaFeatures, serviceTreeController.replace);
 
-  // The Markdown files of consumption terms, uploaded before the tree that names them is saved.
-  app
-    .route(baseUrl + '/orgs/:organizationId/services/documents')
-    .post(requireBetaFeatures, serviceTreeController.uploadDocument);
+  // Existing files remain readable. New links use the artifact ID in the tree.
   app
     .route(baseUrl + '/orgs/:organizationId/services/documents/:documentId')
     .get(requireBetaForAuthenticatedReads, serviceTreeController.showDocument);

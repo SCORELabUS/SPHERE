@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { FiCode, FiEdit3, FiUploadCloud } from 'react-icons/fi';
 
 interface Props {
-  onVisualEditor: () => void;
+  onVisualEditor?: () => void;
   onCodeEditor: () => void;
   onUploadFile: () => void;
 }
@@ -17,6 +17,7 @@ interface Option {
 }
 
 export default function NewVersionMenu({ onVisualEditor, onCodeEditor, onUploadFile }: Props) {
+  const [alignLeft, setAlignLeft] = useState(false);
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -37,24 +38,24 @@ export default function NewVersionMenu({ onVisualEditor, onCodeEditor, onUploadF
   }, [open]);
 
   const options: Option[] = [
-    {
+    ...(onVisualEditor ? [{
       key: 'visual',
       title: 'Visual editor',
       description: 'Edit this pricing visually',
       icon: <FiEdit3 className="mt-0.5 h-4 w-4 shrink-0 text-tp-primary" />,
       onSelect: onVisualEditor,
-    },
+    }] : []),
     {
       key: 'code',
-      title: 'Code editor',
-      description: 'Edit the pricing YAML',
+      title: onVisualEditor ? 'Code editor' : 'Markdown editor',
+      description: onVisualEditor ? 'Edit the pricing YAML' : 'Edit the selected version in Sphere',
       icon: <FiCode className="mt-0.5 h-4 w-4 shrink-0 text-tp-primary" />,
       onSelect: onCodeEditor,
     },
     {
       key: 'upload',
       title: 'Upload file',
-      description: 'Add a version from a YAML file',
+      description: onVisualEditor ? 'Add a version from a YAML file' : 'Add a version from a Markdown file',
       icon: <FiUploadCloud className="mt-0.5 h-4 w-4 shrink-0 text-tp-primary" />,
       onSelect: onUploadFile,
     },
@@ -66,7 +67,7 @@ export default function NewVersionMenu({ onVisualEditor, onCodeEditor, onUploadF
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(value => !value)}
+        onClick={e => { setAlignLeft(e.currentTarget.getBoundingClientRect().right < 272); setOpen(value => !value); }}
         className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-tp-input-border bg-tp-input-bg px-3 text-xs text-tp-ink transition-colors hover:bg-tp-surface focus:border-tp-primary focus:outline-none"
       >
         <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -86,7 +87,7 @@ export default function NewVersionMenu({ onVisualEditor, onCodeEditor, onUploadF
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-30 mt-2 w-64 overflow-hidden rounded-xl border border-tp-hairline bg-tp-canvas p-1.5 shadow-elevation-3"
+          className={`absolute ${alignLeft ? 'left-0' : 'right-0'} z-30 mt-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-tp-hairline bg-tp-canvas p-1.5 shadow-elevation-3`}
         >
           {options.map(option => (
             <button

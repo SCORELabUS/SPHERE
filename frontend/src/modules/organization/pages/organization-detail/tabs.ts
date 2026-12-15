@@ -13,6 +13,7 @@ export type OrgSection =
   | 'invitations'
   | 'permissions'
   | 'pricings'
+  | 'consumption-terms'
   | 'collections'
   | 'services'
   | 'hierarchy'
@@ -24,7 +25,7 @@ export const TAB_PARAM = 'tab';
 export const TAB_SECTIONS: Record<OrgTab, readonly OrgSection[]> = {
   overview: ['overview'],
   people: ['members', 'invitations', 'permissions'],
-  pricings: ['pricings', 'collections'],
+  pricings: ['pricings', 'consumption-terms', 'collections'],
   services: ['services'],
   hierarchy: ['hierarchy'],
   settings: ['settings'],
@@ -47,6 +48,7 @@ export interface SectionAccess {
   canManage: boolean;
   /** The `organization-services` beta feature is on. */
   showServices: boolean;
+  showTerms?: boolean;
   /** The organization shows its services to people outside it. */
   servicesPublic: boolean;
 }
@@ -60,7 +62,9 @@ export function availableSections(access: SectionAccess): OrgSection[] {
   const sections: OrgSection[] = ['overview', 'members'];
   if (!access.isPublicView) sections.push('invitations');
   if (access.canManage) sections.push('permissions');
-  sections.push('pricings', 'collections');
+  sections.push('pricings');
+  if(access.showTerms)sections.push('consumption-terms');
+  sections.push('collections');
   if (access.showServices && (!access.isPublicView || access.servicesPublic)) sections.push('services');
   sections.push('hierarchy');
   if (access.canManage) sections.push('settings');

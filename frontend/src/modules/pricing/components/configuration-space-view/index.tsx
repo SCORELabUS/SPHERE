@@ -1,3 +1,4 @@
+import SphereSelect from '../../../core/components/SphereSelect';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePricingsApi } from '../../api/pricingsApi';
@@ -146,9 +147,9 @@ export function ConfigurationExplorer({ loadConfigurations, pageSize = PAGE_SIZE
             </div>
             <div className="rounded-lg border border-tp-hairline-strong bg-tp-canvas p-3">
               <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-tp-steel">Plan</label>
-              <select value={planFilter} onChange={e => setPlanFilter(e.target.value)} className="w-full cursor-pointer bg-transparent text-sm text-tp-ink outline-none">
+              <SphereSelect value={planFilter} onValueChange={choice => setPlanFilter(choice)} className="w-full cursor-pointer bg-transparent text-sm text-tp-ink outline-none">
                 {plans.map(p => <option key={p} value={p}>{p}</option>)}
-              </select>
+              </SphereSelect>
             </div>
           </div>
 

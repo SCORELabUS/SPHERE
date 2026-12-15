@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import Iconify from '../../../../core/components/iconify';
 import { OrgMemberWithUser } from '../../../api/organizationsApi';
 
@@ -53,10 +54,10 @@ export default function ViewAsBanner({ kind, orgName, members, asMember, onViewA
           </button>
         </div>
         {kind === 'member' && (
-          <select
+          <SphereSelect
             aria-label="Member to view as"
             value={asMember?.user.id ?? ''}
-            onChange={event => onViewAsMember(event.target.value || null)}
+            onValueChange={choice => onViewAsMember(choice || null)}
             className="max-w-48 cursor-pointer truncate rounded-lg border border-tp-beige-deep bg-tp-canvas px-2 py-1 text-xs font-medium text-tp-ink focus:border-tp-primary focus:outline-none"
           >
             <option value="">Any member</option>
@@ -65,7 +66,7 @@ export default function ViewAsBanner({ kind, orgName, members, asMember, onViewA
                 @{member.user.username}
               </option>
             ))}
-          </select>
+          </SphereSelect>
         )}
         <p className="min-w-0 flex-1 text-sm text-tp-slate">
           {kind === 'visitor'

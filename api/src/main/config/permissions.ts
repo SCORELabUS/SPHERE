@@ -21,6 +21,9 @@ import { RoutePermission } from "../types/permissions";
  * If no rule matches, access is denied by default.
  */
 export const ROUTE_PERMISSIONS: RoutePermission[] = [
+  { path: "/consumption-terms", methods: ["GET","POST"], allowedUserRoles: ["USER","ADMIN"] },
+  { path: "/consumption-terms/*", methods: ["GET","POST"], allowedUserRoles: ["USER","ADMIN"] },
+  { path: "/anonymous-terms/*", methods: ["GET"], isPublic: true },
   { path: '/auth/config', methods: ['GET'], isPublic: true },
   { path: '/auth/identity/login', methods: ['GET'], isPublic: true },
   { path: '/auth/identity/callback', methods: ['GET'], isPublic: true },
@@ -349,19 +352,8 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
     allowedOrganizationRoles: ['OWNER', 'ADMIN'],
   },
-  // The Markdown files of consumption terms: read like the tree (ServiceTreeService
-  // shows members only the files the saved tree names), uploaded by OWNER/ADMIN.
-  {
-    path: '/orgs/*/services/documents/*',
-    methods: ['GET'],
-    isPublic: true,
-  },
-  {
-    path: '/orgs/*/services/documents',
-    methods: ['POST'],
-    allowedUserRoles: ['ADMIN', 'USER'],
-    allowedOrganizationRoles: ['OWNER', 'ADMIN'],
-  },
+  // Read-only legacy service documents.
+  { path: '/orgs/*/services/documents/*', methods: ['GET'], isPublic: true },
   // Reading the organization as one of its members is for its owners and admins
   // (the service also checks it, and that the one looked at is a member).
   {

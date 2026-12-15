@@ -85,7 +85,7 @@ export class PermissionEngine {
 
     // Apply org-scoped permissions if not already set
     if (!enriched.orgPermissions && enriched.action === 'CREATE') {
-      enriched.orgPermissions = batchContext.orgPermissions.get(enriched.entityType);
+      enriched.orgPermissions = batchContext.orgPermissions.get(enriched.entityType === 'collection' ? 'collection' : 'pricing');
     }
 
     // Apply entity-level permissions if not already set

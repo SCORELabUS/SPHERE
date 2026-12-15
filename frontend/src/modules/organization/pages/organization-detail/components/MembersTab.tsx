@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import Iconify from '../../../../core/components/iconify';
@@ -252,9 +253,9 @@ export default function MembersTab({
                 </div>
 
                 {!isPublicView && canManage && canEditRole && (
-                  <select
+                  <SphereSelect
                     value={displayedRole}
-                    onChange={event => handleRoleChange(member, event.target.value as OrgRole)}
+                    onValueChange={choice => handleRoleChange(member, choice as OrgRole)}
                     disabled={isSavingRoles}
                     aria-label={`Role for ${member.user.username}`}
                     className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none transition-all focus:border-tp-primary disabled:cursor-wait disabled:opacity-60 ${
@@ -265,7 +266,7 @@ export default function MembersTab({
                   >
                     <option value="MEMBER">Member</option>
                     <option value="ADMIN">Admin</option>
-                  </select>
+                  </SphereSelect>
                 )}
                 {!isPublicView && (!canManage || !canEditRole) && (
                   <span

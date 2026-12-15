@@ -1,3 +1,4 @@
+import SphereSelect from '../../core/components/SphereSelect';
 import { useEffect, useRef, useState } from 'react';
 import { FiArrowLeft, FiShield } from 'react-icons/fi';
 import OrganizationSearchInput, { type OrgSearchResult } from '../../core/components/organization-search-input';
@@ -47,9 +48,9 @@ export default function ConnectionEditor({ applications, token, onSave, onRevoke
       <h2 className="break-words font-display text-3xl text-tp-ink">{app.clientName}</h2>
       <p className="mt-2 text-sm leading-relaxed text-tp-steel">Choose where your assistant can work. Changes apply to its next request, including an existing session.</p></div>
     {applications.length > 1 && <label className="block text-sm font-medium text-tp-ink">Connection
-      <select value={app._id} disabled={busy || dirty} onChange={event => setSelected(event.target.value)} className="mt-2 block w-full cursor-pointer rounded-lg border border-tp-hairline bg-tp-canvas p-3 text-sm text-tp-ink disabled:opacity-50">
+      <SphereSelect value={app._id} disabled={busy || dirty} onValueChange={choice => setSelected(choice)} className="mt-2 block w-full cursor-pointer rounded-lg border border-tp-hairline bg-tp-canvas p-3 text-sm text-tp-ink disabled:opacity-50">
         {applications.map((application, index) => <option key={application._id} value={application._id}>{application.clientName} · {new Date(application.createdAt).toLocaleString()} · {index + 1}</option>)}
-      </select><span className="mt-1 block text-xs font-normal text-tp-steel">Each authorization has its own permissions. Save or cancel changes before selecting another.</span>
+      </SphereSelect><span className="mt-1 block text-xs font-normal text-tp-steel">Each authorization has its own permissions. Save or cancel changes before selecting another.</span>
     </label>}
     <form onSubmit={event => { event.preventDefault(); void submit(); }} className="rounded-xl border border-tp-hairline bg-tp-canvas p-5 sm:p-6">
       <fieldset disabled={busy} className="space-y-4 disabled:opacity-60">

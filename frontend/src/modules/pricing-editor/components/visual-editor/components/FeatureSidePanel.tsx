@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { useState } from 'react';
 import { SidePanel, Field } from './SidePanel';
 import { INPUT_CLS, FEATURE_TYPES, VALUE_TYPES, USAGE_LIMIT_TYPES } from '../utils/constants';
@@ -68,39 +69,39 @@ export function FeatureSidePanel({ entityKey, entity, isFeature, featureKeys, fe
               <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">Pick a group or type a new one. Saved as the feature's tag.</p>
             </Field>
             <Field label="Value Type">
-              <select value={valueType} onChange={(e) => setValueType(e.target.value as typeof valueType)} className={INPUT_CLS}>
+              <SphereSelect value={valueType} onValueChange={choice => setValueType(choice as typeof valueType)} className={INPUT_CLS}>
                 {VALUE_TYPES.map(v => <option key={v} value={v}>{v}</option>)}
-              </select>
+              </SphereSelect>
             </Field>
             <Field label="Default Value">
               {valueType === 'BOOLEAN' ? (
-                <select value={defaultValue} onChange={(e) => setDefaultValue(e.target.value)} className={INPUT_CLS}>
+                <SphereSelect value={defaultValue} onValueChange={choice => setDefaultValue(choice)} className={INPUT_CLS}>
                   <option value="true">true</option><option value="false">false</option>
-                </select>
+                </SphereSelect>
               ) : <input value={defaultValue} onChange={(e) => setDefaultValue(e.target.value)} className={INPUT_CLS} />}
             </Field>
             <Field label="Feature Type">
-              <select value={featureType} onChange={(e) => setFeatureType(e.target.value)} className={INPUT_CLS}>
+              <SphereSelect value={featureType} onValueChange={choice => setFeatureType(choice)} className={INPUT_CLS}>
                 {FEATURE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-              </select>
+              </SphereSelect>
             </Field>
             <Field label="Expression (optional)"><input value={expression} onChange={(e) => setExpression(e.target.value)} placeholder="pricingContext['features']..." className={INPUT_CLS} /></Field>
           </>
         ) : (
           <>
             <Field label="Value Type">
-              <select value={ulValueType} onChange={(e) => setUlValueType(e.target.value as typeof ulValueType)} className={INPUT_CLS}>
+              <SphereSelect value={ulValueType} onValueChange={choice => setUlValueType(choice as typeof ulValueType)} className={INPUT_CLS}>
                 {VALUE_TYPES.map(v => <option key={v} value={v}>{v}</option>)}
-              </select>
+              </SphereSelect>
             </Field>
             <Field label="Default Value">
               <input type={ulValueType === 'NUMERIC' ? 'number' : 'text'} value={ulDefault} onChange={(e) => setUlDefault(e.target.value)} className={INPUT_CLS} />
             </Field>
             <Field label="Unit"><input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. GB, pet, visit" className={INPUT_CLS} /></Field>
             <Field label="Limit Type">
-              <select value={ulType} onChange={(e) => setUlType(e.target.value as typeof ulType)} className={INPUT_CLS}>
+              <SphereSelect value={ulType} onValueChange={choice => setUlType(choice as typeof ulType)} className={INPUT_CLS}>
                 {USAGE_LIMIT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-              </select>
+              </SphereSelect>
             </Field>
             <Field label="Linked Features">
               <FeatureMultiSelect
