@@ -173,6 +173,14 @@ describe('PricingCardTabs', () => {
       .map(button => button.children.filter(child => typeof child === 'string').join(''));
   };
 
+  it('keeps the agreement tabs in the same order on mobile and desktop', () => {
+    const view = create(
+      <PricingCardTabs tab="overview" setTab={vi.fn()} showSettingsTab showPricingTools={false} showPullRequests openPullRequests={0} />
+    );
+    const tabs = ['Overview', 'Versions', 'Pull requests', 'Settings'];
+    expect(view.root.findAllByType('button').map(button => button.children[0])).toEqual([...tabs, ...tabs]);
+  });
+
   it('shows the Datasheet tab only when asked, next to Overview', () => {
     expect(labels(false)).not.toContain('Datasheet');
     const shown = labels(true);

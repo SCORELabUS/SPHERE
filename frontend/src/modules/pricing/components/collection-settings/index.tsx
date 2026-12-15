@@ -1,3 +1,4 @@
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import { useEffect, useState } from 'react';
 import VisibilityOptions from '../visibility-options';
 import customConfirm from '../../../core/utils/custom-confirm';
@@ -26,6 +27,8 @@ export default function CollectionSettings({
   permissions: CollectionPermissions;
   onCollectionUpdated: (collection: Collection) => void;
 }) {
+  const termsEnabled = useBetaFeature('consumption-terms');
+  const contents = termsEnabled ? 'pricings and consumption terms' : 'pricings';
   const [visibility, setVisibility] = useState(collection.private ? 'Private' : 'Public');
   const [nameValue, setNameValue] = useState(collection.name);
   const [descriptionValue, setDescriptionValue] = useState(collection.description ?? '');
@@ -91,7 +94,7 @@ export default function CollectionSettings({
 
   function handleDeleteCollection() {
     customConfirm(
-      'Are you sure you want to delete this collection and preserve its pricings? This action is irreversible.',
+      `Are you sure you want to delete this collection and preserve its ${contents}? This action is irreversible.`,
       { danger: true }
     ).then(() => {
       deleteCollection(organizationId, collection.slug, false)
@@ -99,22 +102,28 @@ export default function CollectionSettings({
           router.push('/collections');
         })
         .catch(() => {
-          customAlert('An error has occurred while removing the collection. Please, try again later.', 'error');
+          customAlert(
+            'An error has occurred while removing the collection. Please, try again later.',
+            'error'
+          );
         });
     });
   }
 
   function handleDeleteCollectionAndPricings() {
     customConfirm(
-      'Are you sure you want to delete this collection and its pricings? This action is irreversible.',
+      `Are you sure you want to delete this collection and its ${contents}? This action is irreversible.`,
       { danger: true }
     ).then(() => {
-      deleteCollection(organizationId, collection.slug, true)
+      deleteCollection(organizationId, collection.slug, true, termsEnabled)
         .then(() => {
           router.push('/collections');
         })
         .catch(() => {
-          customAlert('An error has occurred while removing the collection. Please, try again later.', 'error');
+          customAlert(
+            'An error has occurred while removing the collection. Please, try again later.',
+            'error'
+          );
         });
     });
   }
@@ -141,7 +150,7 @@ export default function CollectionSettings({
             <div className="flex items-center gap-3">
               <input
                 value={nameValue}
-                onChange={(e) => setNameValue(e.target.value)}
+                onChange={e => setNameValue(e.target.value)}
                 className="flex-1 rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2 text-sm text-tp-ink outline-none transition-colors focus:border-tp-primary"
               />
               <button
@@ -160,7 +169,7 @@ export default function CollectionSettings({
             <div className="flex items-start gap-3">
               <textarea
                 value={descriptionValue}
-                onChange={(e) => setDescriptionValue(e.target.value)}
+                onChange={e => setDescriptionValue(e.target.value)}
                 placeholder="Describe this collection..."
                 rows={3}
                 className="flex-1 resize-none rounded-lg border border-tp-hairline-strong bg-tp-surface px-3 py-2 text-sm text-tp-ink outline-none transition-colors focus:border-tp-primary"
@@ -193,7 +202,9 @@ export default function CollectionSettings({
           <div className="mb-3 flex items-center justify-between">
             <div>
               <p className="text-sm font-medium text-tp-ink">Delete collection</p>
-              <p className="mt-0.5 text-xs text-tp-steel">This will delete the collection forever, but preserve its pricings.</p>
+              <p className="mt-0.5 text-xs text-tp-steel">
+                This will delete the collection forever, but preserve its {contents}.
+              </p>
             </div>
             <button
               type="button"
@@ -206,8 +217,10 @@ export default function CollectionSettings({
 
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-tp-ink">Delete collection and pricings</p>
-              <p className="mt-0.5 text-xs text-tp-steel">This will delete the collection and all pricings associated with it forever.</p>
+              <p className="text-sm font-medium text-tp-ink">Delete collection and {contents}</p>
+              <p className="mt-0.5 text-xs text-tp-steel">
+                This will delete the collection and all {contents} associated with it forever.
+              </p>
             </div>
             <button
               type="button"

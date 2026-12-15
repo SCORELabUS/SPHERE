@@ -1,3 +1,4 @@
+import { useBetaFeature } from '../../beta/hooks/useBetaFeatures';
 import { forwardRef, useCallback, useImperativeHandle, useRef, useState, type ChangeEvent } from 'react';
 import { MdAttachFile, MdClose, MdInsertDriveFile } from 'react-icons/md';
 import HarveyChatInput from '../../core/components/harvey-chat/harvey-chat-input';
@@ -24,6 +25,8 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
   { chat, placeholder = 'Ask ORBIT about your organizations, teams or pricings...' },
   ref
 ) {
+  const beta = useBetaFeature('consumption-terms');
+  const extensions = beta ? [...ACCEPTED_EXTENSIONS, '.md', '.markdown'] : ACCEPTED_EXTENSIONS;
   const [value, setValue] = useState('');
   const [attachment, setAttachment] = useState<OrbitPendingAttachment | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -46,8 +49,8 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
   const attachFile = useCallback(
     async (file: File) => {
       const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-      if (!ACCEPTED_EXTENSIONS.includes(extension)) {
-        chat.reportError(`ORBIT reads ${ACCEPTED_EXTENSIONS.join(', ')} files. Save spreadsheets as CSV first.`);
+      if (!extensions.includes(extension)) {
+        chat.reportError(`ORBIT reads ${extensions.join(', ')} files. Save spreadsheets as CSV first.`);
         return;
       }
       if (file.size > MAX_FILE_BYTES) {
@@ -57,7 +60,7 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
       setAttachment({ filename: file.name, content: await file.text(), size: file.size });
       wrapperRef.current?.querySelector('textarea')?.focus();
     },
-    [chat]
+    [chat, extensions]
   );
 
   const handleFile = useCallback(
@@ -77,7 +80,13 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
 
   return (
     <div ref={wrapperRef}>
-      <input ref={fileInputRef} type="file" accept={ACCEPTED_EXTENSIONS.join(',')} onChange={handleFile} className="hidden" />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={extensions.join(',')}
+        onChange={handleFile}
+        className="hidden"
+      />
       <HarveyChatInput
         value={value}
         onChange={setValue}
@@ -95,14 +104,18 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
                 : 'ORBIT is answering in another conversation...'
               : placeholder
         }
-        disabledPlaceholder={chat.availability === 'unavailable' ? 'ORBIT is not available right now' : 'Connecting to ORBIT...'}
+        disabledPlaceholder={
+          chat.availability === 'unavailable' ? 'ORBIT is not available right now' : 'Connecting to ORBIT...'
+        }
         header={
           attachment && (
             <div className="mb-2 flex items-center gap-2 animate-slide-up">
               <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-tp-hairline bg-tp-surface px-2 py-1 text-[12px] text-tp-ink">
                 <MdInsertDriveFile size={14} className="shrink-0 text-tp-primary" />
                 <span className="truncate">{attachment.filename}</span>
-                <span className="shrink-0 text-tp-stone">· {Math.max(1, Math.round(attachment.size / 1024))} KB</span>
+                <span className="shrink-0 text-tp-stone">
+                  · {Math.max(1, Math.round(attachment.size / 1024))} KB
+                </span>
                 <button
                   type="button"
                   onClick={() => setAttachment(null)}

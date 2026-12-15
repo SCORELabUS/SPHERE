@@ -62,6 +62,26 @@ describe('Collection PUT authority and independent membership permissions', { ti
     return { owner, member, organization, collection, pricing, slug, url, membership, grant, edit, location };
   }
 
+  it('offers only independently editable pricings and rejects a stale collection selection', async () => {
+    const f = await setup(false);
+    const available = async () => {
+      const result = await request(app).get(BASE_PATH + '/pricings/' + f.organization.id)
+        .query({ excludePricingsInCollection: 'true' }).auth(f.member.token, {type:'bearer'}).expect(200);
+      return result.body.pricings;
+    };
+    await f.grant('collection', f.collection.slug, { GET: true, PUT: true });
+    expect((await available())[0].canMove).toBe(false);
+    await f.grant('pricing', f.slug, { PUT: true });
+    const [choice] = await available();
+    expect(choice.canMove).toBe(true);
+    expect(choice.pricingId).toBeTruthy();
+    const add = () => request(app).post(f.membership).auth(f.member.token, {type:'bearer'})
+      .send({pricingSlug:f.slug, unassignedPricingId:choice.pricingId});
+    await add().expect(200);
+    expect(await available()).toEqual([]);
+    await add().expect(409);
+  });
+
   it('edits a private pricing and its visibility with collection PUT only; reports that PUT to the UI', async () => {
     const f = await setup(true, true);
     await f.grant('collection', f.collection.slug, { GET: true, PUT: true });

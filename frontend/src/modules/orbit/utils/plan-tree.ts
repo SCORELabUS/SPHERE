@@ -102,6 +102,9 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
     }
 
     switch (operation.type) {
+      case 'change_term':
+        target.changes.push({ text: step.description, tone: 'normal', status: step.status });
+        break;
       case 'update_organization':
         target.edits.push({
           displayName: operation.displayName,
@@ -111,10 +114,18 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
         });
         break;
       case 'add_members':
-        target.members.push(...operation.members.map(member => ({ username: member.username, role: member.role, status: step.status })));
+        target.members.push(
+          ...operation.members.map(member => ({
+            username: member.username,
+            role: member.role,
+            status: step.status,
+          }))
+        );
         break;
       case 'invite_users':
-        target.invited.push(...operation.users.map(user => ({ username: user.username, status: step.status })));
+        target.invited.push(
+          ...operation.users.map(user => ({ username: user.username, status: step.status }))
+        );
         break;
       case 'create_invitation_link':
         target.links.push({
@@ -256,9 +267,15 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
       case 'set_permissions':
         target.changes.push(
           ...operation.changes.map(change => {
-            const what = change.resourceSlug ? `${change.resourceType} “${change.resourceLabel}”` : change.resourceLabel;
-            const now = change.access.length ? describeAccess(change.access, !change.resourceSlug) : 'no access';
-            const before = change.previous ? describeAccess(change.previous, !change.resourceSlug) : 'nothing of their own';
+            const what = change.resourceSlug
+              ? `${change.resourceType} “${change.resourceLabel}”`
+              : change.resourceLabel;
+            const now = change.access.length
+              ? describeAccess(change.access, !change.resourceSlug)
+              : 'no access';
+            const before = change.previous
+              ? describeAccess(change.previous, !change.resourceSlug)
+              : 'nothing of their own';
             return {
               text: `@${change.username} · ${what}: ${now} (was ${before})`,
               tone: change.access.length ? ('normal' as const) : ('danger' as const),

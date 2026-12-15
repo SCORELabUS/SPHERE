@@ -1,3 +1,4 @@
+import SphereSelect from '../../core/components/SphereSelect';
 import { useState } from 'react';
 import { usePricingContext } from '../hooks/usePricingContext';
 import { usePricingVersions } from '../hooks/useVersion';
@@ -93,30 +94,20 @@ function PricingVersions({
             Version <span className="normal-case tracking-normal">· {totalVersions} {versionLabel}</span>
           </span>
           <span className="relative block">
-            <select
+            <SphereSelect
               value={selectedVersion.id}
-              onChange={event => {
-                setSelectedVersionId(event.target.value);
+              onValueChange={choice => {
+                setSelectedVersionId(choice);
                 setActionError(null);
               }}
-              className="h-8 w-full cursor-pointer appearance-none rounded-lg border border-tp-hairline-strong bg-tp-canvas px-2.5 pr-8 text-xs font-medium text-tp-ink outline-none transition-colors hover:border-tp-primary/40 focus:border-tp-primary focus:ring-2 focus:ring-tp-primary/10"
+              className="h-8 w-full cursor-pointer rounded-lg border border-tp-hairline-strong bg-tp-canvas px-2.5 text-xs font-medium text-tp-ink outline-none transition-colors hover:border-tp-primary/40 focus:border-tp-primary focus:ring-2 focus:ring-tp-primary/10"
             >
               {versionItems.map(item => (
                 <option key={item.id} value={item.id}>
                   {item.version}
                 </option>
               ))}
-            </select>
-            <svg
-              aria-hidden="true"
-              className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-tp-muted"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={1.75}
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 9.75 3.75 3.75 3.75-3.75" />
-            </svg>
+            </SphereSelect>
           </span>
         </label>
 

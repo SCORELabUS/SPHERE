@@ -105,7 +105,7 @@ class PermissionService {
   }
 
   /** Scoped context for edits; VIEW credentials never become write credentials. */
-  private async putContext(reqUser: LeanUser | undefined, organizationId: string) {
+  async putContext(reqUser: LeanUser | undefined, organizationId: string) {
     const access = await this.actingAccess(reqUser, organizationId);
     if (!reqUser || !access.reachable || (!access.role && !access.isGlobalAdmin)) return null;
     const key = (reqUser as any).apiKey as ApiKey | undefined;

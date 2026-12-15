@@ -2,7 +2,17 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vites
 import mongoose from 'mongoose';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-vi.mock('../../main/config/container', () => ({ default: { resolve: () => ({ findById: async () => ({ ancestors: [] }), resolveOrgRole: async () => null, buildBatchContext: async () => ({ entityPermissions: new Map() }) }) } }));
+import { tmpdir } from 'node:os';
+vi.mock('../../main/config/container', () => ({ default: { resolve: () => ({
+  findById: async () => ({ ancestors: [] }),
+  findRef: async (id: string) => {
+    const collection = await Collection.findById(id).lean();
+    return collection && { ...collection, organizationId: String(collection._organizationId) };
+  },
+  canViewCollection: async (_user: unknown, collection: { private?: boolean }) => !collection.private,
+  resolveOrgRole: async () => null,
+  buildBatchContext: async () => ({ entityPermissions: new Map() }),
+}) } }));
 import Pricing from '../../main/repositories/mongoose/models/PricingMongoose';
 import Identity from '../../main/repositories/mongoose/models/PricingIdentityMongoose';
 import Collection from '../../main/repositories/mongoose/models/PricingCollectionMongoose';
@@ -19,23 +29,33 @@ describe('snapshot fingerprint', () => {
     expect(functionalHash('version: 1')).not.toBe(functionalHash('version: 2'));
   });
 });
-const suite = process.env.SPHERE_SYNC_TEST_MONGO === 'true' ? describe : describe.skip;
+// Use the same disposable database as the other sequential integration tests.
+const suite = process.env.DATABASE_NAME === 'sphere_scratch' && process.env.MONGO_PORT === '27018'
+  ? describe : describe.skip;
 suite('permanent identities with isolated MongoDB', () => {
   const org = new mongoose.Types.ObjectId();
-  const root = '/tmp/sphere-permanent-link-test';
+  let root: string;
+  const yaml = 'static/pricings/one.yaml';
   const service = new PermanentLinkService();
   const repository = new PricingRepository();
   beforeAll(async () => {
-    process.env.SERVER_STATICS_FOLDER = root;
-    await fs.mkdir(root, { recursive: true });
-    await fs.writeFile(path.join(root, 'one.yaml'), 'saasName: Demo\nversion: 1');
-    await mongoose.connect('mongodb://127.0.0.1:27981/sphere_permalink_test');
+    root = await fs.mkdtemp(path.join(tmpdir(), 'sphere-permalinks-'));
+    vi.stubEnv('SERVER_STATICS_FOLDER', root);
+    await fs.mkdir(path.dirname(path.join(root, yaml)), { recursive: true });
+    await fs.writeFile(path.join(root, yaml), 'saasName: Demo\nversion: 1');
+    const { DATABASE_USERNAME: user, DATABASE_PASSWORD: pass } = process.env;
+    await mongoose.connect('mongodb://127.0.0.1:27018/sphere_scratch', user && pass ? { user, pass } : {});
     await Promise.all([Pricing.init(), Identity.init(), Collection.init()]);
   });
   beforeEach(async () => { await Pricing.deleteMany({}); await Identity.deleteMany({}); await Collection.deleteMany({}); });
-  afterAll(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); await fs.rm(root, { recursive: true, force: true }); });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    if (mongoose.connection.db?.databaseName === 'sphere_scratch') await mongoose.connection.db.dropDatabase();
+    await mongoose.disconnect();
+    if (root) await fs.rm(root, { recursive: true, force: true });
+  });
   const data = (version: string, privateVersion = false) => ({ name: 'Demo', slug: 'demo', _organizationId: org,
-    version, private: privateVersion, yaml: 'one.yaml', createdAt: new Date(`202${version}-01-01`), currency: 'USD' });
+    version, private: privateVersion, yaml, createdAt: new Date(`202${version}-01-01`), currency: 'USD' });
   it('does not allow API keys outside the organization scope to resolve private links', async () => {
     const [version] = await repository.create([data('1', true)]);
     const user = { id: 'admin', role: 'ADMIN', apiKey: { scopes: [] } };

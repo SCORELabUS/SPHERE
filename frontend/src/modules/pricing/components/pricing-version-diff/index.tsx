@@ -1,3 +1,4 @@
+import SphereSelect from '../../../core/components/SphereSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import jsYaml from 'js-yaml';
 import {
@@ -431,9 +432,9 @@ export default function PricingVersionDiff({ versions, initialPair }: PricingVer
       <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr]">
         <label className="block">
           <span className={labelClass}>Base version</span>
-          <select
+          <SphereSelect
             value={fromId}
-            onChange={event => setFromId(event.target.value)}
+            onValueChange={choice => setFromId(choice)}
             className={selectClass}
           >
             {versions.map(version => (
@@ -441,7 +442,7 @@ export default function PricingVersionDiff({ versions, initialPair }: PricingVer
                 {version.version}
               </option>
             ))}
-          </select>
+          </SphereSelect>
         </label>
         <button
           type="button"
@@ -454,9 +455,9 @@ export default function PricingVersionDiff({ versions, initialPair }: PricingVer
         </button>
         <label className="block">
           <span className={labelClass}>Compared with</span>
-          <select
+          <SphereSelect
             value={toId}
-            onChange={event => setToId(event.target.value)}
+            onValueChange={choice => setToId(choice)}
             className={selectClass}
           >
             {versions.map(version => (
@@ -464,7 +465,7 @@ export default function PricingVersionDiff({ versions, initialPair }: PricingVer
                 {version.version}
               </option>
             ))}
-          </select>
+          </SphereSelect>
         </label>
       </div>
 

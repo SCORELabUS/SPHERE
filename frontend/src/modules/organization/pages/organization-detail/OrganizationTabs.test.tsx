@@ -1,3 +1,4 @@
+import SphereSelect from '../../../core/components/SphereSelect';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType } from 'react';
@@ -206,7 +207,7 @@ describe('Organization page tabs', () => {
     it('gives an owner six tabs, with People and Pricings split into sections that count', async () => {
       await render();
 
-      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Services', 'Hierarchy', 'Settings']);
+      expect(tabs()).toEqual(['Overview', 'People', 'Artifacts', 'Services', 'Hierarchy', 'Settings']);
       expect(selectedTab()).toEqual(['Overview']);
       // Only grouping tabs have section tabs.
       expect(sections('Overview')).toEqual([]);
@@ -215,9 +216,9 @@ describe('Organization page tabs', () => {
       expect(sections('People')).toEqual(['Members3', 'Invitations2', 'Permissions']);
       expect(selectedSection('People')).toEqual(['members']);
 
-      await openTab('Pricings');
-      expect(sections('Pricings')).toEqual(['Pricings3', 'Collections1']);
-      expect(selectedSection('Pricings')).toEqual(['pricings']);
+      await openTab('Artifacts');
+      expect(sections('Artifacts')).toEqual(['Pricings3', 'Consumption Terms', 'Collections1']);
+      expect(selectedSection('Artifacts')).toEqual(['pricings']);
     });
 
     it('associates the section panel and moves focus with arrows without activating it', async () => {
@@ -245,7 +246,7 @@ describe('Organization page tabs', () => {
       mocks.auth.user = { id: 'colleague', role: 'USER' };
       await render();
 
-      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Services', 'Hierarchy']);
+      expect(tabs()).toEqual(['Overview', 'People', 'Artifacts', 'Services', 'Hierarchy']);
       await openTab('People');
       expect(sections('People')).toEqual(['Members3', 'Invitations0']);
       expect(mocks.api.listInvitations).not.toHaveBeenCalled();
@@ -256,7 +257,7 @@ describe('Organization page tabs', () => {
       mocks.auth.user = null;
       await render();
 
-      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Hierarchy']);
+      expect(tabs()).toEqual(['Overview', 'People', 'Artifacts', 'Hierarchy']);
       await openTab('People');
       expect(sections('People')).toEqual([]);
       expect(shown(MembersTab)).toBe(true);
@@ -270,14 +271,14 @@ describe('Organization page tabs', () => {
       ['tab=members', 'People', MembersTab],
       ['tab=invitations', 'People', InvitationsTab],
       ['tab=permissions', 'People', PermissionsTab],
-      ['tab=pricings', 'Pricings', PricingsTab],
-      ['tab=collections', 'Pricings', CollectionsTab],
+      ['tab=pricings', 'Artifacts', PricingsTab],
+      ['tab=collections', 'Artifacts', CollectionsTab],
       ['tab=services', 'Services', ServicesTab],
       ['tab=hierarchy', 'Hierarchy', HierarchyTab],
       ['tab=children', 'Hierarchy', HierarchyTab],
       ['tab=settings', 'Settings', SettingsTab],
       ['tab=people', 'People', MembersTab],
-      ['tab=Collections', 'Pricings', CollectionsTab],
+      ['tab=Collections', 'Artifacts', CollectionsTab],
       ['tab=nothing', 'Overview', OverviewTab],
     ] as const)('?%s opens %s on its section', async (search, tab, component) => {
       await render(search);
@@ -312,10 +313,10 @@ describe('Organization page tabs', () => {
     it('names the section shown, replacing the history entry, and keeps the other parameters', async () => {
       await render('view=member');
 
-      await openTab('Pricings');
+      await openTab('Artifacts');
       expect(mocks.setSearchParams).toHaveBeenLastCalledWith('view=member&tab=pricings', { replace: true });
 
-      await openSection('Pricings', 'collections');
+      await openSection('Artifacts', 'collections');
       expect(mocks.setSearchParams).toHaveBeenLastCalledWith('view=member&tab=collections', { replace: true });
       expect(shown(CollectionsTab)).toBe(true);
 
@@ -336,14 +337,14 @@ describe('Organization page tabs', () => {
   it('opens a tab on the section it showed last', async () => {
     await render();
 
-    await openTab('Pricings');
-    await openSection('Pricings', 'collections');
+    await openTab('Artifacts');
+    await openSection('Artifacts', 'collections');
     await openTab('People');
     await openSection('People', 'permissions');
     await openTab('Overview');
 
-    await openTab('Pricings');
-    expect(selectedSection('Pricings')).toEqual(['collections']);
+    await openTab('Artifacts');
+    expect(selectedSection('Artifacts')).toEqual(['collections']);
     expect(shown(CollectionsTab)).toBe(true);
 
     await openTab('People');
@@ -353,12 +354,12 @@ describe('Organization page tabs', () => {
   it('picks tabs from the dropdown on narrow screens', async () => {
     await render();
 
-    const select = view.root.findByType('select');
-    expect(select.findAllByType('option').map(text)).toEqual(['Overview', 'People', 'Pricings', 'Services (Beta)', 'Hierarchy', 'Settings']);
+    const select = view.root.findByType(SphereSelect);
+    expect(select.props.children.map((option: React.ReactElement) => option.props.children)).toEqual(['Overview', 'People', 'Artifacts', 'Services (Beta)', 'Hierarchy', 'Settings']);
 
-    await act(() => select.props.onChange({ target: { value: 'people' } }));
+    await act(() => select.props.onValueChange('people'));
     expect(mocks.setSearchParams).toHaveBeenLastCalledWith('tab=members', { replace: true });
-    expect(view.root.findByType('select').props.value).toBe('people');
+    expect(view.root.findByType(SphereSelect).props.value).toBe('people');
   });
 
   it('asks before leaving unsaved services for another tab', async () => {

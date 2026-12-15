@@ -1,4 +1,4 @@
-export type EntityType = 'pricing' | 'collection';
+export type EntityType = 'pricing' | 'collection' | 'consumption-term';
 export type PermissionType = 'GET' | 'PUT' | 'DELETE' | 'CREATE';
 
 export interface EntityPermissions {

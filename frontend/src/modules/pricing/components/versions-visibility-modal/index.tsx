@@ -4,7 +4,7 @@ import { FiEye, FiEyeOff, FiX } from 'react-icons/fi';
 import type { VersionData } from '../../types/card';
 
 interface VersionsVisibilityModalProps {
-  versions: VersionData[];
+  versions: Pick<VersionData,'id'|'private'|'version'|'createdAt'>[];
   currentVersionId?: string;
   /** The pricing is unlisted: its non-private versions are visible with the link, not listed. */
   unlisted?: boolean;

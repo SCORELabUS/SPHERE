@@ -1,3 +1,5 @@
+import { listTerms } from '../services/artifacts/service';
+import { hasBetaFeatures } from '../middlewares/BetaFeaturesMiddleware';
 import container from '../config/container';
 import PricingCollectionService from '../services/PricingCollectionService.js';
 import PricingService from '../services/PricingService.js';
@@ -28,7 +30,6 @@ class PricingCollectionController {
     this.update = this.update.bind(this);
     this.destroy = this.destroy.bind(this);
     this.removePricingFromCollection = this.removePricingFromCollection.bind(this);
-
   }
 
   async index(req: any, res: any) {
@@ -39,22 +40,26 @@ class PricingCollectionController {
       // result contains { collections, total }
       res.json(result);
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
 
   async indexByAuthenticatedUser(req: any, res: any) {
     try {
-          const queryParams: CollectionIndexQueryParams = this._transformIndexQueryParams(req.query);
-          const targetUserUsername = req.params.username === 'me' ? req.user.username : req.params.username;
+      const queryParams: CollectionIndexQueryParams = this._transformIndexQueryParams(req.query);
+      const targetUserUsername = req.params.username === 'me' ? req.user.username : req.params.username;
 
-          const pricings = await this.pricingCollectionService.indexByUser(targetUserUsername, req.user, queryParams);
-          res.json(pricings);
-        } catch (err: any) {
-          const {status, message} = handleError(err);
-          res.status(status).send({ error: message });
-        }
+      const pricings = await this.pricingCollectionService.indexByUser(
+        targetUserUsername,
+        req.user,
+        queryParams
+      );
+      res.json(pricings);
+    } catch (err: any) {
+      const { status, message } = handleError(err);
+      res.status(status).send({ error: message });
+    }
   }
 
   async show(req: any, res: any) {
@@ -66,7 +71,7 @@ class PricingCollectionController {
       );
       res.json(collection);
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -74,10 +79,14 @@ class PricingCollectionController {
   async indexByOrganizationId(req: any, res: any) {
     try {
       const queryParams: CollectionIndexQueryParams = this._transformIndexQueryParams(req.query);
-      const collections = await this.pricingCollectionService.indexByOrganizationId(req.params.organizationId, req.user, queryParams);
+      const collections = await this.pricingCollectionService.indexByOrganizationId(
+        req.params.organizationId,
+        req.user,
+        queryParams
+      );
       res.json(collections);
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -89,12 +98,19 @@ class PricingCollectionController {
       const queryParams: CollectionIndexQueryParams = this._transformIndexQueryParams(req.query);
       const collections =
         audience.kind === 'any'
-          ? await this.pricingCollectionService.indexByOrganizationIdAsPlainMember(req.params.organizationId, queryParams)
-          : await this.pricingCollectionService.indexByOrganizationId(req.params.organizationId, audience.reader, queryParams);
+          ? await this.pricingCollectionService.indexByOrganizationIdAsPlainMember(
+              req.params.organizationId,
+              queryParams
+            )
+          : await this.pricingCollectionService.indexByOrganizationId(
+              req.params.organizationId,
+              audience.reader,
+              queryParams
+            );
       res.set('Cache-Control', 'no-store');
       res.json(collections);
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -103,21 +119,25 @@ class PricingCollectionController {
     try {
       const collectionSlug = req.params.collectionSlug;
       const organizationId = req.params.organizationId;
-      const collection = await this.pricingCollectionService.show(
-        organizationId,
-        collectionSlug,
-        req.user
-      );
+      const collection = await this.pricingCollectionService.show(organizationId, collectionSlug, req.user);
       const pricings = await this.pricingService.indexByCollection(collection.id);
       // Private versions and unlisted pricings only for who may read the
       // private versions (GET on the collection reaches the pricings in it);
       // anyone else gets the public versions of the listed pricings, as the
       // collection lists them.
-      const reader = await container.resolve('permissionService').privateReader(req.user, organizationId, req.authType);
-      const pricingsToDownload = pricings.filter(pricing =>
-        (pricing.private !== true && pricing.unlisted !== true) || reader('pricing', String(pricing.slug), collection.slug));
+      const reader = await container
+        .resolve('permissionService')
+        .privateReader(req.user, organizationId, req.authType);
+      const pricingsToDownload = pricings.filter(
+        pricing =>
+          (pricing.private !== true && pricing.unlisted !== true) ||
+          reader('pricing', String(pricing.slug), collection.slug)
+      );
 
-      if (pricingsToDownload.length === 0) {
+      const terms = hasBetaFeatures(req.user)
+        ? await listTerms(req.user, organizationId, String(collection.id), false, true)
+        : [];
+      if (!terms.length && pricingsToDownload.length === 0) {
         res.status(400).send({ error: 'No pricings to download.' });
         return;
       }
@@ -129,6 +149,13 @@ class PricingCollectionController {
       // Read before anything is sent: files may be stored compressed, and a
       // missing one is left out of the archive, as before.
       const entries: Array<{ name: string; content: Buffer }> = [];
+      for (const term of terms)
+        for (const version of [...(term.versions ?? [])].reverse()) {
+          entries.push({
+            name: 'consumption-terms/' + term.slug + '/' + version.version + '.md',
+            content: Buffer.from(version.content),
+          });
+        }
       for (const pricing of pricingsToDownload) {
         let content: Buffer;
         try {
@@ -168,9 +195,8 @@ class PricingCollectionController {
         throw new Error(err);
       });
       archive.finalize();
-
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -184,7 +210,7 @@ class PricingCollectionController {
       );
       res.status(201).json(pricing);
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -197,9 +223,9 @@ class PricingCollectionController {
         req.params.organizationId,
         req.user
       );
-      res.status(201).json({collection, pricingsWithErrors});
+      res.status(201).json({ collection, pricingsWithErrors });
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -210,17 +236,20 @@ class PricingCollectionController {
         req.body.pricingSlug,
         req.params.organizationId,
         req.params.collectionSlug,
-        req.user
+        req.user,
+        req.body.unassignedPricingId
       );
 
       if (!result) {
-        res.status(404).send({ error: 'ERROR: Pricing not found or you are not a member of the organization' });
+        res
+          .status(404)
+          .send({ error: 'ERROR: Pricing not found or you are not a member of the organization' });
         return;
       }
-      
-      res.json({ message: "Pricing added to collection successfully" });
+
+      res.json({ message: 'Pricing added to collection successfully' });
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -240,7 +269,7 @@ class PricingCollectionController {
       );
       res.json(collection);
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -255,12 +284,13 @@ class PricingCollectionController {
         req.params.collectionSlug,
         deleteCascade,
         false,
-        req.user
+        req.user,
+        req.query.includeTerms === 'true'
       );
       const message = result ? 'Successfully deleted.' : 'Could not delete collection.';
       res.status(200).json({ message: message });
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -273,21 +303,21 @@ class PricingCollectionController {
         req.params.collectionSlug,
         req.user
       );
-      res.json({message: 'Pricing removed from collection successfully.'});
+      res.json({ message: 'Pricing removed from collection successfully.' });
     } catch (err: any) {
-      const {status, message} = handleError(err);
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
-
-
 
   _transformIndexQueryParams(indexQueryParams: Record<string, string>): CollectionIndexQueryParams {
     const transformedData: CollectionIndexQueryParams = {
       name: indexQueryParams.name,
       sortBy: indexQueryParams.sortBy,
       sort: indexQueryParams.sort ?? 'asc',
-      organizationIds: indexQueryParams.organizationIds ? indexQueryParams.organizationIds.split(',') : undefined,
+      organizationIds: indexQueryParams.organizationIds
+        ? indexQueryParams.organizationIds.split(',')
+        : undefined,
       limit: parseInt(indexQueryParams.limit) || 10,
       offset: parseInt(indexQueryParams.offset) || 0,
       writableOnly: indexQueryParams.writableOnly === 'true',

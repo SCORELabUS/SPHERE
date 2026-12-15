@@ -102,6 +102,44 @@ export default function PullRequestList({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
+        <RequestFilters counts={list?.counts} filter={filter} onFilterChange={onFilterChange} />
+        {list && <ProposeMenu proposals={list.proposals} onUpload={onUpload} />}
+      </div>
+      {list?.viewer.isMaintainer === false && (
+        <p className="text-xs text-tp-steel">You see the pull requests you opened.</p>
+      )}
+
+      {error ? (
+        <div role="alert" className="rounded-xl border border-tp-severity-error-border bg-tp-severity-error-bg px-4 py-3 text-sm text-tp-ink">
+          {error}
+        </div>
+      ) : isLoading && !list ? (
+        <div className="rounded-xl border border-dashed border-tp-hairline-strong px-4 py-10 text-center text-sm text-tp-slate">
+          Loading pull requests…
+        </div>
+      ) : list && list.items.length === 0 ? (
+        <EmptyRequests filter={filter} />
+      ) : list ? (
+        <ul
+          className={`divide-y divide-tp-hairline overflow-hidden rounded-xl border border-tp-hairline bg-tp-canvas transition-opacity ${
+            isLoading ? 'opacity-50' : ''
+          }`}
+        >
+          {list.items.map(pullRequest => (
+            <PullRequestRow key={pullRequest.id} pullRequest={pullRequest} onOpen={onOpen} />
+          ))}
+        </ul>
+      ) : null}
+
+      <Pagination currentPage={page} totalPages={totalPages} onPageChange={onPageChange} />
+    </div>
+  );
+}
+
+export function RequestFilters({counts, filter, onFilterChange}:{
+ counts?:PullRequestPage['counts'];filter:PullRequestFilter;onFilterChange:(filter:PullRequestFilter)=>void
+}){
+ return <>
         {/* The hairline is an inset shadow the active tab's underline covers: a border it overlapped (-mb-px)
             would overflow the scroller by a pixel and show a vertical scrollbar. */}
         <div
@@ -110,7 +148,7 @@ export default function PullRequestList({
           className="flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-tp-hairline)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {FILTERS.map(({ value, label }) => {
-            const count = countOf(list?.counts, value);
+            const count = countOf(counts, value);
             const active = filter === value;
             return (
               <button
@@ -130,38 +168,13 @@ export default function PullRequestList({
             );
           })}
         </div>
-        {list && <ProposeMenu proposals={list.proposals} onUpload={onUpload} />}
-      </div>
-      {list?.viewer.isMaintainer === false && (
-        <p className="text-xs text-tp-steel">You see the pull requests you opened.</p>
-      )}
-
-      {error ? (
-        <div role="alert" className="rounded-xl border border-tp-severity-error-border bg-tp-severity-error-bg px-4 py-3 text-sm text-tp-ink">
-          {error}
-        </div>
-      ) : isLoading && !list ? (
-        <div className="rounded-xl border border-dashed border-tp-hairline-strong px-4 py-10 text-center text-sm text-tp-slate">
-          Loading pull requests…
-        </div>
-      ) : list && list.items.length === 0 ? (
+</>
+}
+export function EmptyRequests({filter}:{filter:PullRequestFilter}){
+ return (
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-tp-hairline-strong px-4 py-10 text-center">
           <FiGitPullRequest aria-hidden="true" className="h-6 w-6 text-tp-muted" />
           <p className="text-sm text-tp-slate">{EMPTY_MESSAGES[filter]}</p>
         </div>
-      ) : list ? (
-        <ul
-          className={`divide-y divide-tp-hairline overflow-hidden rounded-xl border border-tp-hairline bg-tp-canvas transition-opacity ${
-            isLoading ? 'opacity-50' : ''
-          }`}
-        >
-          {list.items.map(pullRequest => (
-            <PullRequestRow key={pullRequest.id} pullRequest={pullRequest} onOpen={onOpen} />
-          ))}
-        </ul>
-      ) : null}
-
-      <Pagination currentPage={page} totalPages={totalPages} onPageChange={onPageChange} />
-    </div>
-  );
+)
 }

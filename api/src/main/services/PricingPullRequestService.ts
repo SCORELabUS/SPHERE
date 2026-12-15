@@ -1,3 +1,4 @@
+import { canSeeProposal, canMaintain } from './artifacts/rules';
 import { createHash, timingSafeEqual } from 'crypto';
 import fs from 'fs/promises';
 import container from '../config/container';
@@ -1314,7 +1315,7 @@ class PricingPullRequestService {
     const pricing = stored && (await this.findPricing(stored.pricingId));
     if (!stored || !pricing) throw notFound();
     const viewer = await this.viewerOf(user, pricing);
-    const visible = (stored.authorId === user.id && viewer.reader) || viewer.maintainer;
+    const visible = canSeeProposal(stored.authorId, user.id, viewer.reader, viewer.maintainer);
     if (!visible) throw notFound();
     return { pullRequest: await this.reconcileMerge(stored), pricing, viewer };
   }
@@ -1345,7 +1346,7 @@ class PricingPullRequestService {
     const reader = pricing.latestPublic !== null || readsPrivate;
     // Merging combines with the latest version, which may be private.
     const hasPrivate = pricing.latest.private || (await this.pricingRepository.hasPrivateVersion(pricing.pricingId));
-    const maintainer = (readsPrivate || !hasPrivate) && (await this.mayPublishVersions(user, pricing));
+    const maintainer = await canMaintain(hasPrivate, readsPrivate, () => this.mayPublishVersions(user, pricing));
     return { user, reader, readsPrivate, maintainer };
   }
 

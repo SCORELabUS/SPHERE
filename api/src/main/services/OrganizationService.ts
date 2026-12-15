@@ -1,3 +1,5 @@
+import { catalogs } from './artifacts/badges';
+import { artifacts } from './artifacts/model';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -655,6 +657,10 @@ class OrganizationService {
     await this.organizationInvitationRepository.destroyByOrganizationId(id);
     await this.serviceTreeRepository.deleteByOrganizationId(id);
     const result = await this.organizationRepository.destroy(id);
+    if (result) {
+      await artifacts().deleteMany({ organizationId: String(id) });
+      await catalogs().deleteOne({ _id: String(id) });
+    }
     if (!result) {
       throw new Error('NOT FOUND: Organization not found');
     }

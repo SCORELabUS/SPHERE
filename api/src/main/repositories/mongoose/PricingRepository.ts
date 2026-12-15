@@ -127,6 +127,7 @@ class PricingRepository extends RepositoryBase {
     organizationId: string,
     queryParams: {
       collectionId?: string;
+      unassignedPricingId?: string;
       collection?: string;
       version?: string;
       includePrivate?: boolean;
@@ -146,6 +147,9 @@ class PricingRepository extends RepositoryBase {
           $match: {
             ...visibilityMatch,
             ...organizationMatch,
+            ...(queryParams?.unassignedPricingId && {
+              pricingId: new mongoose.Types.ObjectId(queryParams.unassignedPricingId),
+            }),
             ...(queryParams?.collectionId && {
               _collectionId: queryParams.collectionId,
             }),
@@ -291,6 +295,15 @@ class PricingRepository extends RepositoryBase {
       .select('version private yaml')
       .lean();
     return version ? toStoredVersion(version) : null;
+  }
+
+  async privatePricingIds(ids: string[]) {
+    if (!ids.length) return new Set<string>();
+    const matches = await PricingMongoose.distinct('pricingId', {
+      pricingId: { $in: ids.map(key => new mongoose.Types.ObjectId(key)) },
+      private: true,
+    });
+    return new Set(matches.map(String));
   }
 
   /** Whether a pricing has at least one private version. */
@@ -484,7 +497,7 @@ class PricingRepository extends RepositoryBase {
     }
   }
 
-  private async moveFamilies(ids: mongoose.Types.ObjectId[], collectionId: string | null) {
+  private async moveFamilies(ids: mongoose.Types.ObjectId[], collectionId: string | null, requireUnassigned = false) {
     const families = await PricingIdentity.find({ _id: { $in: ids } }).lean();
     const destinations = new Set<string>();
     for (const family of families) {
@@ -495,12 +508,19 @@ class PricingRepository extends RepositoryBase {
       }
       destinations.add(destination);
     }
-    return PricingMongoose.updateMany({ pricingId: { $in: ids } }, collectionId
-      ? { $set: { _collectionId: collectionId } } : { $unset: { _collectionId: 1 } });
+    const result = await PricingMongoose.updateMany(
+      { pricingId: { $in: ids }, ...(requireUnassigned && { _collectionId: null }) },
+      collectionId ? { $set: { _collectionId: collectionId } } : { $unset: { _collectionId: 1 } }
+    );
+    if (requireUnassigned && result.matchedCount === 0) {
+      throw new Error('CONFLICT: This pricing is no longer available to add.');
+    }
+    return result;
   }
 
-  async addPricingToCollection(pricingSlug: string, organizationId: string, collectionId: string, pricingId?: string) {
-    return this.moveFamilies([pricingId ? new mongoose.Types.ObjectId(pricingId) : await this.familyId(pricingSlug, organizationId)], collectionId);
+  async addPricingToCollection(pricingSlug: string, organizationId: string, collectionId: string, pricingId?: string, requireUnassigned = false) {
+    const id = pricingId ? new mongoose.Types.ObjectId(pricingId) : await this.familyId(pricingSlug, organizationId);
+    return this.moveFamilies([id], collectionId, requireUnassigned);
   }
 
   async addPricingsToCollection(collectionId: string, organizationId: string, pricings: string[], pricingIds?: string[]) {

@@ -32,6 +32,7 @@ export const SECTION_LABELS: Record<OrgSection, string> = {
   invitations: 'Invitations',
   permissions: 'Permissions',
   pricings: 'Pricings',
+  'consumption-terms':'Consumption Terms',
   collections: 'Collections',
   services: 'Services',
   hierarchy: 'Hierarchy',

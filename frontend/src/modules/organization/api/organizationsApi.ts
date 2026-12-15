@@ -71,6 +71,7 @@ export interface OrganizationInvitation {
 }
 
 export interface OrgPricing {
+  canMove?: boolean;
   id: string;
   /** The pricing's identity, shared by all its versions. */
   pricingId?: string;

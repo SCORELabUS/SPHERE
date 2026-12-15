@@ -85,6 +85,7 @@ export default function ServiceJsonEditor({ text, errors, readOnly, onChange }: 
         "Add-on"), <code className="font-mono">dependency</code> (functional, account or anything
         else), <code className="font-mono">description</code>,{' '}
         <code className="font-mono">pricings</code> (their slugs),{' '}
+        <code className="font-mono">consumptionTerms</code> (each with the artifact ID in <code className="font-mono">documentId</code>),{' '}
         <code className="font-mono">interfaces</code> (each with a{' '}
         <code className="font-mono">name</code>, a <code className="font-mono">channel</code> such
         as interactive, programmatic, conversational, agentic or event, and optionally{' '}

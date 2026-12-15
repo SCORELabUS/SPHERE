@@ -11,11 +11,9 @@ import {
 import Iconify from '../../../../../core/components/iconify';
 import RouterLink from '../../../../../core/components/router-link';
 import type { OrgPricing } from '../../../../api/organizationsApi';
-import type { ServiceConsumptionTerm, ServiceNode } from '../../../../api/serviceTreeApi';
-import type { MarkdownFile } from '../../../../../core/utils/markdown-file';
+import type { ServiceNode } from '../../../../api/serviceTreeApi';
 import ConsumptionTermEditor from './ConsumptionTermEditor';
 import InterfaceEditor from './InterfaceEditor';
-import type { DocumentLoader } from './ServiceConsumptionTerms';
 import LinkEditor from './LinkEditor';
 import { KindPicker, PricingPicker, ServiceDetailsForm } from './ServiceNodePanels';
 import type { LinkedPricing } from './ServiceTreeNode';
@@ -41,8 +39,6 @@ export interface OutlineActions {
   outdent: (id: string) => void;
   remove: (id: string) => void;
   togglePricing: (id: string, pricingId: string) => void;
-  /** Uploads the Markdown file of a consumption term and returns a term for it. */
-  uploadTerm: (file: MarkdownFile) => Promise<ServiceConsumptionTerm>;
 }
 
 interface Props {
@@ -53,8 +49,7 @@ interface Props {
   orgPricings: OrgPricing[] | null;
   orgPricingsError: string | null;
   actions: OutlineActions;
-  /** Reads the Markdown of a consumption term's file, for its preview. */
-  loadDocument: DocumentLoader;
+  orgId: string;
   /** A service whose name should get the focus (one just added or moved), handled once. */
   focusId: string | null;
   onFocused: () => void;
@@ -297,8 +292,7 @@ function RowPanel({
           onChange={(consumptionTerms, field) =>
             ctx.actions.update(node.id, { consumptionTerms }, field)
           }
-          onUpload={ctx.actions.uploadTerm}
-          loadDocument={ctx.loadDocument}
+          org={ctx.orgId}
         />
       ) : kind === 'links' ? (
         <LinkEditor
