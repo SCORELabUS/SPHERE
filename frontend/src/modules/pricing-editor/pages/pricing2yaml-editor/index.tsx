@@ -1,5 +1,6 @@
-import Editor, { Monaco } from '@monaco-editor/react';
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import type { Monaco } from '@monaco-editor/react';
+import { useLocation } from 'react-router-dom';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Pricing, retrievePricingFromYaml } from 'pricing4ts';
 
@@ -10,20 +11,11 @@ import Alerts from '../../../core/components/alerts';
 import { useMode } from '../../../core/hooks/useTheme';
 import GithubDarkTheme from '../../../core/theme/editor-themes/GitHub-Dark.json';
 import TextmateTheme from '../../../core/theme/editor-themes/Textmate.json';
-import monaco from 'monaco-editor';
+import type monaco from 'monaco-editor';
 import { useEditorValue } from '../../hooks/useEditorValue';
 import { parseEncodedYamlToStringYaml } from '../../services/export.service';
 import { takePricingFragment, type PricingFragment } from '../../services/pricing-fragment';
-import {
-  EDITOR_WAIT_MS,
-  LOADING_INDICATOR_DELAY_MS,
-  PRICING_LOAD_STARTED,
-  afterNextPaint,
-  markParsed,
-  markShown,
-  pricingLoadStatus,
-  type PricingLoad,
-} from '../../services/pricing-loading';
+import { EDITOR_WAIT_MS, LOADING_INDICATOR_DELAY_MS, editorSourceFromNavigation, type PublishedEditorSource } from '../../services/pricing-loading';
 import { useCacheApi } from '../../components/pricing-renderer/api/cacheApi';
 import { TEMPLATE_PETCLINIC_PRICING } from './templates/petclinic';
 import { PRICING2YAML_SNIPPETS } from './templates/snippets';
@@ -43,7 +35,31 @@ import { alertsClearOfOrbit, OrbitButtonSpace } from '../../components/orbit-ass
 import { templatesShortcutLabel } from '../../services/pricing2yaml/snippets';
 import type { LintDiagnostic, LintSeverity } from '../../services/pricing2yaml/linter';
 
-type SyntaxVersion = '3.0' | '3.1';
+const Editor = lazy(() => import('../../components/monaco-yaml'));
+
+const syntaxVersionOf = (yaml: string) => yaml.match(/^syntaxVersion:[ \t]*['"]?([^'"\n\r]+)['"]?\s*$/m)?.[1]?.trim();
+
+async function parsePreview(text: string, signal: AbortSignal): Promise<Pricing> {
+  if (syntaxVersionOf(text) === '3.1') return retrievePricingFromYaml(text);
+  const response = await fetch('/api/v1/pricings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pricing: text }),
+    signal,
+  });
+  if (!response.ok) throw new Error('Failed to parse pricing. Please check the YAML syntax.');
+  const parsed: Pricing = await response.json();
+  if (!['3.0', '3.1'].includes(parsed.syntaxVersion)) {
+    throw new Error('Only Pricing YAML syntax version 3.X is supported in this editor.');
+  }
+  return parsed;
+}
+
+async function fetchYaml(url: string, init: RequestInit): Promise<string> {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`The pricing file could not be loaded (HTTP ${response.status}).`);
+  return response.text();
+}
 
 /** Namespace under which the linter owns its markers, so it never clears anyone else's. */
 const LINTER_MARKER_OWNER = 'pricing2yaml-linter';
@@ -59,10 +75,6 @@ const TEMPLATES_SHORTCUT = templatesShortcutLabel();
  */
 const EDITOR_QUICK_SUGGESTIONS = { other: true, comments: false, strings: true } as const;
 
-function normalizeSyntaxVersion(value?: string): SyntaxVersion {
-  return value === '3.1' ? '3.1' : '3.0';
-}
-
 function toMarkerSeverity(monacoInstance: Monaco, severity: LintSeverity): number {
   switch (severity) {
     case 'error':
@@ -74,41 +86,23 @@ function toMarkerSeverity(monacoInstance: Monaco, severity: LintSeverity): numbe
   }
 }
 
-// function replaceSyntaxVersionInYaml(yaml: string, version: SyntaxVersion): string {
-//   const syntaxVersionRegex = /^(\s*syntaxVersion:\s*)(['"]?)([^'"\n\r]+)\2(\s*)$/m;
-
-//   if (syntaxVersionRegex.test(yaml)) {
-//     return yaml.replace(syntaxVersionRegex, `$1"${version}"$4`);
-//   }
-
-//   const saasNameRegex = /^(saasName:.*)$/m;
-//   const saasNameMatch = saasNameRegex.exec(yaml);
-//   if (saasNameMatch) {
-//     const insertIndex = (saasNameMatch.index ?? 0) + saasNameMatch[0].length;
-//     return `${yaml.slice(0, insertIndex)}\nsyntaxVersion: "${version}"${yaml.slice(insertIndex)}`;
-//   }
-
-//   return `syntaxVersion: "${version}"\n${yaml}`;
-// }
-
 export default function EditorPage() {
   const [pricing, setPricing] = useState<Pricing>();
   const [errors, setErrors] = useState<string[]>([]);
-  const [selectedSyntaxVersion, setSelectedSyntaxVersion] = useState<SyntaxVersion>('3.1');
   /** Why the pricing the editor was opened with could not be shown, when it could not. */
   const [loadError, setLoadError] = useState<string | null>(null);
   // The `#pricing=` fragment is removed from the URL as soon as it is read, so it
   // is read once per mount: React's strict mode runs the loading effect twice,
   // and its second run would no longer find it.
   const pricingFragmentRef = useRef<PricingFragment | null>(null);
-  // The pricing being opened, from the start: the editor always opens one.
-  const [pricingLoad, setPricingLoad] = useState<PricingLoad | null>(PRICING_LOAD_STARTED);
-  // The YAML the loading code has just parsed for the preview, so the debounced
-  // parse that follows every change does not parse it a second time.
-  const loadedYamlRef = useRef<string | null>(null);
+  const [loadingYaml, setLoadingYaml] = useState(true);
+  const [waitingForMonaco, setWaitingForMonaco] = useState(true);
+  const previewReady = useRef(false);
+  const location = useLocation();
+  const openingVisual = loadingYaml && new URLSearchParams(location.search).get('mode') === 'visual';
 
   const { mode } = useMode();
-  const { editorValue, setEditorValue, editorMode, setEditorMode, isDirty, setIsDirty, setPendingVisualDraft, saveDraft, setSourcePricing } = useEditorValue();
+  const { editorValue, setEditorValue, preferences, editorMode, setEditorMode, isDirty, setIsDirty, setPendingVisualDraft, saveDraft, setSourcePricing } = useEditorValue();
   const {getFromCache} = useCacheApi();
   const { getPricingBySlug } = usePricingsApi();
   const { authUser } = useAuth();
@@ -116,7 +110,10 @@ export default function EditorPage() {
 
   const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
   const [codeEditor, setCodeEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const lint = usePricing2YamlLinter(editorValue);
+  const lint = usePricing2YamlLinter(editorValue, {
+    ...preferences,
+    lintEnabled: preferences.lintEnabled && editorMode === 'code' && !openingVisual,
+  });
   const [isTemplatesMenuOpen, setIsTemplatesMenuOpen] = useState(false);
   const insertSnippet = usePricing2YamlSnippets(
     codeEditor,
@@ -125,80 +122,19 @@ export default function EditorPage() {
     useCallback(() => setIsTemplatesMenuOpen(true), [])
   );
 
-  // The visual editor builds its draft while rendering, so a document it cannot
-  // read would throw mid-render and blank the page. The parse is tried here
-  // first, and its failure shown as a panel instead.
-  const visualDraftError = useMemo(() => {
-    if (!editorValue) {
-      return null;
-    }
-
+  const visualDraft = useMemo(() => {
+    if (editorMode !== 'visual' || loadingYaml || !editorValue) return null;
     try {
-      parseDraftFromYaml(ensureSyntaxVersion31(editorValue));
-
-      return null;
+      return { draft: parseDraftFromYaml(ensureSyntaxVersion31(editorValue)) };
     } catch (err) {
-      return (err as Error).message.split('\n')[0].trim();
+      return { error: (err as Error).message.split('\n')[0].trim() };
     }
-  }, [editorValue]);
-
-  const timeoutRef = useRef<any>(null);
-  const requestIdRef = useRef(0);
+  }, [editorMode, loadingYaml, editorValue]);
 
   function handleEditorChange(value: string | undefined) {
-    if (value) {
-      setLoadError(null);
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
-      const currentRequestId = ++requestIdRef.current;
-      timeoutRef.current = setTimeout(async () => {
-        const alreadyParsed = value === loadedYamlRef.current;
-        loadedYamlRef.current = null;
-
-        if (alreadyParsed) {
-          return;
-        }
-
-        try {
-          setEditorValue(value);
-
-          const regex = /^syntaxVersion:\s*['"]?([^'"\n\r]+)['"]?$/m;
-          const syntaxVersion = value.match(regex)?.[1];
-          let parsedPricing: Pricing;
-
-          if (syntaxVersion !== '3.1') {
-            const response = await fetch('/api/v1/pricings', {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ pricing: value }),
-            });
-
-            if (!response.ok) {
-              throw new Error('Failed to parse pricing. Please check the YAML syntax.');
-            }
-
-            parsedPricing = await response.json();
-          } else {
-            parsedPricing = retrievePricingFromYaml(value);
-          }
-
-          if (currentRequestId !== requestIdRef.current) return;
-
-          if (!['3.0', '3.1'].includes(parsedPricing.syntaxVersion)) {
-            throw new Error('Only Pricing YAML syntax version 3.X is supported in this editor.');
-          }
-
-          setPricing(parsedPricing);
-          setErrors([]);
-        } catch (err) {
-          if (currentRequestId !== requestIdRef.current) return;
-          // Only the current failure is relevant: the linter is what enumerates
-          // every problem, so keeping a growing pile of stale toasts here is noise.
-          setErrors([(err as Error).message]);
-        }
-      }, 1000);
-    }
+    if (value === undefined) return;
+    setLoadError(null);
+    setEditorValue(value);
   }
 
   function handleEditorDidMount(editorInstance: Monaco) {
@@ -234,195 +170,151 @@ export default function EditorPage() {
     codeEditor.focus();
   }
 
+  // Resolve the document first. Preview and linting can finish after the editor opens.
   useEffect(() => {
-    // Read and removed from the URL before anything else runs (see
-    // `takePricingFragment`), whether or not it can be decoded.
     if (pricingFragmentRef.current === null) {
       pricingFragmentRef.current = takePricingFragment(globalThis.location, globalThis.history);
     }
-    const fragment = pricingFragmentRef.current;
 
-    // Shows a pricing's YAML, then the pricing parsed from it.
-    const showPricing = async (templatePricing: string) => {
-      // The loading indicator is painted before the long tasks below start.
-      await afterNextPaint();
+    const request = new AbortController();
+    const query = new URLSearchParams(location.search);
+    setLoadingYaml(true);
+    setLoadError(null);
+    setErrors([]);
+    setSourcePricing(null);
+    setPendingVisualDraft(null);
+    setIsDirty(false);
+    setPricing(undefined);
+    previewReady.current = false;
 
-      // Shown as soon as it's known, even if parsing below fails: otherwise a
-      // pricing that fails validation (e.g. an invalid currency code) leaves
-      // the editor blank instead of showing the YAML the user needs to fix.
-      setEditorValue(templatePricing);
-      setPricingLoad(markShown);
-
-      // Monaco gets the text (and paints it) before parsing blocks the page.
-      await afterNextPaint();
-
-      const regex = /^syntaxVersion:\s*['"]?([^'"\n\r]+)['"]?$/m;
-      const syntaxVersion = templatePricing.match(regex)?.[1];
-      let parsedPricing: Pricing;
-      const normalizedVersion = normalizeSyntaxVersion(syntaxVersion);
-
-      setSelectedSyntaxVersion(normalizedVersion);
-
-      if (syntaxVersion !== '3.1'){
-        const response = await fetch('/api/v1/pricings', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ pricing: templatePricing }),
-        })
-
-        parsedPricing = await response.json();
-      }else{
-        parsedPricing = retrievePricingFromYaml(templatePricing);
-      }
-
-      loadedYamlRef.current = templatePricing;
-      setPricing(parsedPricing);
-      setErrors([]);
-      setPricingLoad(markParsed);
+    const showPricing = (yaml: string) => {
+      setEditorValue(yaml);
+      setLoadingYaml(false);
     };
 
-    const fetchPricing = async () => {
-      // `#pricing=` goes before every query parameter. Only a caller that means
-      // to hand over this exact content writes it (SPACE's "View in SPHERE"),
-      // and it is the one source that stays in the browser: letting a query
-      // parameter win would load something else (possibly fetched from a
-      // server) while the content the user opened silently disappears.
-      if (fragment.status === 'invalid') {
-        // No template in its place: the user would take it for their pricing.
-        setLoadError(fragment.error);
-        setErrors([fragment.error]);
-        setPricingLoad(null);
-        return;
-      }
+    async function openPricing(fragment: PricingFragment) {
+      if (fragment.status === 'invalid') throw new Error(fragment.error);
+      if (fragment.status === 'ok') return showPricing(fragment.yaml);
 
-      const queryParams = new URLSearchParams(globalThis.location.search);
-      const pricingParam = queryParams.get('pricing');
-      const pricingUrlParam = queryParams.get('pricingUrl');
-      const sourceParam = queryParams.get('source');
-      
-      let templatePricing: string = '';
+      const pricingParam = query.get('pricing');
+      const pricingUrl = query.get('pricingUrl');
+      const sourceParam = query.get('source');
+      if (sourceParam) {
+        const [organizationId, slug] = sourceParam.split('/');
+        const collectionSlug = query.get('collection');
+        const requestedVersion = query.get('version');
+        const openVersion = async ({ yaml: sourceUrl, ...source }: PublishedEditorSource) => {
+          const yamlUrl = sourceUrl.startsWith('http') ? sourceUrl : `${import.meta.env.VITE_API_URL}${sourceUrl}`;
+          const yaml = await fetchYaml(yamlUrl, { ...pricingYamlRequestInit(yamlUrl, authUser?.token), signal: request.signal });
+          if (request.signal.aborted) return;
+          setSourcePricing({ ...source, baseYaml: yaml });
+          const visual = query.get('mode') === 'visual';
+          setEditorMode(visual ? 'visual' : 'code');
+          showPricing(visual ? ensureSyntaxVersion31(yaml) : yaml);
+        };
 
-      try {
-        if (fragment.status === 'ok') {
-          templatePricing = fragment.yaml;
-        } else if (sourceParam) {
-          // `source=<organizationId>/<slug>`: a published version opened for editing.
-          const [organizationId, slug] = sourceParam.split('/');
-          const collectionSlug = queryParams.get('collection');
-          const requestedVersion = queryParams.get('version');
-          const data = await getPricingBySlug(slug, organizationId, collectionSlug);
-          const versions: { version: string; yaml: string }[] = data.versions ?? [];
-          const sourceVersion = versions.find(v => v.version === requestedVersion) ?? versions[0];
-          if (!sourceVersion) throw new Error('The pricing to edit has no versions.');
-          const yamlUrl = sourceVersion.yaml.startsWith('http') ? sourceVersion.yaml : `${import.meta.env.VITE_API_URL}${sourceVersion.yaml}`;
-          templatePricing = await (await fetch(yamlUrl, pricingYamlRequestInit(yamlUrl, authUser?.token))).text();
-          setSourcePricing({
-            organizationId,
-            slug,
-            collectionSlug: collectionSlug && collectionSlug !== 'undefined' ? collectionSlug : null,
-            name: data.name ?? slug,
-            version: sourceVersion.version,
-          });
-          if (queryParams.get('mode') === 'visual') {
-            templatePricing = ensureSyntaxVersion31(templatePricing);
-            setEditorMode('visual');
-          }
-        } else if (pricingUrlParam){
-          const response = await fetch(pricingUrlParam);
-          templatePricing = await response.text();
-        }else if (!pricingParam) {
-          templatePricing = TEMPLATE_PETCLINIC_PRICING;
-        } else {
-          if (pricingParam.length > 36){ // It is greater that UUID
-            templatePricing = parseEncodedYamlToStringYaml(pricingParam);
-          }else{
-            const cachedPricing = await getFromCache(pricingParam);
-
-            templatePricing = parseEncodedYamlToStringYaml(cachedPricing);
+        // The pricing page already has the selected version's metadata. Fetch
+        // its YAML from the API, which still checks the current user's access.
+        const knownVersion = editorSourceFromNavigation(location.state, query);
+        if (knownVersion) {
+          try {
+            await openVersion(knownVersion);
+            return;
+          } catch {
+            if (request.signal.aborted) return;
+            // Refresh metadata if the pricing changed after opening its page.
           }
         }
-
-        await showPricing(templatePricing);
-      } catch (err) {
-        setErrors([(err as Error).message]);
-        setPricingLoad(markParsed);
+        const data = await getPricingBySlug(slug, organizationId, collectionSlug, request.signal);
+        const versions: { id: string; version: string; yaml: string }[] = data.versions ?? [];
+        const version = versions.find(candidate => candidate.version === requestedVersion) ?? versions[0];
+        if (!version) throw new Error('The pricing to edit has no versions.');
+        return openVersion({
+          organizationId,
+          slug,
+          collectionSlug: collectionSlug && collectionSlug !== 'undefined' ? collectionSlug : null,
+          name: data.name ?? slug,
+          version: version.version,
+          yaml: version.yaml,
+          pricingId: data.pricingId,
+          versionId: version.id,
+        });
       }
-    };
 
-    // A `#pricing=` link opened in a tab that already shows the editor (same
-    // path and query) only changes the fragment, so the page does not reload.
+      const yaml = pricingUrl
+        ? await fetchYaml(pricingUrl, { signal: request.signal })
+        : !pricingParam
+          ? TEMPLATE_PETCLINIC_PRICING
+          : parseEncodedYamlToStringYaml(pricingParam.length > 36 ? pricingParam : await getFromCache(pricingParam));
+      if (!request.signal.aborted) showPricing(yaml);
+    }
+
+    const initialFragment = pricingFragmentRef.current;
+    // React's development effect replay can cancel the first request before it starts.
+    void Promise.resolve().then(() => {
+      if (!request.signal.aborted) return openPricing(initialFragment);
+    }).catch(err => {
+      if (request.signal.aborted) return;
+      const message = err?.message || 'The pricing could not be loaded.';
+      setLoadError(message);
+      setErrors([message]);
+      setLoadingYaml(false);
+    });
+
     const handleHashChange = () => {
       const next = takePricingFragment(globalThis.location, globalThis.history);
-
-      if (next.status === 'absent') {
-        return;
-      }
-
+      if (next.status === 'absent') return;
       if (next.status === 'invalid') {
-        // What the editor holds stays: it may be the user's own work.
         setErrors([next.error]);
         return;
       }
-
-      // Like importing a file, the new pricing replaces the editor's content,
-      // and it is no longer a version of the pricing it was opened from.
+      request.abort();
+      pricingFragmentRef.current = next;
       setSourcePricing(null);
+      setPendingVisualDraft(null);
+      setIsDirty(false);
       setLoadError(null);
-      setPricingLoad(PRICING_LOAD_STARTED);
-      showPricing(next.yaml).catch(err => {
-        setErrors([(err as Error).message]);
-        setPricingLoad(markParsed);
-      });
+      showPricing(next.yaml);
     };
-
-    fetchPricing();
     globalThis.addEventListener('hashchange', handleHashChange);
 
-    return () => globalThis.removeEventListener('hashchange', handleHashChange);
-  }, []);
+    return () => {
+      request.abort();
+      globalThis.removeEventListener('hashchange', handleHashChange);
+    };
+    // The location is the input to a load. Auth and context callbacks are captured for that load.
+  }, [location.search, location.state]);
 
   useEffect(() => {
-    handleEditorChange(editorValue)
-  }, [editorValue]);
-
-  // Ends the loading state once the pricing is in Monaco, previewed and linted.
-  useEffect(() => {
-    if (pricingLoad === null) {
-      return;
-    }
-
-    const status = () =>
-      pricingLoadStatus(pricingLoad, {
-        editorValue,
-        lintedValue: lint.lintedValue,
-        codeEditorValue: codeEditor?.getModel()?.getValue() ?? null,
-        visual: editorMode === 'visual',
-      });
-
-    const current = status();
-
-    if (current === 'done') {
-      setPricingLoad(null);
-      return;
-    }
-
-    if (current === 'loading') {
-      return;
-    }
-
-    // Only Monaco is missing: it is still being fetched, or has not taken the
-    // text yet (it does so in an effect of its own, with no render to tell).
-    const startedAt = Date.now();
-    const interval = setInterval(() => {
-      if (status() === 'done' || Date.now() - startedAt > EDITOR_WAIT_MS) {
-        setPricingLoad(null);
+    if (loadingYaml || !editorValue) return;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const parsed = await parsePreview(editorValue, request.signal);
+        if (request.signal.aborted) return;
+        setPricing(parsed);
+        setErrors([]);
+      } catch (err) {
+        if (!request.signal.aborted) setErrors([(err as Error).message]);
+      } finally {
+        if (!request.signal.aborted) previewReady.current = true;
       }
-    }, 100);
+    }, previewReady.current ? 250 : 0);
+    return () => {
+      request.abort();
+      clearTimeout(timer);
+    };
+  }, [editorValue, loadingYaml]);
 
-    return () => clearInterval(interval);
-  }, [pricingLoad, editorValue, lint.lintedValue, codeEditor, editorMode]);
+  useEffect(() => {
+    if (editorMode !== 'code' || loadingYaml || codeEditor) {
+      setWaitingForMonaco(false);
+      return;
+    }
+    setWaitingForMonaco(true);
+    const timer = setTimeout(() => setWaitingForMonaco(false), EDITOR_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [editorMode, loadingYaml, codeEditor]);
 
   // Publishes the linter output as editor markers, which is what draws the
   // squiggles and the hover tooltips over the offending YAML.
@@ -455,32 +347,6 @@ export default function EditorPage() {
     };
   }, [monacoInstance, codeEditor, lint]);
 
-  useEffect(() => {
-    if (!editorValue) {
-      return;
-    }
-
-    const regex = /^syntaxVersion:\s*['"]?([^'"\n\r]+)['"]?$/m;
-    const currentVersion = normalizeSyntaxVersion(editorValue.match(regex)?.[1]);
-
-    if (currentVersion !== selectedSyntaxVersion) {
-      setSelectedSyntaxVersion(currentVersion);
-    }
-  }, [editorValue, selectedSyntaxVersion]);
-
-  // function handleSyntaxVersionChange(version: SyntaxVersion) {
-  //   setSelectedSyntaxVersion(version);
-
-  //   if (!editorValue) {
-  //     return;
-  //   }
-
-  //   const nextValue = replaceSyntaxVersionInYaml(editorValue, version);
-  //   if (nextValue !== editorValue) {
-  //     setEditorValue(nextValue);
-  //   }
-  // }
-
   const handleVisualDraftChange = useCallback((draft: PricingDraft) => {
     setPendingVisualDraft(draft);
     setIsDirty(true);
@@ -493,7 +359,7 @@ export default function EditorPage() {
       </Helmet>
 
       <AnimatePresence mode="wait">
-        {editorMode === 'visual' ? (
+        {editorMode === 'visual' || openingVisual ? (
           <motion.div
             key="visual"
             initial={{ opacity: 0 }}
@@ -502,12 +368,12 @@ export default function EditorPage() {
             transition={{ duration: 0.3 }}
             className="h-full w-full"
           >
-            {visualDraftError !== null ? (
+            {loadError || visualDraft?.error ? (
               <VisualEditorUnavailable
-                message={visualDraftError}
+                message={loadError ?? visualDraft?.error ?? ''}
                 onBackToCode={() => setEditorMode('code')}
               />
-            ) : pricing ? (
+            ) : visualDraft?.draft ? (
               <ErrorBoundary
                 resetKey={editorValue}
                 fallback={error => (
@@ -518,7 +384,7 @@ export default function EditorPage() {
                 )}
               >
                 <VisualPricingEditor
-                  yaml={editorValue}
+                  loadedDraft={visualDraft.draft}
                   isDirty={isDirty}
                   onDraftChange={handleVisualDraftChange}
                   onSave={saveDraft}
@@ -557,6 +423,8 @@ export default function EditorPage() {
                 </p>
               </div>
               <div className="min-h-0 flex-1">
+                <ErrorBoundary resetKey={location.key} fallback={() => <div role="alert" className="p-4">The code editor could not load. Reload the page to try again.</div>}>
+                <Suspense fallback={<EditorSkeleton />}>
                 <Editor
                   height="100%"
                   defaultLanguage="yaml"
@@ -573,14 +441,16 @@ export default function EditorPage() {
                     quickSuggestions: EDITOR_QUICK_SUGGESTIONS,
                   }}
                 />
+                </Suspense>
+                </ErrorBoundary>
               </div>
-              <ProblemsPanel
+              {(preferences.lintEnabled || errors.length > 0) && <ProblemsPanel
                 diagnostics={lint.diagnostics}
                 errors={lint.errors}
                 warnings={lint.warnings}
                 parseErrors={errors}
                 onSelect={goToDiagnostic}
-              />
+              />}
             </div>
             <div className="box-border flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overflow-x-hidden bg-slate-200 py-2">
               <div className="w-full">
@@ -628,7 +498,7 @@ export default function EditorPage() {
         )}
       </AnimatePresence>
 
-      {pricingLoad !== null ? (
+      {loadingYaml || (editorMode === 'code' && waitingForMonaco && !loadError) ? (
         // Fades in after LOADING_INDICATOR_DELAY_MS, so a quick load does not
         // flicker. Opacity and rotation run on the compositor, so the overlay
         // keeps appearing and spinning while the main thread is busy.

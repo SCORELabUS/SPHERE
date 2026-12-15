@@ -44,7 +44,7 @@ export default function SettingsTab({ org, onSaved }: { org: Organization; onSav
       </fieldset>
       <label className="flex cursor-pointer items-start gap-3">
         <input name="servicesPublic" type="checkbox" checked={servicesPublic} onChange={event => setServicesPublic(event.target.checked)} className="mt-1 cursor-pointer accent-tp-primary" />
-        <span><span className="block font-medium">Publish the services tree</span><span className="block text-sm text-tp-steel">People with beta features enabled can see it when the organization is accessible to them. Private organizations remain limited to members.</span></span>
+        <span><span className="block font-medium">Publish the services tree</span><span className="block text-sm text-tp-steel">Visitors can see the published tree of a public organization. Services of private organizations stay visible to members with beta features enabled.</span></span>
       </label>
       <button type="submit" disabled={saving} className="cursor-pointer rounded-lg bg-tp-primary px-4 py-2 font-medium text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save changes'}</button>
       <p role="status" className="text-sm text-tp-steel">{message}</p>

@@ -158,11 +158,7 @@ function serAddOnBlock(a: DraftAddOn, n: number): string {
   lines.push(`${' '.repeat(n)}price: ${serVal(a.price, n + 2)}`);
   if (a.unit !== undefined) lines.push(`${' '.repeat(n)}unit: ${serVal(a.unit, n + 2)}`);
   if (a.subscriptionConstraints !== undefined) {
-    const sc = a.subscriptionConstraints;
-    lines.push(`${' '.repeat(n)}subscriptionConstraints:`);
-    lines.push(`${' '.repeat(n + 2)}min: ${sc.min}`);
-    lines.push(`${' '.repeat(n + 2)}max: ${sc.max}`);
-    lines.push(`${' '.repeat(n + 2)}step: ${sc.step}`);
+    lines.push(`${' '.repeat(n)}subscriptionConstraints: ${serVal(a.subscriptionConstraints, n + 2)}`);
   }
   if (a.features !== undefined && Object.keys(a.features).length > 0) {
     lines.push(`${' '.repeat(n)}features:`);

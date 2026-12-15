@@ -185,6 +185,7 @@ export function addUsageLimit(d: PricingDraft, newKey: string): PricingDraft {
     defaultValue: 0,
     unit: 'unit',
     type: 'RENEWABLE',
+    period: { value: 1, unit: 'MONTH' },
     linkedFeatures: [],
   };
   for (const plan of Object.values(result.plans)) {
@@ -217,7 +218,7 @@ export function addAddOn(d: PricingDraft, newKey: string): PricingDraft {
     price: 0,
     unit,
     availableFor: Object.keys(result.plans),
-    subscriptionConstraints: { min: 1, max: 1, step: 1 },
+    subscriptionConstraints: { minQuantity: 1, maxQuantity: 1, quantityStep: 1 },
   };
   return result;
 }

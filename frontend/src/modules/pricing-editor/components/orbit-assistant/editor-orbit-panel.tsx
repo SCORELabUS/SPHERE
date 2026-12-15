@@ -230,9 +230,9 @@ function Welcome({
   onSuggest?: () => void;
   suggestDisabled: boolean;
 }) {
-  const { editorValue } = useEditorValue();
+  const { editorValue, preferences } = useEditorValue();
   // Linted again only while this shows, to offer the problem starters when there are problems.
-  const lint = usePricing2YamlLinter(editorValue);
+  const lint = usePricing2YamlLinter(editorValue, preferences);
   const starters = lint.errors + lint.warnings > 0 ? [...PROBLEM_STARTERS, ...STARTERS] : STARTERS;
 
   return (

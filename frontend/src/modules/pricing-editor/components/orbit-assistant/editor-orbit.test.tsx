@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OrbitEditorReply, OrbitPricingReview, OrbitSuggestionReply } from '../../../orbit/types/orbit';
+import { DEFAULT_EDITOR_PREFERENCES } from '../../hooks/useEditorPreferences';
 
 // Stable across renders, as the real hooks are.
 const state = vi.hoisted(() => ({
@@ -91,6 +92,8 @@ function Harness({ initial, mode = 'code', dirty = false }: { initial: string; m
       value={{
         editorValue,
         setEditorValue,
+        preferences: DEFAULT_EDITOR_PREFERENCES,
+        setEditorPreference: noop,
         editorMode: mode,
         setEditorMode: noop,
         isDirty: dirty,

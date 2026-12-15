@@ -59,7 +59,7 @@ export interface DraftAddOn {
   dependsOn?: string[];
   excludes?: string[];
   private?: boolean;
-  subscriptionConstraints?: { min: number; max: number; step: number };
+  subscriptionConstraints?: Record<string, unknown>;
   features?: Record<string, { value: string | number | boolean }>;
   usageLimits?: Record<string, { value: string | number | boolean }>;
   usageLimitsExtensions?: Record<string, { value: string | number | boolean }>;

@@ -75,8 +75,11 @@ const handlePricingUpload = (pricingFieldNames: string[], baseFolder: string): R
 
         const version = sanitizePathSegment(req.params?.pricingVersion ?? req.body?.version, "0.0.0");
 
-        // Keep original extension (including .yml / .yaml)
-        const ext = path.extname(file.originalname) || ".yml";
+        // Keep the original extension when it is .yml or .yaml, and use .yml
+        // otherwise: a pricing file is YAML, and a name such as `1.0.yml.gz`
+        // would stand for the compressed copy of another version's file.
+        const original = path.extname(file.originalname);
+        const ext = /^\.ya?ml$/i.test(original) ? original : ".yml";
 
         cb(null, `${version}${ext}`);
       } catch (error) {

@@ -1,6 +1,8 @@
 import type { Pricing } from 'pricing4ts';
+import { analyzePricingEnforceability } from './pricing-enforceability.ts';
 import {
   COLLECTION_ZIP_SPHERE_CHECKS,
+  ENFORCEABILITY_CHECK,
   PRICING_FILE_CHECKS,
   PRICING_SPHERE_CHECKS,
   READ_FILE_CHECK,
@@ -219,6 +221,7 @@ export function pricingUploadChecks(options: { readsFile: boolean; preflightChec
   return [
     ...(options.readsFile ? [READ_FILE_CHECK] : []),
     ...PRICING_FILE_CHECKS,
+    ENFORCEABILITY_CHECK,
     ...preflight,
     // A check the flow already makes before uploading is not listed twice.
     ...PRICING_SPHERE_CHECKS.filter(check => !own.has(check.id)),
@@ -258,6 +261,26 @@ export async function runPricingUpload<T>(run: ChecklistRun, options: PricingUpl
     return { ok: false, stage: 'file', error: report.error ?? '' };
   }
   const pricing = report.pricing;
+  const enforceability = await run.run(ENFORCEABILITY_CHECK.id, () => {
+    const { enforceable, issues } = analyzePricingEnforceability(pricing);
+    return enforceable
+      ? { id: ENFORCEABILITY_CHECK.id, status: 'passed', detail: 'Ready for enforcement' }
+      : { id: ENFORCEABILITY_CHECK.id, status: 'warning', items: issues.map(issue => ({ name: issue.path.join('.'), message: issue.message })) };
+  });
+  if (enforceability.status !== 'passed') {
+    const publish = await run.ask(ENFORCEABILITY_CHECK.id, {
+      message: enforceability.status === 'warning'
+        ? 'This pricing is not structurally ready for enforcement.'
+        : 'SPHERE could not check whether this pricing is ready for enforcement.',
+      text: 'Go back to make changes, or publish anyway.',
+      confirmLabel: 'Publish anyway',
+      cancelLabel: 'Go back',
+    });
+    if (!publish) {
+      run.finish('cancelled', `Upload cancelled. ${NOTHING_PUBLISHED}`);
+      return { ok: false, stage: 'preflight', error: '' };
+    }
+  }
 
   const stop = await options.preflight?.(pricing, run);
   if (stop) {

@@ -23,6 +23,7 @@ import { createMembership } from './utils/organizations';
 import { createEntityScopedPermission } from './utils/organizations/organizationTestUtils';
 import { LeanUser } from '../main/types/models/User';
 import PricingMongoose from '../main/repositories/mongoose/models/PricingMongoose';
+import { readPricingText } from '../main/utils/pricing-files';
 
 dotenv.config();
 
@@ -348,7 +349,8 @@ describe('Static files', { timeout: 20000 }, () => {
       const { id } = await createVersion(organizationId, true);
       const doc = await PricingMongoose.findById(id).lean();
       const draft = path.resolve(process.cwd(), 'public', 'static', 'pricings', 'uploaded', `draft-${id}.yml`);
-      await fs.copyFile(path.resolve(process.env.SERVER_STATICS_FOLDER || 'public/', doc!.yaml), draft);
+      // The stored file may be compressed: copy its text.
+      await fs.writeFile(draft, await readPricingText(doc!.yaml));
       generatedFilesToDelete.add(draft);
 
       await expectHidden(await request(app).get(`/static/pricings/uploaded/draft-${id}.yml`));

@@ -206,7 +206,7 @@ function rawToDraft(raw: Record<string, unknown>): PricingDraft {
           dependsOn: a.dependsOn as string[] | undefined,
           excludes: a.excludes as string[] | undefined,
           private: a.private as boolean | undefined,
-          subscriptionConstraints: a.subscriptionConstraints as { min: number; max: number; step: number } | undefined,
+          subscriptionConstraints: a.subscriptionConstraints as DraftAddOn['subscriptionConstraints'],
           features,
           usageLimits,
           usageLimitsExtensions,
