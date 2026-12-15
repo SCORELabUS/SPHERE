@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+const cleanup = vi.hoisted(() => ({ terms: vi.fn(), badges: vi.fn() }));
+vi.mock('../../main/services/artifacts/model', () => ({ artifacts: () => ({ deleteMany: cleanup.terms }) }));
+vi.mock('../../main/services/artifacts/badges', () => ({ catalogs: () => ({ deleteOne: cleanup.badges }) }));
+
 vi.mock('../../main/config/container', () => ({
   default: {
     resolve: vi.fn(),
@@ -99,6 +103,8 @@ describe('OrganizationService.destroy cascade cleanup', () => {
     expect(invitationRepo.destroyByOrganizationId).toHaveBeenCalledWith('org-1');
     expect(serviceTreeRepo.deleteByOrganizationId).toHaveBeenCalledWith('org-1');
     expect(orgRepo.destroy).toHaveBeenCalledWith('org-1');
+    expect(cleanup.terms).toHaveBeenCalledWith({ organizationId: 'org-1' });
+    expect(cleanup.badges).toHaveBeenCalledWith({ _id: 'org-1' });
   });
 
   it('refuses to delete a personal organization unless explicitly bypassed', async () => {
@@ -133,12 +139,16 @@ describe('OrganizationService.destroy cascade cleanup', () => {
     for (const repository of [pricingRepo, pricingCollectionRepo, entityPermissionRepo, membershipRepo, invitationRepo]) {
       expect(repository.destroyByOrganizationId.mock.calls.map(([id]) => id)).toEqual(expectedOrder);
     }
+    expect(cleanup.terms.mock.calls.map(([filter]) => filter.organizationId)).toEqual(expectedOrder);
+    expect(cleanup.badges.mock.calls.map(([filter]) => filter._id)).toEqual(expectedOrder);
     expect(serviceTreeRepo.deleteByOrganizationId.mock.calls.map(([id]) => id)).toEqual(expectedOrder);
   });
 
   it('rejects a personal root before touching any descendants or resources', async () => {
     orgRepo.findById.mockResolvedValue({ id: 'personal', isPersonal: true });
     await expect(service.destroyTree('personal')).rejects.toThrow('Personal organizations cannot be deleted');
+    expect(cleanup.terms).not.toHaveBeenCalled();
+    expect(cleanup.badges).not.toHaveBeenCalled();
     expect(orgRepo.findDescendants).not.toHaveBeenCalled();
     expect(orgRepo.destroy).not.toHaveBeenCalled();
     expect(pricingRepo.destroyByOrganizationId).not.toHaveBeenCalled();

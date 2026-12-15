@@ -431,8 +431,9 @@ describe('Service tree (beta) API integration', () => {
 
     async function legacyTree(){
       const owner=await betaOwner();
-      const id=await legacyFile(owner.organizationId,'test-named.md');
-      const saved=await save(owner.token,owner.organizationId,{revision:0,nodes:[node('a')]}).expect(200);
+      // Saving an empty tree detaches unreferenced files. Seed the legacy attachment afterwards.
+      const saved = await save(owner.token, owner.organizationId, { revision: 0, nodes: [node('a')] }).expect(200);
+      const id = await legacyFile(owner.organizationId, 'test-named.md');
       const original={...term(id),type:'MARKDOWN',fileName:'test-named.md',size:Buffer.byteLength(MARKDOWN),description:''};
       await ServiceTreeMongoose.updateOne({_organizationId:owner.organizationId},{$set:{'nodes.0.consumptionTerms':[original]}});
       return {...owner,id,original,revision:saved.body.revision};
