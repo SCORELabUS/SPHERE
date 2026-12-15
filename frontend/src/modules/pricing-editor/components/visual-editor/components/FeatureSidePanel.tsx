@@ -1,8 +1,9 @@
 import SphereSelect from '../../../../core/components/SphereSelect';
 import { useState } from 'react';
 import { SidePanel, Field } from './SidePanel';
-import { INPUT_CLS, FEATURE_TYPES, VALUE_TYPES, USAGE_LIMIT_TYPES } from '../utils/constants';
+import { INPUT_CLS, FEATURE_TYPES, VALUE_TYPES } from '../utils/constants';
 import { FeatureMultiSelect } from './FeatureMultiSelect';
+import { UsageLimitScheduleFields, UsageLimitSelect, useUsageLimitSchedule } from './UsageLimitFields';
 import type { DraftFeature, DraftUsageLimit } from '../../../services/pricing2yaml';
 
 export function FeatureSidePanel({ entityKey, entity, isFeature, featureKeys, featureGroups, onClose, onSave, onConvert }: {
@@ -25,7 +26,8 @@ export function FeatureSidePanel({ entityKey, entity, isFeature, featureKeys, fe
   const [ulValueType, setUlValueType] = useState(u?.valueType ?? 'NUMERIC');
   const [ulDefault, setUlDefault] = useState(String(u?.defaultValue ?? '0'));
   const [unit, setUnit] = useState(u?.unit ?? '');
-  const [ulType, setUlType] = useState<'RENEWABLE' | 'NON_RENEWABLE'>(u?.type ?? 'RENEWABLE');
+  const schedule = useUsageLimitSchedule(u);
+  const [submitted, setSubmitted] = useState(false);
   const [linkedFeatures, setLinkedFeatures] = useState<string[]>(u?.linkedFeatures ?? []);
 
   return (
@@ -36,7 +38,12 @@ export function FeatureSidePanel({ entityKey, entity, isFeature, featureKeys, fe
           if (isFeature) {
             onSave(name, { description, valueType, defaultValue: valueType === 'BOOLEAN' ? defaultValue === 'true' : valueType === 'NUMERIC' ? Number(defaultValue) || 0 : defaultValue, type: featureType, expression: expression || undefined, tag: group.trim() || undefined });
           } else {
-            onSave(name, { description, valueType: ulValueType, defaultValue: ulValueType === 'NUMERIC' ? Number(ulDefault) || 0 : ulDefault, unit, type: ulType, linkedFeatures });
+            const fields = schedule.toSchedule();
+            if (!fields) {
+              setSubmitted(true);
+              return;
+            }
+            onSave(entityKey, { name: name.trim(), description, valueType: ulValueType, defaultValue: ulValueType === 'NUMERIC' ? Number(ulDefault) || 0 : ulValueType === 'BOOLEAN' ? ulDefault === 'true' : ulDefault, unit, linkedFeatures, ...fields });
           }
           onClose();
         }} className="cursor-pointer flex-1 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700">Save</button>
@@ -89,20 +96,18 @@ export function FeatureSidePanel({ entityKey, entity, isFeature, featureKeys, fe
           </>
         ) : (
           <>
-            <Field label="Value Type">
-              <SphereSelect value={ulValueType} onValueChange={choice => setUlValueType(choice as typeof ulValueType)} className={INPUT_CLS}>
-                {VALUE_TYPES.map(v => <option key={v} value={v}>{v}</option>)}
-              </SphereSelect>
-            </Field>
-            <Field label="Default Value">
+            <UsageLimitSelect label="Value type" value={ulValueType} onChange={setUlValueType}
+              options={VALUE_TYPES.map(value => ({ value, label: value }))} />
+            {ulValueType === 'BOOLEAN' ? (
+              <UsageLimitSelect label="Default value" value={ulDefault} onChange={setUlDefault}
+                options={[{ value: 'true', label: 'True' }, { value: 'false', label: 'False' }]} />
+            ) : (
+              <Field label="Default Value">
               <input type={ulValueType === 'NUMERIC' ? 'number' : 'text'} value={ulDefault} onChange={(e) => setUlDefault(e.target.value)} className={INPUT_CLS} />
-            </Field>
+              </Field>
+            )}
             <Field label="Unit"><input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. GB, pet, visit" className={INPUT_CLS} /></Field>
-            <Field label="Limit Type">
-              <SphereSelect value={ulType} onValueChange={choice => setUlType(choice as typeof ulType)} className={INPUT_CLS}>
-                {USAGE_LIMIT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-              </SphereSelect>
-            </Field>
+            <UsageLimitScheduleFields state={schedule} showErrors={submitted} />
             <Field label="Linked Features">
               <FeatureMultiSelect
                 availableFeatures={featureKeys}

@@ -1,3 +1,4 @@
+import { PricingDataError } from '../utils/pricing-publish-validation';
 import fs from 'fs';
 import container from '../config/container';
 import PricingService from '../services/PricingService';
@@ -6,6 +7,7 @@ import { PricingIndexQueryParams, SortByType } from '../types/services/PricingSe
 import { handleError } from '../utils/users/helpers';
 import { memberAudience } from '../services/OrganizationMemberViewService';
 import { parseBooleanField } from '../utils/boolean-field';
+import { parsePricingOptimization } from './validation/PricingOptimization';
 import {
   isIfMatchRequired,
   parseIfMatch,
@@ -24,6 +26,7 @@ class PricingController {
     this.indexByAuthenticatedUser = this.indexByAuthenticatedUser.bind(this);
     this.show = this.show.bind(this);
     this.getConfigurationSpace = this.getConfigurationSpace.bind(this);
+    this.getOptimalSubscription = this.getOptimalSubscription.bind(this);
     this.create = this.create.bind(this);
     this.createVersion = this.createVersion.bind(this);
     this.fork = this.fork.bind(this);
@@ -120,6 +123,21 @@ class PricingController {
       });
     } catch (err: any) {
       const {status, message} = handleError(err);
+      res.status(status).send({ error: message });
+    }
+  }
+
+  async getOptimalSubscription(req: any, res: any) {
+    try {
+      const { organizationId, pricingSlug, pricingVersion } = req.params;
+      const { filters, objective } = parsePricingOptimization(req.body);
+      const result = await this.pricingService.getOptimalSubscription(
+        organizationId, pricingSlug, pricingVersion, req.user, filters, objective
+      );
+      res.set('Cache-Control', 'no-store');
+      res.json(result);
+    } catch (err: any) {
+      const { status, message } = handleError(err);
       res.status(status).send({ error: message });
     }
   }
@@ -342,6 +360,10 @@ class PricingController {
   }
 
   private sendError(res: any, err: unknown) {
+    if (err instanceof PricingDataError) {
+      res.status(422).send({ error: err.message, pricingIssues: err.issues });
+      return;
+    }
     if (err instanceof PreconditionFailedError && err.currentEtag) {
       res.set('ETag', err.currentEtag);
     }

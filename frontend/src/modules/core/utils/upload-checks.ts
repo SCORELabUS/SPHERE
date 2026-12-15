@@ -45,6 +45,8 @@ export interface Check extends CheckDefinition {
   items?: CheckItem[];
 }
 
+export const ENFORCEABILITY_CHECK: CheckDefinition = { id: 'enforceability', label: 'Enforceability', group: 'file' };
+
 export const READ_FILE_CHECK: CheckDefinition = { id: 'read', label: 'Read the file', group: 'file' };
 
 /** The parts of a Pricing2Yaml file, in the order pricing4ts reads them. */
@@ -63,6 +65,7 @@ export const PRICING_SPHERE_CHECKS: CheckDefinition[] = [
   { id: 'upload', label: 'Upload to SPHERE', group: 'sphere' },
   { id: 'permission', label: 'Permission to publish', group: 'sphere' },
   { id: 'version', label: 'Version not published yet', group: 'sphere' },
+  { id: 'data', label: 'Pricing data consistency', group: 'sphere' },
   { id: 'saved', label: 'Saved in SPHERE', group: 'sphere' },
 ];
 
@@ -248,11 +251,14 @@ export function checkZipFile(file: { name: string; size: number }): CheckResult 
 export interface UploadFailure {
   status?: number;
   message: string;
+  pricingIssues?: { path: string; message: string }[];
 }
 
 export function uploadFailureOf(error: unknown): UploadFailure {
-  const status = (error as { status?: unknown } | null)?.status;
-  return { status: typeof status === 'number' ? status : undefined, message: errorMessage(error) };
+  const failure = error as { status?: unknown; pricingIssues?: unknown } | null;
+  const status = failure?.status;
+  const pricingIssues = Array.isArray(failure?.pricingIssues) ? failure.pricingIssues : undefined;
+  return { status: typeof status === 'number' ? status : undefined, message: errorMessage(error), ...(pricingIssues && { pricingIssues }) };
 }
 
 /** SPHERE's errors start with their kind ("CONFLICT: …"), which the status already tells. */
@@ -286,6 +292,12 @@ function sphereResults(order: string[], failure: UploadFailure | null, failedId:
 
 /** SPHERE's checks of a pricing upload, read from its answer (`null` when it was accepted). */
 export function pricingSphereResults(failure: UploadFailure | null): CheckResult[] {
+  if (failure?.status === 422 && failure.pricingIssues?.length) {
+    const items = failure.pricingIssues.map(issue => ({ name: issue.path, message: issue.message }));
+    return PRICING_SPHERE_CHECKS.map(({ id }) => id === 'data'
+      ? { id, status: 'failed', message: 'Correct the pricing data and publish again.', items }
+      : { id, status: id === 'saved' ? 'skipped' : 'passed' });
+  }
   return sphereResults(
     PRICING_SPHERE_CHECKS.map(check => check.id),
     failure,

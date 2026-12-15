@@ -32,6 +32,7 @@ import {
 import { LeanUser } from '../types/models/User';
 import { formatPricingEtag, PreconditionFailedError, PricingPrecondition, PricingRevisionContext } from '../utils/pricing-etag';
 import { COMPRESSED_SUFFIX, PricingFileTooLargeError, readPricingText, writeUploadedPricingFile } from '../utils/pricing-files';
+import { PricingDataError } from '../utils/pricing-publish-validation';
 import { applyResolutions, MergeOutcome, MergeOutput, mergePricingDocs } from '../utils/pricing-merge';
 import { withPricingRevisionLock } from '../utils/pricing-revision-lock';
 import { suggestMergeLabel } from '../utils/pull-request-label';
@@ -349,6 +350,9 @@ const changedDuringMerge = () =>
  */
 function publishRefusal(error: unknown): PullRequestError {
   if (error instanceof PreconditionFailedError) return changedDuringMerge();
+  if (error instanceof PricingDataError) {
+    return new PullRequestError(422, 'INVALID_PRICING', error.message, { pricingIssues: error.issues });
+  }
   const message = String((error as Error)?.message ?? error);
   if (message.startsWith('CONFLICT:')) return new PullRequestError(409, 'VERSION_TAKEN', message.slice('CONFLICT:'.length).trim());
   if (message.startsWith('PERMISSION ERROR')) {

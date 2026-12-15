@@ -9,8 +9,8 @@ import {
   SortableContext, horizontalListSortingStrategy, verticalListSortingStrategy, arrayMove,
 } from '@dnd-kit/sortable';
 import {
-  parseDraftFromYaml, toggleFeatureValue, setCellValue, updatePlanProps, updateRenderMode, updateField,
-  addPlan, removePlan, removeUsageLimit, ensureSyntaxVersion31,
+  toggleFeatureValue, setCellValue, updatePlanProps, updateRenderMode, updateField,
+  addPlan, removePlan, removeUsageLimit,
   addAddOn, removeAddOn, renameAddOn, updateAddOnProps, toggleAddOnAvailableFor,
   getFeatureGroups, orderFeaturesByGroup, addFeatureGroup, renameFeatureGroup, removeFeatureGroup, moveFeatureToGroup,
 } from '../../services/pricing2yaml';
@@ -31,20 +31,20 @@ import { CURRENCIES, GROUP_DROP_PREFIX, LABEL_WIDTH, TRAILING_WIDTH } from './ut
 import { getNextName } from './utils/names';
 
 interface VisualPricingEditorProps {
-  yaml: string;
+  loadedDraft: PricingDraft;
   isDirty: boolean;
   onDraftChange: (draft: PricingDraft) => void;
   onSave: () => void;
 }
 
-export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSave }: VisualPricingEditorProps) {
-  const [draft, setDraft] = useState<PricingDraft>(() => parseDraftFromYaml(ensureSyntaxVersion31(yaml)));
+export default function VisualPricingEditor({ loadedDraft, isDirty, onDraftChange, onSave }: VisualPricingEditorProps) {
+  const [draft, setDraft] = useState(loadedDraft);
   const [hoveredCol, setHoveredCol] = useState<number | null>(null);
   const [editingPlan, setEditingPlan] = useState<string | null>(null);
   const [editingFeature, setEditingFeature] = useState<string | null>(null);
   const [editingAddOn, setEditingAddOn] = useState<string | null>(null);
   const [creatingRowKey, setCreatingRowKey] = useState<string | null>(null);
-  const [creatingUsageLimit, setCreatingUsageLimit] = useState(false);
+  const [usageLimitInsertAt, setUsageLimitInsertAt] = useState<number | null>(null);
 
   const [planOrder, setPlanOrder] = useState<string[] | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -57,6 +57,8 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
     useSensor(PointerSensor, { activationConstraint: { distance: 3 } }),
     useSensor(KeyboardSensor),
   );
+
+  useEffect(() => setDraft(loadedDraft), [loadedDraft]);
 
   /* ── Derived data ── */
   const planKeys = useMemo(() => {
@@ -218,25 +220,6 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
     setCreatingRowKey(name);
   }, [draft, featureKeys, applyMutation]);
 
-  const handleAddUsageLimitInline = useCallback((afterIndex?: number) => {
-    const name = getNextName('usageLimit', Object.keys(draft.usageLimits ?? {}));
-    const mutated = structuredClone(draft);
-    if (!mutated.usageLimits) mutated.usageLimits = {};
-    const newUl: Record<string, DraftUsageLimit> = {};
-    const keys = Object.keys(mutated.usageLimits);
-    const insertAt = afterIndex !== undefined ? afterIndex + 1 : keys.length;
-    for (let i = 0; i <= keys.length; i++) {
-      if (i === insertAt) newUl[name] = { description: '', valueType: 'NUMERIC', defaultValue: 0, unit: 'unit', type: 'RENEWABLE', linkedFeatures: [] };
-      if (i < keys.length) newUl[keys[i]] = mutated.usageLimits[keys[i]];
-    }
-    mutated.usageLimits = newUl;
-    for (const plan of Object.values(mutated.plans)) {
-      if (plan.usageLimits !== null && plan.usageLimits !== undefined) plan.usageLimits[name] = { value: 0 };
-    }
-    applyMutation(mutated);
-    setCreatingRowKey(name);
-  }, [draft, applyMutation]);
-
   const handleCreatingConfirm = useCallback((newKey: string) => {
     if (!creatingRowKey) return;
     if (newKey !== creatingRowKey && !draft.features[newKey] && !(draft.usageLimits ?? {})[newKey]) {
@@ -300,7 +283,7 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
       mutated.usageLimits[key] = {
         description: f.description, valueType: f.valueType === 'BOOLEAN' ? 'NUMERIC' : f.valueType as 'NUMERIC' | 'TEXT',
         defaultValue: f.valueType === 'BOOLEAN' ? 0 : (f.defaultValue as string | number),
-        unit: 'unit', type: 'RENEWABLE', linkedFeatures: [key],
+        unit: 'unit', type: 'RENEWABLE', period: { value: 1, unit: 'MONTH' }, linkedFeatures: [key],
       };
       delete mutated.features[key];
       for (const plan of Object.values(mutated.plans)) {
@@ -345,7 +328,24 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
       }
       mutated = moveFeatureToGroup(mutated, finalKey, tag);
     } else if (mutated.usageLimits?.[key]) {
-      Object.assign(mutated.usageLimits[key], updates);
+      const { name: newName, ...properties } = updates;
+      Object.assign(mutated.usageLimits[key], properties);
+      if (typeof newName === 'string' && newName && newName !== key && !mutated.usageLimits[newName]) {
+        mutated.usageLimits = Object.fromEntries(Object.entries(mutated.usageLimits)
+          .map(([name, value]) => [name === key ? newName : name, value]));
+        for (const entry of [...Object.values(mutated.plans), ...Object.values(mutated.addOns ?? {})]) {
+          if (entry.usageLimits?.[key]) {
+            entry.usageLimits[newName] = entry.usageLimits[key];
+            delete entry.usageLimits[key];
+          }
+        }
+        for (const addOn of Object.values(mutated.addOns ?? {})) {
+          if (addOn.usageLimitsExtensions?.[key]) {
+            addOn.usageLimitsExtensions[newName] = addOn.usageLimitsExtensions[key];
+            delete addOn.usageLimitsExtensions[key];
+          }
+        }
+      }
     }
     applyMutation(mutated);
   }, [draft, applyMutation]);
@@ -589,7 +589,7 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
                 <div className="flex shrink-0 items-center border-b border-t border-slate-200 bg-slate-50 px-4 py-2 dark:border-slate-700 dark:bg-slate-800">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Usage Limits</span>
                 </div>
-                <AddRowTrigger label="Add usage limit" onAdd={() => handleAddUsageLimitInline(-1)} />
+                <AddRowTrigger label="Add usage limit" onAdd={() => setUsageLimitInsertAt(0)} />
                 <SortableContext items={usageLimitKeys} strategy={verticalListSortingStrategy}>
                   {usageLimitKeys.map((usageKey, uIdx) => {
                     const usage = usageLimitMap[usageKey];
@@ -602,7 +602,7 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
                           onRename={(ok, nk) => handleRename('usageLimit', ok, nk)}
                           onSetCellValue={handleSetCellValue}
                           isCreating={creatingRowKey === usageKey} onCreatingConfirm={handleCreatingConfirm} onCreatingCancel={handleCreatingCancel} />
-                        <AddRowTrigger label="Add usage limit" onAdd={() => handleAddUsageLimitInline(uIdx)} />
+                        <AddRowTrigger label="Add usage limit" onAdd={() => setUsageLimitInsertAt(uIdx + 1)} />
                       </Fragment>
                     );
                   })}
@@ -680,15 +680,23 @@ export default function VisualPricingEditor({ yaml, isDirty, onDraftChange, onSa
             featureGroups={featureGroups}
             onClose={() => setEditingFeature(null)} onSave={handleSaveEntity} onConvert={handleConvertEntity} />
         )}
-        {creatingUsageLimit && (
-          <UsageLimitSidePanel featureKeys={featureKeys} onClose={() => setCreatingUsageLimit(false)}
-            onSave={(data) => {
+        {usageLimitInsertAt !== null && (
+          <UsageLimitSidePanel featureKeys={featureKeys} usageLimitKeys={usageLimitKeys} onClose={() => setUsageLimitInsertAt(null)}
+            onSave={data => {
               const mutated = structuredClone(draft);
-              if (!mutated.usageLimits) mutated.usageLimits = {};
-              mutated.usageLimits[data.name] = { description: '', valueType: 'NUMERIC', defaultValue: data.defaultValue, unit: data.unit, type: data.type, linkedFeatures: [data.linkedFeature] };
-              for (const plan of Object.values(mutated.plans)) { if (plan.usageLimits !== null && plan.usageLimits !== undefined) plan.usageLimits[data.name] = { value: data.defaultValue }; }
+              const limits = Object.entries(mutated.usageLimits ?? {});
+              limits.splice(usageLimitInsertAt, 0, [data.name, {
+                description: '', valueType: 'NUMERIC', defaultValue: data.defaultValue, unit: data.unit,
+                type: data.type, period: data.period, trackable: data.trackable,
+                linkedFeatures: data.linkedFeature ? [data.linkedFeature] : [],
+              }]);
+              mutated.usageLimits = Object.fromEntries(limits);
+              for (const plan of Object.values(mutated.plans)) {
+                if (plan.usageLimits) plan.usageLimits[data.name] = { value: data.defaultValue };
+              }
               applyMutation(mutated);
-              setCreatingUsageLimit(false);
+              setUsageLimitOrder(Object.keys(mutated.usageLimits));
+              setUsageLimitInsertAt(null);
             }} />
         )}
         {editingAddOn && (draft.addOns ?? {})[editingAddOn] && (

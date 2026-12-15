@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { FiAlertTriangle, FiCheck, FiMinus, FiX } from 'react-icons/fi';
+import { FiAlertTriangle, FiCheck, FiChevronRight, FiMinus, FiX } from 'react-icons/fi';
 import type { UploadChecklist } from '../../hooks/useUploadChecklist';
 import type { Check, CheckGroup, CheckStatus } from '../../utils/upload-checks';
 import type { ChecklistPhase } from '../../utils/upload-checklist-run';
@@ -87,6 +87,27 @@ function CheckMessage({ check }: { check: Check }) {
       : 'border-tp-severity-warning-border bg-tp-severity-warning-bg';
   // A YAML error points at the line with a snippet that only lines up in monospace.
   const snippet = !!check.message && check.message.includes('\n');
+  const items = check.items ?? [];
+  const compact = items.length > 4 || items.some(item => (item.message?.length ?? 0) > 240);
+  const itemKind = check.id === 'pricings' ? 'file' : 'issue';
+  const itemCount = `${items.length} ${itemKind}${items.length === 1 ? '' : 's'}`;
+  const list = items.length > 0 && (
+    <ul className="space-y-1">
+      {items.map(item => (
+        <li key={item.name} className="break-words">
+          <span className="font-mono text-[11px] font-medium">{item.name}</span>
+          {item.message &&
+            (item.message.includes('\n') ? (
+              <span className="mt-0.5 block whitespace-pre-wrap font-mono text-[11px] leading-[1.45] text-tp-slate">
+                {item.message}
+              </span>
+            ) : (
+              <span className="text-tp-slate">: {item.message}</span>
+            ))}
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <div className={`mt-1.5 rounded-md border px-3 py-2 text-xs leading-5 text-tp-ink ${tone}`}>
       {check.message && (
@@ -94,23 +115,16 @@ function CheckMessage({ check }: { check: Check }) {
           {check.message}
         </p>
       )}
-      {!!check.items?.length && (
-        <ul className={`${check.message ? 'mt-1.5' : ''} space-y-1`}>
-          {check.items.map(item => (
-            <li key={item.name} className="break-words">
-              <span className="font-mono text-[11px] font-medium">{item.name}</span>
-              {item.message &&
-                (item.message.includes('\n') ? (
-                  <span className="mt-0.5 block whitespace-pre-wrap font-mono text-[11px] leading-[1.45] text-tp-slate">
-                    {item.message}
-                  </span>
-                ) : (
-                  <span className="text-tp-slate">: {item.message}</span>
-                ))}
-            </li>
-          ))}
-        </ul>
-      )}
+      {compact ? (
+        <details className={`group ${check.message ? 'mt-1' : ''}`}>
+          <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tp-primary [&::-webkit-details-marker]:hidden">
+            <FiChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" />
+            <span>Details</span>
+            <span className="ml-auto text-tp-slate">{itemCount}</span>
+          </summary>
+          <div className="mt-1 border-t border-tp-hairline pt-2">{list}</div>
+        </details>
+      ) : list && <div className={check.message ? 'mt-1.5' : undefined}>{list}</div>}
     </div>
   );
 }
@@ -119,7 +133,7 @@ function CheckRow({ check }: { check: Check }) {
   const quiet = check.status === 'pending' || check.status === 'skipped';
   const aside = check.status === 'passed' ? check.detail : check.status === 'pending' ? undefined : STATUS_TEXT[check.status];
   return (
-    <li className="flex gap-3 py-1.5" data-check={check.id} data-status={check.status}>
+    <li className="flex gap-3 py-1.5" data-check={check.id} data-status={check.status} tabIndex={check.status === 'failed' ? -1 : undefined}>
       <span className="pt-px">
         <StatusIcon status={check.status} />
       </span>
@@ -178,6 +192,13 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isOpen, close]);
+
+  useEffect(() => {
+    if (state?.phase !== 'failed') return;
+    const failed = dialogRef.current?.querySelector<HTMLElement>('[data-status="failed"]');
+    failed?.scrollIntoView({ block: 'start' });
+    failed?.focus({ preventScroll: true });
+  }, [state?.phase]);
 
   if (!state) return null;
 

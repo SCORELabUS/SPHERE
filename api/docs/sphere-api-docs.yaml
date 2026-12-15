@@ -4499,7 +4499,7 @@ paths:
         '412':
           $ref: '#/components/responses/PricingPreconditionFailed'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/PricingUploadInvalid'
         default:
           description: Unexpected error
           content:
@@ -4803,7 +4803,7 @@ paths:
         '412':
           $ref: '#/components/responses/PricingPreconditionFailed'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/PricingUploadInvalid'
         default:
           description: Unexpected error
           content:
@@ -5044,6 +5044,100 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /pricing-optima/{organizationId}/{pricingSlug}/{pricingVersion}:
+    post:
+      summary: Optimize a subscription for a pricing version.
+      description: |
+        Uses Pricing4TS to choose a valid subscription of minimum or maximum cost.
+        Scalable add-ons can contribute multiple units. The caller must be able
+        to read the requested version and its organization and collection.
+        An API key must be scoped to the organization.
+      operationId: getOptimalSubscription
+      tags: [Pricings]
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/PricingSlug'
+        - $ref: '#/components/parameters/PricingVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                objective:
+                  type: string
+                  enum: [minimize, maximize]
+                  default: minimize
+                filters:
+                  type: object
+                  properties:
+                    features:
+                      type: array
+                      items: { type: string }
+                    usageLimits:
+                      description: Minimum required value of each named usage limit.
+                      oneOf:
+                        - type: object
+                          additionalProperties: { type: number, minimum: 0 }
+                        - type: array
+                          items:
+                            type: object
+                            additionalProperties: { type: number, minimum: 0 }
+                    minPrice: { type: number, minimum: 0 }
+                    maxPrice: { type: number, minimum: 0 }
+                    maxSubscriptionSize:
+                      type: integer
+                      minimum: 1
+                      description: Counts the plan and every purchased add-on unit.
+            example:
+              objective: minimize
+              filters:
+                usageLimits: { seats: 12 }
+      responses:
+        '200':
+          description: Optimal subscription.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscription, cost]
+                properties:
+                  subscription:
+                    type: object
+                    required: [addOns, addOnQuantities, features, usageLimits]
+                    properties:
+                      plan: { type: string }
+                      addOns:
+                        type: array
+                        items: { type: string }
+                      addOnQuantities:
+                        type: object
+                        additionalProperties: { type: integer, minimum: 1 }
+                      features:
+                        type: array
+                        items: { type: string }
+                      usageLimits:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: { type: number }
+                  cost:
+                    type: number
+                    nullable: true
+                    description: Total in the pricing currency. Null if a selected item has a non-numeric price.
+        '401':
+          description: Authentication required.
+        '403':
+          description: API key lacks the required organization scope.
+        '404':
+          description: Organization or readable pricing version unavailable.
+        '422':
+          description: Invalid criteria, no feasible subscription, or no finite maximum.
 
   /pricing-graphs/{organizationId}/{pricingSlug}:
     parameters:
@@ -11846,6 +11940,30 @@ components:
                 items:
                   $ref: '#/components/schemas/PublicPricingCollection'
 
+    PricingUploadInvalid:
+      description: Invalid upload. When pricing data is inconsistent the version is refused before it is saved, and pricingIssues identifies the fields to correct.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              errors:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+              pricingIssues:
+                type: array
+                items:
+                  type: object
+                  required: [path, message]
+                  properties:
+                    path:
+                      type: string
+                    message:
+                      type: string
     PricingPreconditionFailed:
       description: |
         `If-Match` did not name the pricing's current revision: someone changed it since it was

@@ -10,11 +10,11 @@ export function SidePanel({ title, onClose, children, footer }: {
         className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm" onClick={onClose} />
       <motion.div initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
         transition={{ type: 'spring', stiffness: 400, damping: 35 }}
-        className="fixed right-0 top-0 z-50 flex h-full w-[360px] flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="fixed right-0 top-0 z-50 flex h-full w-full max-w-[392px] flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-700">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
-          <button type="button" onClick={onClose}
+          <button type="button" aria-label="Close panel" onClick={onClose}
             className="cursor-pointer rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
           ><FaXmark className="h-4 w-4" /></button>
         </div>
@@ -25,10 +25,10 @@ export function SidePanel({ title, onClose, children, footer }: {
   );
 }
 
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</label>
+      <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</label>
       {children}
     </div>
   );

@@ -15,11 +15,14 @@ import {
   requirePricingFile,
   writePricingText,
 } from '../utils/pricing-files';
-import { parsePricingKeepingCustom, retrievePricingKeepingCustom } from '../utils/pricing-custom';
+import { parsePricingKeepingCustom } from '../utils/pricing-custom';
+import { PricingDataError, readPricingForPublish } from '../utils/pricing-publish-validation';
 import { stampCreatedAt } from '../utils/created-at';
 import { permanentYamlPath } from '../utils/permanent-links';
 import {
   PricingService as PricingAnalytics,
+  type OptimizationFilters,
+  type OptimizationObjective,
   retrievePricingFromText,
 } from 'pricing4ts/server';
 import { PricingIndexQueryParams } from '../types/services/PricingService';
@@ -576,7 +579,7 @@ class PricingService {
     pricingSlug: string,
     pricingVersion: string,
     reqUser?: LeanUser,
-    queryParams?: { collectionSlug?: string; limit?: string; offset?: string }
+    queryParams?: { collectionSlug?: string; collection?: string; collectionId?: string; limit?: string; offset?: string }
   ) {
     await assertOrganizationReadable(organizationId, reqUser);
     // Validations
@@ -593,30 +596,7 @@ class PricingService {
       offset: queryParams?.offset ? parseInt(queryParams.offset) : undefined,
     };
 
-    const { collection: collectionFilter, collectionId: collectionIdFilter } = (queryParams ?? {}) as {
-      collection?: string;
-      collectionId?: string;
-    };
-    const retrievedPricing = await this.pricingRepository.findOne(
-      pricingSlug,
-      organizationId,
-      {
-        version: pricingVersion,
-        includePrivate: true,
-      }
-    );
-    const canSeeVersion = retrievedPricing && await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing) && (
-      !retrievedPricing.versions[0]?.private ||
-      await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)
-    ) && this._matchesCollectionFilter(
-      retrievedPricing,
-      await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing),
-      collectionFilter,
-      collectionIdFilter
-    );
-    if (!retrievedPricing || !canSeeVersion) {
-      throw new Error('NOT FOUND: Pricing not found');
-    }
+    const version = await this._findReadableVersion(organizationId, pricingSlug, pricingVersion, reqUser, queryParams);
 
     if (!process.env.SERVER_STATICS_FOLDER) {
       throw new Error('SERVER_STATICS_FOLDER env not set');
@@ -633,7 +613,7 @@ class PricingService {
     } else {
       // Configuration space calculation, parsed from the stored text: the
       // path reader would rewrite a stored file in an older syntax.
-      const pricingInfo: Pricing = parsePricingKeepingCustom(await readPricingText(retrievedPricing.versions[0].yaml));
+      const pricingInfo: Pricing = parsePricingKeepingCustom(await readPricingText(version.yaml));
       const pricingAnalytics = new PricingAnalytics(pricingInfo);
       configurationSpace = await pricingAnalytics.getConfigurationSpace();
       await this.cacheService.set(key, configurationSpace, 60 * 60 * 24);
@@ -649,6 +629,54 @@ class PricingService {
       configurationSpace.slice(startPaginationIndex, endPaginationIndex),
       configurationSpace.length,
     ];
+  }
+
+  async getOptimalSubscription(
+    organizationId: string,
+    pricingSlug: string,
+    pricingVersion: string,
+    reqUser: LeanUser,
+    filters: OptimizationFilters,
+    objective: OptimizationObjective
+  ) {
+    await assertOrganizationReadable(organizationId, reqUser);
+    if (!(await this.permissionService.actingAccess(reqUser, organizationId)).reachable) {
+      throw new Error('PERMISSION ERROR: API key does not have access to this organization');
+    }
+    const version = await this._findReadableVersion(organizationId, pricingSlug, pricingVersion, reqUser);
+    const pricing = parsePricingKeepingCustom(await readPricingText(version.yaml));
+    try {
+      return await new PricingAnalytics(pricing).getOptimalSubscription(filters, objective);
+    } catch (err) {
+      if (err instanceof Error && /^(?:No solution found|The maximum subscription cost is unbounded|Set maxPrice or maxSubscriptionSize)/.test(err.message)) {
+        throw new Error(`INVALID DATA: ${err.message}`);
+      }
+      // Solver diagnostics can include internal paths and pricing inputs.
+      throw new Error('Could not optimize this pricing version', { cause: err });
+    }
+  }
+
+  private async _findReadableVersion(
+    organizationId: string,
+    pricingSlug: string,
+    pricingVersion: string,
+    reqUser?: LeanUser,
+    queryParams?: { collection?: string; collectionId?: string }
+  ) {
+    const retrievedPricing = await this.pricingRepository.findOne(pricingSlug, organizationId, {
+      version: pricingVersion,
+      includePrivate: true,
+    });
+    const version = retrievedPricing?.versions[0];
+    if (!retrievedPricing || !version) throw new Error('NOT FOUND: Pricing not found');
+
+    const collectionVisible = await this._canSeeCollectionOf(reqUser, organizationId, retrievedPricing);
+    if (!collectionVisible ||
+        !this._matchesCollectionFilter(retrievedPricing, collectionVisible, queryParams?.collection, queryParams?.collectionId) ||
+        (version.private && !(await this._canSeePrivateVersions(reqUser, organizationId, pricingSlug, retrievedPricing.collection?.slug)))) {
+      throw new Error('NOT FOUND: Pricing not found');
+    }
+    return version;
   }
 
   async create(
@@ -874,13 +902,12 @@ class PricingService {
       );
 
       const filePath = typeof pricingFile === 'string' ? pricingFile : pricingFile.path;
-      // A fork's copy and a merged pull request are published as written, in their own syntax:
-      // read by path, pricing4ts would rewrite a file in an older one, and not always faithfully.
-      // Anything else is read like retrievePricingFromPath, without losing `custom` when an
-      // older syntax is rewritten.
-      uploadedPricing = forkedFrom || mergedFrom
-        ? retrievePricingFromText(fs.readFileSync(filePath, 'utf8'))
-        : retrievePricingKeepingCustom(filePath);
+      // Preserve the source syntax of forks and the reviewed bytes of merged proposals.
+      // Existing versions may be forked even if they predate the publishing checks.
+      const upload = forkedFrom
+        ? { pricing: retrievePricingFromText(fs.readFileSync(filePath, 'utf8')), issues: [] }
+        : readPricingForPublish(filePath, { preserveSyntax: Boolean(mergedFrom) });
+      uploadedPricing = upload.pricing;
 
       // A fork already knows which pricing (if any) it should attach a new version to,
       // resolved by origin rather than by name/slug: skip the usual name-based lookup.
@@ -959,6 +986,8 @@ class PricingService {
       if (!collectionId && previousPricing && previousPricing.versions[0]._collectionId) {
         collectionId = previousPricing.versions[0]._collectionId.toString();
       }
+
+      if (upload.issues.length > 0) throw new PricingDataError(upload.issues);
 
       // The release instant lives both in the database and in the YAML. When the
       // caller dictates it (a new version's release time, a fork's creation time),
@@ -1091,7 +1120,7 @@ class PricingService {
         return pricing;
       });
     } catch (err) {
-      if (err instanceof PreconditionFailedError) throw err;
+      if (err instanceof PreconditionFailedError || err instanceof PricingDataError) throw err;
       const error = err as Error & { code?: number };
       if (error.code === 11000 || error.message.includes('E11000')) {
         const pricingName = name || uploadedPricing?.saasName || 'Pricing';

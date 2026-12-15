@@ -29,7 +29,10 @@ async function readUploadAnswer(response: Response) {
     throw Object.assign(error, { status: response.status });
   });
   if (!response.ok) {
-    throw Object.assign(new Error(parsedResponse.error), { status: response.status });
+    throw Object.assign(new Error(parsedResponse.error), {
+      status: response.status,
+      pricingIssues: parsedResponse.pricingIssues,
+    });
   }
   return parsedResponse;
 }
@@ -109,19 +112,20 @@ export function usePricingsApi() {
       });
   }, []);
 
-  const getPricingBySlug = useCallback(async (slug: string, organizationId: string, collectionSlug: string | null) => {
+  const getPricingBySlug = useCallback(async (slug: string, organizationId: string, collectionSlug: string | null, signal?: AbortSignal) => {
     const withCollection = !!collectionSlug && collectionSlug !== 'undefined';
     const url = `${PRICINGS_BASE_PATH}/${organizationId}/${slug}`;
     return fetch(withCollection ? `${url}?collection=${collectionSlug}` : url, {
       method: 'GET',
       headers: basicHeaders,
+      signal,
     })
       // A link may name a private collection the visitor cannot see: the API
       // then answers 404 for it, while the pricing's public versions are still
       // there without the collection.
       .then(async response => {
         if (!withCollection || response.status !== 404) return response;
-        const fallback = await fetch(url, { method: 'GET', headers: basicHeaders });
+        const fallback = await fetch(url, { method: 'GET', headers: basicHeaders, signal });
         if (fallback.ok) {
           const body = await fallback.clone().json();
           // A hidden collection is stripped from the response. A visible, different
@@ -140,6 +144,7 @@ export function usePricingsApi() {
         }
       })
       .catch(async error => {
+        if (!(error instanceof Response)) throw error;
         const body = await (error as Response).json().catch(() => ({}));
         return Promise.reject({message: body.error});
       });

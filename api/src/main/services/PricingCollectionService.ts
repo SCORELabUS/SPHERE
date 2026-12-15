@@ -10,7 +10,7 @@ import { RetrievedCollection } from '../types/database/PricingCollection';
 import { CollectionIndexQueryParams } from '../types/services/PricingCollection';
 import { decompressZip } from '../utils/zip-manager';
 import { PricingService as PricingAnalytics } from 'pricing4ts/server';
-import { retrievePricingKeepingCustom } from '../utils/pricing-custom';
+import { PricingDataError, readPricingForPublish } from '../utils/pricing-publish-validation';
 import { finalizePricingFile } from '../utils/pricing-files';
 import fs from 'fs';
 import path from 'path';
@@ -362,7 +362,8 @@ class PricingCollectionService {
       const pricingsWithErrors = [];
       for (const pricing of extractedFiles) {
         try {
-          const uploadedPricing = retrievePricingKeepingCustom(pricing);
+          const { pricing: uploadedPricing, issues } = readPricingForPublish(pricing);
+          if (issues.length > 0) throw new PricingDataError(issues);
           const pricingAnalytics = new PricingAnalytics(uploadedPricing);
 
           const normalizedPath = pricing.replace(/\\/g, '/');

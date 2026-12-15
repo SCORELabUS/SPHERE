@@ -41,12 +41,14 @@ const initializeServer = async (): Promise<{
 }> => {
   const app: Application = await initializeApp();
   const port = process.env.SERVER_PORT || 3000;
+  const host = process.env.SERVER_BIND_ADDRESS;
   // Using a promise to ensure the server is started before returning it
   const server: Server = await new Promise((resolve, reject) => {
-    const server = app.listen(port, (err?: Error) => {
+    const onListen = (err?: Error) => {
       if (err) return reject(err);
       resolve(server);
-    });
+    };
+    const server = host ? app.listen(Number(port), host, onListen) : app.listen(port, onListen);
   });
 
   const addressInfo: AddressInfo = server.address() as AddressInfo;

@@ -130,9 +130,9 @@ addOns:
     price: 2.95
     unit: pet/month
     subscriptionConstraints:
-      min: 1
-      max: 20
-      step: 1
+      minQuantity: 1
+      maxQuantity: 20
+      quantityStep: 1
     usageLimitsExtensions:
       maxPets:
         value: 1
