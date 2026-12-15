@@ -57,6 +57,7 @@ export function addService(
     pricingIds: [],
     attributes: {},
     interfaces: [],
+    consumptionTerms: [],
     links: [],
   };
   const at = afterId ? nodes.findIndex(n => n.id === afterId) : -1;

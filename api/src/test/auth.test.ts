@@ -47,6 +47,9 @@ type AuthContext = {
 
 const isAuthError = (status: number) => status === 401 || status === 403;
 
+/** Public service reads: published for visitors, beta-gated for signed-in callers. */
+const BETA_PUBLIC_ENDPOINTS = new Set(['/orgs/*/services', '/orgs/*/services/documents/*']);
+
 const buildRequestPath = (pattern: string, ctx: AuthContext) => {
   switch (pattern) {
     case '/users/login':
@@ -77,6 +80,10 @@ const buildRequestPath = (pattern: string, ctx: AuthContext) => {
       return `${BASE_PATH}/orgs/${ctx.ownerOrg.id}/members/${ctx.memberUserId}`;
     case '/orgs/*/invitations/**':
       return `${BASE_PATH}/orgs/${ctx.ownerOrg.id}/invitations/${ctx.invitationId}`;
+    case '/orgs/*/services':
+      return `${BASE_PATH}/orgs/${ctx.ownerOrg.id}/services`;
+    case '/orgs/*/services/documents/*':
+      return `${BASE_PATH}/orgs/${ctx.ownerOrg.id}/services/documents/${ctx.ownerUser.id}`;
     case '/orgs/*/permissions':
       return `${BASE_PATH}/orgs/${ctx.ownerOrg.id}/permissions`;
     case '/orgs/*/permissions/**':
@@ -345,9 +352,9 @@ describe('Auth Middleware - Integration Tests', () => {
                 : undefined;
 
           const response = await requestWithAuth(app, method, path, undefined, body);
-          if (endpoint.path === '/orgs/*/services') {
+          if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
             expect(response.status).toBe(403);
-            expect(response.body.error).toBe('PERMISSION ERROR: Beta features are not enabled for this user');
+            expect(response.body.error).toBe('PERMISSION ERROR: Services are not public');
             continue;
           }
           try {
@@ -367,7 +374,7 @@ describe('Auth Middleware - Integration Tests', () => {
         const response = await requestWithAuth(app, endpoint.methods[0], path, {
           token: adminUser.token,
         });
-        if (endpoint.path === '/orgs/*/services') {
+        if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
           expect(response.status).toBe(403);
           expect(response.body.error).toBe('PERMISSION ERROR: Beta features are not enabled for this user');
           continue;

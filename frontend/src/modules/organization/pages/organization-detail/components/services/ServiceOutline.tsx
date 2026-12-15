@@ -11,8 +11,11 @@ import {
 import Iconify from '../../../../../core/components/iconify';
 import RouterLink from '../../../../../core/components/router-link';
 import type { OrgPricing } from '../../../../api/organizationsApi';
-import type { ServiceNode } from '../../../../api/serviceTreeApi';
+import type { ServiceConsumptionTerm, ServiceNode } from '../../../../api/serviceTreeApi';
+import type { MarkdownFile } from '../../../../../core/utils/markdown-file';
+import ConsumptionTermEditor from './ConsumptionTermEditor';
 import InterfaceEditor from './InterfaceEditor';
+import type { DocumentLoader } from './ServiceConsumptionTerms';
 import LinkEditor from './LinkEditor';
 import { KindPicker, PricingPicker, ServiceDetailsForm } from './ServiceNodePanels';
 import type { LinkedPricing } from './ServiceTreeNode';
@@ -38,6 +41,8 @@ export interface OutlineActions {
   outdent: (id: string) => void;
   remove: (id: string) => void;
   togglePricing: (id: string, pricingId: string) => void;
+  /** Uploads the Markdown file of a consumption term and returns a term for it. */
+  uploadTerm: (file: MarkdownFile) => Promise<ServiceConsumptionTerm>;
 }
 
 interface Props {
@@ -48,12 +53,14 @@ interface Props {
   orgPricings: OrgPricing[] | null;
   orgPricingsError: string | null;
   actions: OutlineActions;
+  /** Reads the Markdown of a consumption term's file, for its preview. */
+  loadDocument: DocumentLoader;
   /** A service whose name should get the focus (one just added or moved), handled once. */
   focusId: string | null;
   onFocused: () => void;
 }
 
-type PanelKind = 'details' | 'interfaces' | 'pricings' | 'links';
+type PanelKind = 'details' | 'interfaces' | 'pricings' | 'terms' | 'links';
 type Panel = { id: string; kind: PanelKind } | null;
 type Drag = { id: string; over: string | null; position: DropPosition } | null;
 const TOP = '__top__';
@@ -234,7 +241,7 @@ function RowMenu({ node, ctx }: { node: ServiceNode; ctx: OutlineContext }) {
   );
 }
 
-/** The panel under a row: its details, interfaces, pricings or links. */
+/** The panel under a row: its details, interfaces, pricings, consumption terms or links. */
 function RowPanel({
   node,
   kind,
@@ -252,7 +259,7 @@ function RowPanel({
   return (
     <div className="my-1 ml-2 mr-1 grid gap-3 sm:ml-14 rounded-xl border border-tp-hairline bg-tp-surface p-3">
       <div className="flex flex-wrap items-center gap-1">
-        {(['details', 'interfaces', 'pricings', 'links'] as const).map(option => (
+        {(['details', 'interfaces', 'pricings', 'terms', 'links'] as const).map(option => (
           <button
             key={option}
             type="button"
@@ -269,7 +276,9 @@ function RowPanel({
                 ? `Interfaces ${node.interfaces.length}`
                 : option === 'pricings'
                   ? `Pricings ${node.pricingIds.length}`
-                  : `Links ${node.links.length}`}
+                  : option === 'terms'
+                    ? `Consumption terms ${node.consumptionTerms.length}`
+                    : `Links ${node.links.length}`}
           </button>
         ))}
         <button
@@ -282,7 +291,16 @@ function RowPanel({
         </button>
       </div>
 
-      {kind === 'links' ? (
+      {kind === 'terms' ? (
+        <ConsumptionTermEditor
+          node={node}
+          onChange={(consumptionTerms, field) =>
+            ctx.actions.update(node.id, { consumptionTerms }, field)
+          }
+          onUpload={ctx.actions.uploadTerm}
+          loadDocument={ctx.loadDocument}
+        />
+      ) : kind === 'links' ? (
         <LinkEditor
           node={node}
           nodes={ctx.nodes}
@@ -504,6 +522,24 @@ function OutlineRow({ node, ctx }: { node: ServiceNode; ctx: OutlineContext }) {
           >
             <Iconify icon="tabler:currency-dollar" width={14} />
             {node.pricingIds.length}
+          </button>
+          <button
+            type="button"
+            onClick={() => togglePanel('terms')}
+            title="Consumption terms: how the service's API is consumed"
+            aria-pressed={panel === 'terms'}
+            className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-tp-hairline-soft ${
+              panel === 'terms'
+                ? 'text-tp-primary'
+                : node.consumptionTerms.some(term => !term.title.trim())
+                  ? 'text-tp-severity-error'
+                  : node.consumptionTerms.length
+                    ? 'text-tp-slate'
+                    : 'text-tp-stone'
+            }`}
+          >
+            <Iconify icon="mdi:file-document-outline" width={14} />
+            {node.consumptionTerms.length}
           </button>
           <button
             type="button"

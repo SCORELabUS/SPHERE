@@ -21,7 +21,7 @@ services:
     networks:
       - testing-network
   choco-analysis-engine:
-    image: ghcr.io/scorelabus/choco-pricing-analysis-engine:1.4.0@sha256:cea5a62ed88c7a7234d23b026e636bb02d8c673a7dcdadf1f75efaee7fb11cf5
+    image: ghcr.io/scorelabus/choco-pricing-analysis-engine:1.4.1@sha256:4340b3547d470fd9d7110a77cb7aefa710a129f857fefc2b2293a7dc0c878232
     container_name: choco-analysis-engine
     ports:
       - "8000:8000"
@@ -37,7 +37,7 @@ services:
     networks:
       - testing-network
   analysis-engine:
-    image: ghcr.io/scorelabus/pricing-analysis-engine:1.4.0@sha256:047dc002d02de13f8ae23e411625055ed7fc24147d4976679d354b18d4226607
+    image: ghcr.io/scorelabus/pricing-analysis-engine:1.4.1@sha256:8ee9329edcc7757d8da1122580168b944727ef573765bc3f9135d1b2886dc468
     container_name: pricing-analysis-engine
     ports:
       - "8002:3000"
@@ -57,7 +57,7 @@ services:
     networks:
       - testing-network
   a-mint:
-    image: ghcr.io/scorelabus/a-mint:1.4.0@sha256:35e7111b902c94996584b92d45176492ed87e093a908a1b3fbb26984c3fd0cb1
+    image: ghcr.io/scorelabus/a-mint:1.4.1@sha256:2397705fc1bd63b9236337fb3fd7c667c6813f4a0457ccb2c12ce013f31c46ce
     container_name: a-mint
     ports:
       - "8001:8000"
@@ -80,7 +80,7 @@ services:
     networks:
       - testing-network
   mcp-server:
-    image: ghcr.io/scorelabus/pi-mcp-server:1.4.0@sha256:aaf8f5513e1466ef75e367cb649eda9b0ddfafc7b9958c119b9ffa595fae4a39
+    image: ghcr.io/scorelabus/pi-mcp-server:1.4.1@sha256:25b3f3657d1791b290f591e1d33b96896b515eac11b3ce59853643c8cf25d511
     container_name: mcp-server
     environment:
       - AMINT_BASE_URL=http://a-mint:8000
@@ -102,7 +102,7 @@ services:
     networks:
       - testing-network
   harvey:
-    image: ghcr.io/scorelabus/harvey:1.4.0@sha256:dfc4d3796c2a5be503fda040f09c1b7512b734e6ff5693b8175e82f013baf05f
+    image: ghcr.io/scorelabus/harvey:1.4.1@sha256:c6fa19bc4a675ffa0c3789df13d3f40d4defacdb2b9ef06a75b15fd0c3a6db5c
     container_name: harvey
     env_file: .env
     ports:

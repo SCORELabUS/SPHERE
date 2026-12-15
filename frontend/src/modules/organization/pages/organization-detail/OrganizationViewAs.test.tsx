@@ -9,6 +9,7 @@ import HierarchyTab from './components/HierarchyTab';
 import ServicesTab from './components/ServicesTab';
 import ViewAsMenu from './components/ViewAsMenu';
 import ViewAsBanner from './components/ViewAsBanner';
+import InvitationsTab from './components/InvitationsTab';
 import ConfirmModal from '../../../core/components/confirm-modal';
 
 const mocks = vi.hoisted(() => ({
@@ -159,10 +160,18 @@ describe('Organization page seen as a member or a visitor', () => {
   const menu = () => view.root.findAllByType(ViewAsMenu)[0];
   const banner = () => view.root.findAllByType(ViewAsBanner)[0];
   const editButton = () => buttons().find(item => text(item) === 'Edit');
-  const tabs = () => buttons().filter(item => item.props.role === 'tab').map(text);
+  /** The buttons of a tab list, by its label: the page's tabs ("Organization") or a tab's sections ("People sections"). */
+  const tabList = (label: string) =>
+    view.root.findAll(item => item.props.role === 'tablist' && item.props['aria-label'] === label)[0]
+      ?.findAll(item => item.type === 'button' && item.props.role === 'tab') ?? [];
+  const tabs = () => tabList('Organization').map(text);
+  /** A tab's sections, with what each counts (e.g. "Members3"). */
+  const sections = (tab: string) => tabList(`${tab} sections`).map(text);
   const roleBadge = () => view.root.findAllByType('span').find(item => ['Owner', 'Admin', 'Member'].includes(text(item)));
   const openTab = (label: string) =>
-    act(() => buttons().find(item => item.props.role === 'tab' && text(item) === label)!.props.onClick());
+    act(() => tabList('Organization').find(item => text(item) === label)!.props.onClick());
+  const openSection = (tab: string, id: string) =>
+    act(() => tabList(`${tab} sections`).find(item => item.props['data-section'] === id)!.props.onClick());
 
   async function render() {
     await act(async () => { view = create(<OrganizationDetailPage />); });
@@ -270,8 +279,13 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(menu()).toBeUndefined();
       expect(editButton()).toBeUndefined();
       expect(text(roleBadge()!)).toBe('Member');
-      // A member's tabs: no Permissions, Services (beta) included.
-      expect(tabs()).toEqual(['Overview', 'Members', 'Invitations', 'Pricings', 'Collections', 'Services', 'Hierarchy']);
+      // A member's tabs: no Settings, Services (beta) included.
+      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Services', 'Hierarchy']);
+      // People keeps Invitations, empty as members see it, and has no Permissions.
+      openTab('People');
+      expect(sections('People')).toEqual(['Members3', 'Invitations0']);
+      openSection('People', 'invitations');
+      expect(view.root.findByType(InvitationsTab).props).toMatchObject({ invitations: [], canManage: false });
     });
 
     it('opened with ?view=member&as=..., never reads the owner\'s own listings', async () => {
@@ -285,7 +299,7 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(mocks.getPublicOrgPricings).not.toHaveBeenCalled();
       expect(mocks.api.getMemberViewPricings).toHaveBeenCalledWith('org', 'zed');
 
-      openTab('Members');
+      openTab('People');
       expect(view.root.findByType(MembersTab).props).toMatchObject({
         isPublicView: false,
         canManage: false,
@@ -298,7 +312,7 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(view.root.findByType(PricingsTab).props).toMatchObject({ readOnly: true, isPublicView: false, myRole: 'MEMBER' });
       expect(mocks.api.getMemberViewPricings).toHaveBeenLastCalledWith('org', 'zed', expect.objectContaining({ limit: '10', offset: '0' }), expect.anything());
 
-      openTab('Collections');
+      openSection('Pricings', 'collections');
       await settle();
       expect(view.root.findByType(CollectionsTab).props).toMatchObject({ readOnly: true, myRole: 'MEMBER' });
       expect(mocks.api.getMemberViewCollections).toHaveBeenLastCalledWith('org', 'zed', expect.objectContaining({ limit: '10' }));
@@ -352,7 +366,11 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(banner().props.kind).toBe('visitor');
       expect(roleBadge()).toBeUndefined();
       expect(editButton()).toBeUndefined();
-      expect(tabs()).toEqual(['Overview', 'Members', 'Pricings', 'Collections', 'Hierarchy']);
+      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Hierarchy']);
+      // A visitor's People is only Members, so it shows no section tabs.
+      openTab('People');
+      expect(sections('People')).toEqual([]);
+      expect(view.root.findAllByType(MembersTab)).toHaveLength(1);
     });
 
     it('shows public services in the visitor preview without using the member view', async () => {
@@ -374,7 +392,7 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(mocks.api.getOrgHierarchy).not.toHaveBeenCalled();
       expect(mocks.getPublicOrgHierarchy).toHaveBeenCalledWith('org');
 
-      openTab('Members');
+      openTab('People');
       expect(view.root.findByType(MembersTab).props).toMatchObject({
         isPublicView: true,
         canManage: false,
@@ -389,11 +407,12 @@ describe('Organization page seen as a member or a visitor', () => {
   it('goes back to the owner\'s own view from the banner', async () => {
     mocks.search = 'view=member&as=zed';
     await render();
-    openTab('Members');
+    openTab('People');
 
     await act_(() => banner().props.onExit());
 
-    expect(mocks.setSearchParams).toHaveBeenLastCalledWith('');
+    // The section stays in the URL; only the preview goes.
+    expect(mocks.setSearchParams).toHaveBeenLastCalledWith('tab=members');
     expect(banner()).toBeUndefined();
     expect(mocks.api.listInvitations).toHaveBeenCalledWith('org');
     expect(view.root.findByType(MembersTab).props).toMatchObject({
@@ -402,12 +421,14 @@ describe('Organization page seen as a member or a visitor', () => {
       managerRole: 'OWNER',
     });
     expect(menu()).toBeDefined();
-    expect(tabs()).toContain('Permissions');
+    expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Services', 'Hierarchy', 'Settings']);
+    expect(sections('People')).toEqual(['Members3', 'Invitations1', 'Permissions']);
   });
 
   it('asks before dropping unsaved services changes', async () => {
     await render();
     openTab('Services');
+    mocks.setSearchParams.mockClear();
     act(() => view.root.findByType(ServicesTab).props.onDirtyChange(true));
 
     act(() => menu().props.onViewAsMember());
@@ -418,7 +439,7 @@ describe('Organization page seen as a member or a visitor', () => {
 
     act(() => menu().props.onViewAsVisitor());
     await act_(() => view.root.findByType(ConfirmModal).props.onConfirm());
-    expect(mocks.setSearchParams).toHaveBeenLastCalledWith('view=visitor');
+    expect(mocks.setSearchParams).toHaveBeenLastCalledWith('tab=services&view=visitor');
     expect(banner()).toBeDefined();
   });
 

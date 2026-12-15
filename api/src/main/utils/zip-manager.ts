@@ -1,56 +1,26 @@
 import fs from 'fs';
 import path from 'path';
+import { pipeline } from 'stream/promises';
 import unzipper from 'unzipper';
-/**
- * Decompresses a ZIP file to the specified destination directory.
- *
- * @param zipPath - The path to the ZIP file to be decompressed.
- * @param destination - The directory where the contents of the ZIP file will be extracted.
- * @returns An array of strings representing the paths of the extracted files.
- */
+import { isInternalPricingFileName } from './pricing-files';
+
+/** Extract only supported pricing files into the collection's new import directory. */
 export async function decompressZip(zipPath: string, destination: string): Promise<string[]> {
-  if (!fs.existsSync(destination)) {
-    fs.mkdirSync(destination, { recursive: true });
+  const archive = await unzipper.Open.file(zipPath);
+  const extracted: string[] = [];
+  for (const entry of archive.files) {
+    if (entry.type !== 'File') continue;
+    // Reject ambiguous paths even on hosts that would treat some of these as literal names.
+    const segments = entry.path.split('/');
+    if (/[\\:\u0000]/.test(entry.path) || segments.some(segment => !segment || segment === '.' || segment === '..')) {
+      throw new Error('INVALID DATA: The ZIP contains an invalid file path');
+    }
+    if (segments.some(isInternalPricingFileName) || !/\.ya?ml$/i.test(segments[segments.length - 1])) continue;
+
+    const file = path.join(destination, ...segments);
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    await pipeline(entry.stream(), fs.createWriteStream(file, { flags: 'wx' }));
+    extracted.push(file);
   }
-
-  const extractedFiles: string[] = [];
-  const extractionPromises: Promise<void>[] = [];
-
-  return new Promise<string[]>((resolve, reject) => {
-    fs.createReadStream(zipPath)
-      .pipe(unzipper.Parse())
-      .on('entry', (entry: any) => {
-        const fileName = entry.path;
-        const filePath = path.join(destination, fileName);
-        const fileDir = path.dirname(filePath); // Obtener el directorio del archivo
-
-        if (entry.type === 'File') {
-          extractedFiles.push(filePath);
-
-          // 🔥 **SOLUCIÓN: Crear los directorios antes de escribir el archivo**
-          if (!fs.existsSync(fileDir)) {
-            fs.mkdirSync(fileDir, { recursive: true });
-          }
-
-          const writeStream = fs.createWriteStream(filePath);
-          extractionPromises.push(
-            new Promise((fileResolve, fileReject) => {
-              entry.pipe(writeStream).on('finish', fileResolve).on('error', fileReject);
-            })
-          );
-        } else {
-          entry.autodrain();
-        }
-      })
-      .on('close', async () => {
-        try {
-          await Promise.all(extractionPromises);
-          fs.unlinkSync(zipPath);
-          resolve(extractedFiles);
-        } catch (err) {
-          reject(err);
-        }
-      })
-      .on('error', reject);
-  });
+  return extracted;
 }

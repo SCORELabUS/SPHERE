@@ -70,19 +70,19 @@ The demo runs without the AI services; [AI services](#ai-services) explains how 
 | [Enable the AI assistants](https://sphere-docs.vercel.app/docs/2.0.1/api/sphere/self-hosting/ai-assistants) | HARVEY, ORBIT and A-MINT with OpenAI or a self-hosted, OpenAI-compatible model |
 | [Configuration reference](https://sphere-docs.vercel.app/docs/2.0.1/api/sphere/self-hosting/configuration-reference) | Every variable of the `.env` file |
 
-Each release publishes the `ghcr.io/scorelabus/sphere-api` and `ghcr.io/scorelabus/sphere-client` images for `amd64` and `arm64`, tagged with the version (such as `2.14.0`) and `latest`. The kit runs the version of the release it comes with; set `SPHERE_VERSION` to choose another.
+Each release publishes the `ghcr.io/scorelabus/sphere-api` and `ghcr.io/scorelabus/sphere-client` images for `amd64` and `arm64`, tagged with the version (such as `2.15.0`) and `latest`. The kit runs the version of the release it comes with; set `SPHERE_VERSION` to choose another.
 
 ## AI services
 
-HARVEY and the services it relies on are developed in a separate repository, [Pricing Intelligence Interpretation Process (PIIP)](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process), released under the [MIT License](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/blob/main/LICENSE). Each PIIP release publishes their images to the GitHub Container Registry, and each SPHERE release pins them by version and digest in its Compose files, so it always runs the same build. This release uses [PIIP 1.4.0](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/releases/tag/v1.4.0).
+HARVEY and the services it relies on are developed in a separate repository, [Pricing Intelligence Interpretation Process (PIIP)](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process), released under the [MIT License](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/blob/main/LICENSE). Each PIIP release publishes their images to the GitHub Container Registry, and each SPHERE release pins them by version and digest in its Compose files, so it always runs the same build. This release uses [PIIP 1.4.1](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/releases/tag/v1.4.1).
 
 | Service | Role | Image | Source |
 | --- | --- | --- | --- |
-| HARVEY | Assistant that answers questions about pricings | `ghcr.io/scorelabus/harvey:1.4.0` | [`harvey_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.0/harvey_api) |
-| A-MINT | Extracts Pricing2Yaml models from pricing web pages | `ghcr.io/scorelabus/a-mint:1.4.0` | [`src/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.0/src) |
-| Analysis engine (PRIME) | Pricing analysis used by HARVEY | `ghcr.io/scorelabus/pricing-analysis-engine:1.4.0` | [`analysis_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.0/analysis_api) |
-| CSP engine | Choco constraint solver behind the analysis engine | `ghcr.io/scorelabus/choco-pricing-analysis-engine:1.4.0` | [`csp/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.0/csp) |
-| Pricing MCP server | The tools HARVEY calls | `ghcr.io/scorelabus/pi-mcp-server:1.4.0` | [`mcp_server/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.0/mcp_server) |
+| HARVEY | Assistant that answers questions about pricings | `ghcr.io/scorelabus/harvey:1.4.1` | [`harvey_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/harvey_api) |
+| A-MINT | Extracts Pricing2Yaml models from pricing web pages | `ghcr.io/scorelabus/a-mint:1.4.1` | [`src/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/src) |
+| Analysis engine (PRIME) | Pricing analysis used by HARVEY | `ghcr.io/scorelabus/pricing-analysis-engine:1.4.1` | [`analysis_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/analysis_api) |
+| CSP engine | Choco constraint solver behind the analysis engine | `ghcr.io/scorelabus/choco-pricing-analysis-engine:1.4.1` | [`csp/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/csp) |
+| Pricing MCP server | The tools HARVEY calls | `ghcr.io/scorelabus/pi-mcp-server:1.4.1` | [`mcp_server/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/mcp_server) |
 
 ORBIT is part of the SPHERE API, not one of these services. The images are built for `linux/amd64`; on Apple Silicon, Docker runs them under emulation.
 

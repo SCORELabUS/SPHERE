@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useId } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { FiArrowUpRight, FiUploadCloud } from 'react-icons/fi';
 import { useEditorValue } from '../../hooks/useEditorValue';
@@ -11,7 +11,9 @@ import type { EditorMode } from '../../contexts/editorValueContext';
 import ConfirmModal from '../../../core/components/confirm-modal';
 import { useAuth } from '../../../auth/hooks/useAuth';
 import EditorAccountMenu from './editor-account-menu';
+import EditorPreferenceSwitch from './editor-preference-switch';
 import PublishPricingModal from './publish-pricing-modal';
+import ProposeChangesModal, { type ProposalBase, type ProposalTarget } from './propose-changes-modal';
 
 interface Props {
   onShareLink: () => void;
@@ -21,15 +23,18 @@ interface Props {
 export default function EditorHeader({ onShareLink, onImport }: Props) {
   const router = useRouter();
   const { authUser } = useAuth();
-  const { editorValue, setEditorValue, editorMode, setEditorMode, isDirty, setIsDirty, saveDraft, sourcePricing } = useEditorValue();
-  const [fileMenuOpen, setFileMenuOpen] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const { editorValue, setEditorValue, editorMode, setEditorMode, isDirty, setIsDirty, saveDraft, sourcePricing, preferences, setEditorPreference } = useEditorValue();
+  const [openMenu, setOpenMenu] = useState<'file' | 'editor' | 'export' | null>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
+  const editorMenuRef = useRef<HTMLDivElement>(null);
+  const editorMenuId = useId();
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const [originalValue, setOriginalValue] = useState('');
   const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
   const [pendingMode, setPendingMode] = useState<EditorMode | null>(null);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  // The draft proposed as a pull request, to a pricing the user may not publish versions of.
+  const [proposal, setProposal] = useState<{ target: ProposalTarget; base: ProposalBase | null; yaml: string } | null>(null);
 
   useEffect(() => {
     if (originalValue === '' && editorValue) {
@@ -38,25 +43,29 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
   }, [editorValue, originalValue]);
 
   useEffect(() => {
-    if (!fileMenuOpen && !exportMenuOpen) return;
-
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target as Node)) {
-        setFileMenuOpen(false);
-      }
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
-        setExportMenuOpen(false);
-      }
+    if (!openMenu) return;
+    const menu = { file: fileMenuRef, editor: editorMenuRef, export: exportMenuRef }[openMenu];
+    const handleClickOutside = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setOpenMenu(null);
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setOpenMenu(null);
+      menu.current?.querySelector('button')?.focus();
     };
 
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [fileMenuOpen, exportMenuOpen]);
+    document.addEventListener('pointerdown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('pointerdown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [openMenu]);
 
   const handleDownload = () => {
     try {
       downloadYaml(editorValue);
-      setExportMenuOpen(false);
+      setOpenMenu(null);
     } catch {
       // Error downloading yaml
     }
@@ -159,13 +168,13 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
         <div ref={fileMenuRef} className="relative">
           <button
             type="button"
-            onClick={() => { setFileMenuOpen(prev => !prev); setExportMenuOpen(false); }}
+            onClick={() => setOpenMenu(current => current === 'file' ? null : 'file')}
             className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/10 hover:text-white sm:px-3"
           >
             File
           </button>
           <AnimatePresence>
-            {fileMenuOpen && (
+            {openMenu === 'file' && (
               <motion.div
                 variants={dropdownVariants}
                 initial="hidden"
@@ -176,7 +185,7 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
               >
                 <button
                   type="button"
-                  onClick={() => { setEditorValue(originalValue); setFileMenuOpen(false); }}
+                  onClick={() => { setEditorValue(originalValue); setOpenMenu(null); }}
                   className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -186,7 +195,7 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { onImport(); setFileMenuOpen(false); }}
+                  onClick={() => { onImport(); setOpenMenu(null); }}
                   className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -196,7 +205,7 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setEditorValue(getClearEditorValue()); setFileMenuOpen(false); }}
+                  onClick={() => { setEditorValue(getClearEditorValue()); setOpenMenu(null); }}
                   className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -209,17 +218,64 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
           </AnimatePresence>
         </div>
 
+        <div ref={editorMenuRef} className="relative"
+          onBlur={event => {
+            if (openMenu === 'editor' && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+              setOpenMenu(null);
+            }
+          }}
+        >
+          <button
+            type="button"
+            aria-expanded={openMenu === 'editor'}
+            aria-controls={openMenu === 'editor' ? editorMenuId : undefined}
+            onClick={() => setOpenMenu(current => current === 'editor' ? null : 'editor')}
+            className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:px-3"
+          >
+            Editor
+          </button>
+          <AnimatePresence>
+            {openMenu === 'editor' && (
+              <motion.div
+                id={editorMenuId}
+                role="group"
+                aria-label="Editor settings"
+                variants={dropdownVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                transition={transitionFast}
+                className="fixed inset-x-3 top-[5.25rem] z-50 rounded-lg border border-white/15 bg-tp-surface-code p-1 shadow-elevation-4 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-68"
+              >
+                <EditorPreferenceSwitch
+                  label="YAML linter"
+                  description="Show diagnostics while editing YAML."
+                  checked={preferences.lintEnabled}
+                  onChange={enabled => setEditorPreference('lintEnabled', enabled)}
+                />
+                <EditorPreferenceSwitch
+                  label="Enforceability warnings"
+                  description="Check expressions and linked usage limits for enforcement."
+                  checked={preferences.enforceabilityEnabled}
+                  disabled={!preferences.lintEnabled}
+                  onChange={enabled => setEditorPreference('enforceabilityEnabled', enabled)}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
         {/* Export menu */}
         <div ref={exportMenuRef} className="relative">
           <button
             type="button"
-            onClick={() => { setExportMenuOpen(prev => !prev); setFileMenuOpen(false); }}
+            onClick={() => setOpenMenu(current => current === 'export' ? null : 'export')}
             className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/10 hover:text-white sm:px-3"
           >
             Export
           </button>
           <AnimatePresence>
-            {exportMenuOpen && (
+            {openMenu === 'export' && (
               <motion.div
                 variants={dropdownVariants}
                 initial="hidden"
@@ -240,7 +296,7 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { onShareLink(); setExportMenuOpen(false); }}
+                  onClick={() => { onShareLink(); setOpenMenu(null); }}
                   className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -295,8 +351,19 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
 
       <AnimatePresence>
         {publishModalOpen ? (
-          <PublishPricingModal yaml={editorValue} onClose={() => setPublishModalOpen(false)} />
+          <PublishPricingModal
+            yaml={editorValue}
+            onClose={() => setPublishModalOpen(false)}
+            onPropose={({ target, base }) => {
+              setPublishModalOpen(false);
+              setProposal({ target, base, yaml: editorValue });
+            }}
+          />
         ) : null}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {proposal ? <ProposeChangesModal {...proposal} onClose={() => setProposal(null)} /> : null}
       </AnimatePresence>
 
       <AnimatePresence>

@@ -1,7 +1,27 @@
 import { motion } from 'framer-motion';
+import BetaBadge from '../../../beta/components/beta-badge';
 import type { Tab } from '../../types/card';
 
-export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVersions = true }: { tab: Tab; setTab: (tab: Tab) => void; showSettingsTab: boolean; showVersions?: boolean }) {
+export default function PricingCardTabs({
+  tab,
+  setTab,
+  showSettingsTab,
+  showVersions = true,
+  showDatasheet = false,
+  showPullRequests = false,
+  openPullRequests = null,
+}: {
+  tab: Tab;
+  setTab: (tab: Tab) => void;
+  showSettingsTab: boolean;
+  showVersions?: boolean;
+  /** The Datasheet tab of API products (beta): the caller decides it from the pricing and the user's beta switch. */
+  showDatasheet?: boolean;
+  /** The Pull requests tab, for signed-in users. */
+  showPullRequests?: boolean;
+  /** The open pull requests the caller sees, shown on its tab; null until known. */
+  openPullRequests?: number | null;
+}) {
   return (
         <div className="mb-6 border-b border-tp-hairline">
           <div
@@ -15,9 +35,11 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
             {(
               [
                 ['overview', 'Overview'],
+                ...(showDatasheet ? [['datasheet', 'Datasheet'] as const] : []),
                 ['analytics', 'Analytics'],
                 ['config-space', 'Config Space'],
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
+                ...(showPullRequests ? [['pull-requests', 'Pull requests'] as const] : []),
                 ...(showSettingsTab ? [['settings', 'Settings'] as const] : []),
               ] as const
             ).map(([k, l]) => (
@@ -32,6 +54,10 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
                 }`}
               >
                 {l}
+                {k === 'datasheet' && <BetaBadge className="ml-1.5" />}
+                {k === 'pull-requests' && openPullRequests !== null && (
+                  <span className="ml-1.5 tabular-nums opacity-80">{openPullRequests}</span>
+                )}
               </button>
             ))}
           </div>
@@ -39,9 +65,11 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
             {(
               [
                 ['overview', 'Overview'],
+                ...(showDatasheet ? [['datasheet', 'Datasheet'] as const] : []),
                 ['analytics', 'Analytics'],
                 ['config-space', 'Configuration Space'],
                 ...(showVersions ? [['versions', 'Versions'] as const] : []),
+                ...(showPullRequests ? [['pull-requests', 'Pull requests'] as const] : []),
                 ...(showSettingsTab ? [['settings', 'Settings'] as const] : []),
               ] as const
             ).map(([k, l]) => (
@@ -52,6 +80,12 @@ export default function PricingCardTabs({ tab, setTab, showSettingsTab, showVers
                 className={`relative cursor-pointer whitespace-nowrap px-4 py-2.5 text-sm font-medium transition-colors ${tab === k ? 'text-tp-primary' : 'text-tp-steel hover:text-tp-ink'}`}
               >
                 {l}
+                {k === 'datasheet' && <BetaBadge className="ml-1.5" />}
+                {k === 'pull-requests' && openPullRequests !== null && (
+                  <span className="ml-1.5 rounded-full bg-tp-surface px-1.5 text-xs tabular-nums text-tp-slate">
+                    {openPullRequests}
+                  </span>
+                )}
                 {tab === k && (
                   <motion.div
                     layoutId="pricing-tab"

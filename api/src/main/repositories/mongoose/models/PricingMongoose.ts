@@ -1,6 +1,7 @@
 import mongoose, { Schema } from 'mongoose';
 import PricingIdentity from './PricingIdentityMongoose';
 import PricingAnonymousLink from './PricingAnonymousLinkMongoose';
+import MarkdownDocument from './MarkdownDocumentMongoose';
 import { generateSlug } from '../../../utils/slug-manager';
 
 const pricingSchema = new Schema(
@@ -44,6 +45,20 @@ const pricingSchema = new Schema(
         version: { type: String, required: true },
       },
       required: false,
+    },
+    // The pull request whose merge published this version. Set only by the server
+    // when it merges one, and only by number and id: where a fork proposal came
+    // from is resolved for each caller, so it never leaks to who cannot read it.
+    mergedFrom: {
+      type: new Schema(
+        {
+          number: { type: Number, required: true },
+          prId: { type: Schema.Types.ObjectId, ref: 'PricingPullRequest', required: true },
+        },
+        { _id: false }
+      ),
+      required: false,
+      immutable: true,
     },
     analytics: {
       numberOfFeatures: { type: Number, required: false },
@@ -170,15 +185,29 @@ async function refreshIdentities(ids: any[], pricingModel: any, deleted = false)
   const Model = connection.models.Pricing || connection.model('Pricing', pricingSchema, 'pricings');
   const Identity = connection.models.PricingIdentity ||
     connection.model('PricingIdentity', PricingIdentity.schema, 'pricingIdentities');
+  const gone: any[] = [];
   for (const id of identityIds) {
     const current: any = await Model.findOne({ pricingId: id }).lean();
+    if (!current) gone.push(id);
     // Every write to a version moves the pricing's revision on, so its ETag changes.
     await Identity.updateOne({ _id: id }, current ? { $set: {
       name: current.name, slug: current.slug, _organizationId: current._organizationId,
       _collectionId: current._collectionId ?? null, deleted: false,
     }, $inc: { revision: 1 } } : { $set: { deleted: true }, $inc: { revision: 1 } });
+    // A pricing left without versions takes its pull requests with it, whichever
+    // path deleted them (the pricing, its last version, its collection or its
+    // organization). A migration's connection may not know the model: then nothing goes.
+    if (!current) await connection.models.PricingPullRequest?.deleteMany({ pricingId: id });
   }
   if (deleted) await dropOrphanLinks(identityIds, connection, Model);
+  if (deleted && gone.length) await dropDatasheets(gone, connection);
+}
+
+/** Deletes the datasheets of pricings whose last version is gone: a datasheet never outlives its pricing. */
+async function dropDatasheets(ids: any[], connection: any) {
+  const Document = connection.models.MarkdownDocument ||
+    connection.model('MarkdownDocument', MarkdownDocument.schema, 'markdownDocuments');
+  await Document.deleteMany({ _pricingId: { $in: ids }, purpose: 'pricing-datasheet' });
 }
 pricingSchema.post('save', async function(doc) { await refreshIdentities([doc.pricingId], doc.constructor); });
 for (const operation of ['updateMany', 'deleteMany', 'deleteOne', 'findOneAndDelete'] as const) {

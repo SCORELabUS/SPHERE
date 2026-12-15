@@ -1,3 +1,4 @@
+import { PricingDataError } from '../utils/pricing-publish-validation';
 import fs from 'fs';
 import container from '../config/container';
 import PricingService from '../services/PricingService';
@@ -359,6 +360,10 @@ class PricingController {
   }
 
   private sendError(res: any, err: unknown) {
+    if (err instanceof PricingDataError) {
+      res.status(422).send({ error: err.message, pricingIssues: err.issues });
+      return;
+    }
     if (err instanceof PreconditionFailedError && err.currentEtag) {
       res.set('ETag', err.currentEtag);
     }

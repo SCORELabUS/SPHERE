@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import RepositoryBase from '../RepositoryBase';
 import ServiceTreeMongoose from './models/ServiceTreeMongoose';
 import PricingIdentityMongoose from './models/PricingIdentityMongoose';
+import MarkdownDocumentMongoose from './models/MarkdownDocumentMongoose';
 import { ServiceNode, ServiceTree } from '../../types/models/ServiceTree';
 
 function toServiceTree(doc: any): ServiceTree {
@@ -16,6 +17,7 @@ function toServiceTree(doc: any): ServiceTree {
       pricingIds: (node.pricingIds ?? []).map(String),
       attributes: node.attributes ?? {},
       interfaces: node.interfaces ?? [],
+      consumptionTerms: node.consumptionTerms ?? [],
       links: node.links ?? [],
     })),
     revision: doc?.revision ?? 0,
@@ -80,8 +82,13 @@ class ServiceTreeRepository extends RepositoryBase {
     return new Set(identities.map(identity => String(identity._id)));
   }
 
+  /** Deletes the organization's tree and the Markdown files of its consumption terms. */
   async deleteByOrganizationId(organizationId: string): Promise<void> {
     await ServiceTreeMongoose.deleteOne({ _organizationId: new mongoose.Types.ObjectId(organizationId) });
+    await MarkdownDocumentMongoose.deleteMany({
+      _organizationId: new mongoose.Types.ObjectId(organizationId),
+      purpose: 'service-term',
+    });
   }
 }
 

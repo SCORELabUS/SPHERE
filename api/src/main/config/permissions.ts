@@ -174,11 +174,33 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     isPublic: true,
   },
 
+  // The datasheet of a pricing (beta, so it needs a signed-in user with beta features).
+  // PricingDatasheetService reads it with the pricing's visibility rule and writes it
+  // with PUT on the pricing; this only requires login.
+  {
+    path: '/pricing-datasheets/*/*',
+    methods: ['GET', 'PUT', 'DELETE'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // Following a pricing to be notified of new versions. PricingFollowService applies the
   // pricing's visibility rule; this only requires login.
   {
     path: '/pricing-follows/*/*',
     methods: ['GET', 'PUT', 'DELETE'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
+  // Pull requests of pricings. PricingPullRequestService checks who may read the pricing,
+  // propose to it and maintain it, and only web sessions are served; this only requires login.
+  {
+    path: '/pricing-pull-requests',
+    methods: ['GET', 'POST'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/pricing-pull-requests/**',
+    methods: ['GET', 'POST', 'PUT'],
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
@@ -330,6 +352,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   {
     path: '/orgs/*/services',
     methods: ['PUT'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+    allowedOrganizationRoles: ['OWNER', 'ADMIN'],
+  },
+  // The Markdown files of consumption terms: read like the tree (ServiceTreeService
+  // shows members only the files the saved tree names), uploaded by OWNER/ADMIN.
+  {
+    path: '/orgs/*/services/documents/*',
+    methods: ['GET'],
+    isPublic: true,
+  },
+  {
+    path: '/orgs/*/services/documents',
+    methods: ['POST'],
     allowedUserRoles: ['ADMIN', 'USER'],
     allowedOrganizationRoles: ['OWNER', 'ADMIN'],
   },

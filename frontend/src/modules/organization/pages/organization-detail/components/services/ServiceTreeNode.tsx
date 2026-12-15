@@ -5,7 +5,9 @@ import ChannelTag from './ChannelTag';
 import ServiceKindBadge from './ServiceKindBadge';
 import { BADGE_SHAPE, BADGE_TONES } from './badgeTones';
 import { interfaceCounts } from './interfaces';
+import { termLabel } from './consumptionTerms';
 import { linkLabel } from './links';
+import { hiddenCount, planSummary, servicePricings } from './pricings';
 import { rowButtonClass } from './rowStyles';
 import { childrenOf, type TreeChanges } from './tree';
 
@@ -20,7 +22,7 @@ export interface LinkedPricing {
 }
 
 /** The tabs of a service's details, also opened from the rows below it in the tree. */
-export type DetailTab = 'classification' | 'interfaces' | 'pricings' | 'links';
+export type DetailTab = 'classification' | 'interfaces' | 'pricings' | 'terms' | 'links';
 
 /** The row that stands for the organization itself. */
 export const ROOT_TARGET = '__root__';
@@ -31,13 +33,17 @@ export interface TreeContext {
   selected: string | null;
   /** The interface picked in the tree, by its place in the selected service's list. */
   selectedInterface: number | null;
+  /** The pricing picked in the tree, by its place in the selected service's `pricingIds`. */
+  selectedPricing: number | null;
   /** The link picked in the tree, by its place in the selected service's list. */
   selectedLink: number | null;
-  /** `item` is the place of the interface or link picked, in the tab's list. */
+  /** The consumption term picked in the tree, by its place in the selected service's list. */
+  selectedTerm: number | null;
+  /** `item` is the place of the pricing, interface, term or link picked, in the tab's list. */
   onSelect: (id: string | null, tab?: DetailTab, item?: number) => void;
   collapsed: Set<string>;
   onToggleCollapsed: (id: string) => void;
-  /** The groups (pricings, interfaces, links) unfolded under each service, as `<group>:<id>`. */
+  /** The groups (pricings, interfaces, terms, links) unfolded under each service, as `<group>:<id>`. */
   openGroups: Set<string>;
   onToggleGroup: (key: string) => void;
   linkedPricing: (pricingId: string) => LinkedPricing | null;
@@ -85,65 +91,82 @@ export function Branch({ children }: { children: ReactNode }) {
 const groupLabel = 'text-[13px] font-semibold text-tp-slate';
 const groupCount = 'font-mono text-xs font-normal text-tp-steel';
 
-/** "3 plans · 9 add-ons", when the pricing's analytics are known. */
-function planSummary(plans?: number | null, addOns?: number | null): string | null {
-  if (plans == null && addOns == null) return null;
-  return [
-    plans != null && `${plans} ${plans === 1 ? 'plan' : 'plans'}`,
-    addOns != null && `${addOns} add-ons`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
 /**
- * The pricings of a service, one row each: the $ icon, the pricing's name and a
- * "Pricing" badge, with its plans and add-ons when known. Pricings the viewer
- * cannot list are only counted.
+ * "Pricings 2 +1 hidden", unfolding to one row for each pricing the viewer may
+ * list: the $ icon, its name and a "Pricing" badge, with its plans and add-ons
+ * when known. Picking one renders it in the details. Pricings the viewer cannot
+ * list are only counted.
  */
-function PricingRows({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) {
-  const visible = node.pricingIds
-    .map(id => ({ id, pricing: ctx.linkedPricing(id) }))
-    .filter((entry): entry is { id: string; pricing: LinkedPricing } => entry.pricing !== null);
-  const hidden = node.pricingIds.length - visible.length;
+function PricingGroup({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) {
+  const key = `pricings:${node.id}`;
+  const open = ctx.openGroups.has(key);
+  const { visible, hidden } = servicePricings(node.pricingIds, ctx.linkedPricing);
 
   return (
     <>
-      {visible.map(({ id, pricing }) => {
-        const summary = planSummary(pricing.plans, pricing.addOns);
-        return (
-          <div key={id} className="flex items-center">
-            <Spacer />
-            <button
-              type="button"
-              data-tree-row={node.id}
-              onClick={() => ctx.onSelect(node.id, 'pricings')}
-              title={summary ? `${pricing.name} (${summary})` : pricing.name}
-              className={`${rowButtonClass(false)} text-[13px]`}
-            >
-              <Iconify
-                icon="tabler:currency-dollar"
-                width={15}
-                className="shrink-0 text-tp-steel"
-              />
-              <span className="min-w-[3rem] truncate font-medium text-tp-ink">{pricing.name}</span>
-              <span className={`${BADGE_SHAPE} ${BADGE_TONES.indigo} shrink-0`}>Pricing</span>
-              {pricing.private && (
-                <Iconify icon="mdi:lock-outline" width={12} className="shrink-0 text-tp-steel" />
-              )}
-              {summary && <span className={`${groupCount} shrink-[2] truncate`}>{summary}</span>}
-            </button>
-          </div>
-        );
-      })}
-      {hidden > 0 && (
-        <div className="flex items-center">
-          <Spacer />
-          <span className="flex items-center gap-2 px-2 py-1 text-xs italic text-tp-steel">
-            <Iconify icon="tabler:currency-dollar" width={15} className="shrink-0" />
-            {hidden} restricted {hidden === 1 ? 'pricing' : 'pricings'}
+      <div className="flex items-center">
+        <Chevron
+          open={open}
+          onClick={() => ctx.onToggleGroup(key)}
+          label={open ? 'Hide pricings' : 'Show pricings'}
+        />
+        <button
+          type="button"
+          data-tree-row={node.id}
+          onClick={() => {
+            if (!open) ctx.onToggleGroup(key);
+            ctx.onSelect(node.id, 'pricings');
+          }}
+          className={rowButtonClass(false)}
+        >
+          <Iconify icon="tabler:currency-dollar" width={15} className="shrink-0 text-tp-steel" />
+          <span className={groupLabel}>Pricings</span>
+          <span className={groupCount}>
+            {visible.length}
+            {hidden > 0 && ` ${hiddenCount(hidden)}`}
           </span>
-        </div>
+        </button>
+      </div>
+      {open && (
+        <Branch>
+          {visible.map(({ index, pricingId, pricing }) => {
+            const summary = planSummary(pricing.plans, pricing.addOns);
+            const on = ctx.selected === node.id && ctx.selectedPricing === index;
+            return (
+              <button
+                key={pricingId}
+                type="button"
+                data-tree-row={node.id}
+                onClick={() => ctx.onSelect(node.id, 'pricings', index)}
+                title={summary ? `${pricing.name} (${summary})` : pricing.name}
+                className={`${rowButtonClass(on)} w-full text-[13px]`}
+              >
+                <Iconify
+                  icon="tabler:currency-dollar"
+                  width={15}
+                  className="shrink-0 text-tp-steel"
+                />
+                <span className="min-w-[3rem] truncate font-medium">{pricing.name}</span>
+                <span className={`${BADGE_SHAPE} ${BADGE_TONES.indigo} shrink-0`}>Pricing</span>
+                {pricing.private && (
+                  <Iconify
+                    icon="mdi:lock-outline"
+                    width={12}
+                    className="shrink-0 text-tp-steel"
+                    aria-label="Private version"
+                  />
+                )}
+                {summary && <span className={`${groupCount} shrink-[2] truncate`}>{summary}</span>}
+              </button>
+            );
+          })}
+          {hidden > 0 && (
+            <span className="flex items-center gap-2 px-2 py-1 text-xs italic text-tp-steel">
+              <Iconify icon="mdi:lock-outline" width={14} className="shrink-0" />
+              {hidden} restricted {hidden === 1 ? 'pricing' : 'pricings'}
+            </span>
+          )}
+        </Branch>
       )}
     </>
   );
@@ -204,6 +227,61 @@ function InterfaceGroup({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) 
   );
 }
 
+/** "Consumption terms 2", unfolding to each term; picking one shows its Markdown in the details. */
+function ConsumptionTermGroup({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) {
+  const key = `terms:${node.id}`;
+  const open = ctx.openGroups.has(key);
+
+  return (
+    <>
+      <div className="flex items-center">
+        <Chevron
+          open={open}
+          onClick={() => ctx.onToggleGroup(key)}
+          label={open ? 'Hide consumption terms' : 'Show consumption terms'}
+        />
+        <button
+          type="button"
+          data-tree-row={node.id}
+          onClick={() => {
+            if (!open) ctx.onToggleGroup(key);
+            ctx.onSelect(node.id, 'terms');
+          }}
+          className={rowButtonClass(false)}
+        >
+          <Iconify icon="mdi:file-document-outline" width={15} className="shrink-0 text-tp-steel" />
+          <span className={groupLabel}>Consumption terms</span>
+          <span className={groupCount}>{node.consumptionTerms.length}</span>
+        </button>
+      </div>
+      {open && (
+        <Branch>
+          {node.consumptionTerms.map((term, index) => {
+            const on = ctx.selected === node.id && ctx.selectedTerm === index;
+            return (
+              <button
+                key={index}
+                type="button"
+                data-tree-row={node.id}
+                onClick={() => ctx.onSelect(node.id, 'terms', index)}
+                title={`${termLabel(term)} (${term.fileName})`}
+                className={`${rowButtonClass(on)} w-full text-[13px]`}
+              >
+                <Iconify
+                  icon="mdi:language-markdown-outline"
+                  width={14}
+                  className="shrink-0 text-tp-steel"
+                />
+                <span className="min-w-0 break-words">{termLabel(term)}</span>
+              </button>
+            );
+          })}
+        </Branch>
+      )}
+    </>
+  );
+}
+
 /** "Links 3", unfolding to each link; picking one shows it in the Links tab. */
 function LinkGroup({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) {
   const key = `links:${node.id}`;
@@ -255,7 +333,7 @@ function LinkGroup({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) {
   );
 }
 
-/** One service of the tree on the left: its pricing, interfaces and links, then the services inside it. */
+/** One service of the tree on the left: its pricings, interfaces, consumption terms and links, then the services inside it. */
 export default function ServiceTreeNode({ node, ctx }: { node: ServiceNode; ctx: TreeContext }) {
   if (ctx.shown && !ctx.shown.has(node.id)) return null;
   const children = childrenOf(ctx.nodes, node.id);
@@ -263,11 +341,16 @@ export default function ServiceTreeNode({ node, ctx }: { node: ServiceNode; ctx:
     children.length > 0 ||
     node.pricingIds.length > 0 ||
     node.interfaces.length > 0 ||
+    node.consumptionTerms.length > 0 ||
     node.links.length > 0;
   // While searching everything that is shown is open, so the matches can be seen.
   const open = ctx.shown !== null || !ctx.collapsed.has(node.id);
   const on =
-    ctx.selected === node.id && ctx.selectedInterface === null && ctx.selectedLink === null;
+    ctx.selected === node.id &&
+    ctx.selectedPricing === null &&
+    ctx.selectedInterface === null &&
+    ctx.selectedTerm === null &&
+    ctx.selectedLink === null;
   const hit = ctx.matches?.has(node.id) ?? false;
 
   return (
@@ -316,8 +399,9 @@ export default function ServiceTreeNode({ node, ctx }: { node: ServiceNode; ctx:
 
       {hasContent && open && (
         <Branch>
-          {node.pricingIds.length > 0 && <PricingRows node={node} ctx={ctx} />}
+          {node.pricingIds.length > 0 && <PricingGroup node={node} ctx={ctx} />}
           {node.interfaces.length > 0 && <InterfaceGroup node={node} ctx={ctx} />}
+          {node.consumptionTerms.length > 0 && <ConsumptionTermGroup node={node} ctx={ctx} />}
           {node.links.length > 0 && <LinkGroup node={node} ctx={ctx} />}
           {children.map(child => (
             <ServiceTreeNode key={child.id} node={child} ctx={ctx} />

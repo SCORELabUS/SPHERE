@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { PricingGraph } from '../types/graph';
+import type { EntityPermissions } from '../../organization/types/permissions';
 import { useAuth } from '../../auth/hooks/useAuth';
 
 export const PRICINGS_BASE_PATH = import.meta.env.VITE_API_URL + '/pricings';
@@ -15,8 +16,25 @@ export function isPricingChangedError(error: unknown): boolean {
   return (error as { status?: number } | null)?.status === 412;
 }
 
-function ifMatchHeader(etag?: string | null): Record<string, string> {
+export function ifMatchHeader(etag?: string | null): Record<string, string> {
   return etag ? { 'If-Match': etag } : {};
+}
+
+/**
+ * The body of an upload's answer. A refused upload throws its error with the
+ * HTTP status, so the upload checklist can tell which of SPHERE's checks failed.
+ */
+async function readUploadAnswer(response: Response) {
+  const parsedResponse = await response.json().catch((error: Error) => {
+    throw Object.assign(error, { status: response.status });
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error(parsedResponse.error), {
+      status: response.status,
+      pricingIssues: parsedResponse.pricingIssues,
+    });
+  }
+  return parsedResponse;
 }
 
 /** The body of a successful change, with the pricing's new ETag; the error of a failed one. */
@@ -94,19 +112,20 @@ export function usePricingsApi() {
       });
   }, []);
 
-  const getPricingBySlug = useCallback(async (slug: string, organizationId: string, collectionSlug: string | null) => {
+  const getPricingBySlug = useCallback(async (slug: string, organizationId: string, collectionSlug: string | null, signal?: AbortSignal) => {
     const withCollection = !!collectionSlug && collectionSlug !== 'undefined';
     const url = `${PRICINGS_BASE_PATH}/${organizationId}/${slug}`;
     return fetch(withCollection ? `${url}?collection=${collectionSlug}` : url, {
       method: 'GET',
       headers: basicHeaders,
+      signal,
     })
       // A link may name a private collection the visitor cannot see: the API
       // then answers 404 for it, while the pricing's public versions are still
       // there without the collection.
       .then(async response => {
         if (!withCollection || response.status !== 404) return response;
-        const fallback = await fetch(url, { method: 'GET', headers: basicHeaders });
+        const fallback = await fetch(url, { method: 'GET', headers: basicHeaders, signal });
         if (fallback.ok) {
           const body = await fallback.clone().json();
           // A hidden collection is stripped from the response. A visible, different
@@ -125,10 +144,31 @@ export function usePricingsApi() {
         }
       })
       .catch(async error => {
+        if (!(error instanceof Response)) throw error;
         const body = await (error as Response).json().catch(() => ({}));
         return Promise.reject({message: body.error});
       });
   }, [basicHeaders]);
+
+  /**
+   * What the caller may do with a pricing: CREATE publishes versions of it (the
+   * "POST" permission), PUT edits it and DELETE removes it.
+   */
+  const getPricingPermissions = useCallback(
+    async (organizationId: string, slug: string, collectionSlug?: string | null): Promise<EntityPermissions> => {
+      const query = collectionSlug ? `?collection=${encodeURIComponent(collectionSlug)}` : '';
+      const response = await fetchWithInterceptor(`${PRICINGS_BASE_PATH}/${organizationId}/${slug}/permissions${query}`, {
+        method: 'GET',
+        headers: basicHeaders,
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        return Promise.reject({ status: response.status, message: body.error });
+      }
+      return response.json();
+    },
+    [fetchWithInterceptor, basicHeaders]
+  );
 
   const USERS_BASE_PATH = import.meta.env.VITE_API_URL + '/users';
 
@@ -189,15 +229,7 @@ export function usePricingsApi() {
       },
       body: formData,
     })
-      .then(async response => {
-        const parsedResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(parsedResponse.error);
-        }
-
-        return parsedResponse;
-      })
+      .then(readUploadAnswer)
       .catch((error: Error) => {
         setErrors([error.message]);
         throw error;
@@ -211,16 +243,7 @@ export function usePricingsApi() {
         Authorization: `Bearer ${token}`,
       },
       body: formData,
-    })
-      .then(async response => {
-        const parsedResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(parsedResponse.error);
-        }
-
-        return parsedResponse;
-      });
+    }).then(readUploadAnswer);
   }, [fetchWithInterceptor, token]);
 
   const addPricingToCollection = useCallback(async (organizationId: string, pricingSlug: string, collectionSlug: string) => {
@@ -400,6 +423,7 @@ export function usePricingsApi() {
     () => ({
       getPricings,
       getPricingBySlug,
+      getPricingPermissions,
       getPermissionBasedUserPricings,
       getConfigurationSpace,
       createPricing,
@@ -420,6 +444,7 @@ export function usePricingsApi() {
     [
       getPricings,
       getPricingBySlug,
+      getPricingPermissions,
       getPermissionBasedUserPricings,
       getConfigurationSpace,
       createPricing,
@@ -467,4 +492,25 @@ export async function getPublicOrgCollections(orgId: string, filters?: Record<st
   if (!response.ok) throw new Error('Failed to fetch organization collections');
   const data = await response.json();
   return { collections: data.collections ?? [], total: data.total ?? 0 };
+}
+
+/**
+ * A pricing as a signed-out visitor reads it (only its public versions), sent
+ * with no credentials, as the organization page's visitor view reads the rest.
+ */
+export async function getPublicPricingBySlug(
+  organizationId: string,
+  slug: string,
+  collectionSlug?: string | null
+): Promise<{ pricingId?: string; name: string; slug: string; versions: any[] }> {
+  const url = `${BASE_URL}/pricings/${organizationId}/${encodeURIComponent(slug)}`;
+  const response = await fetch(
+    collectionSlug ? `${url}?collection=${encodeURIComponent(collectionSlug)}` : url,
+    { credentials: 'omit' }
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || 'Failed to load the pricing');
+  }
+  return response.json();
 }

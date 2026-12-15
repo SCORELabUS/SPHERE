@@ -10,21 +10,26 @@ import { usePricingCollectionsApi } from '../../api/pricingCollectionsApi';
 import { useRouter } from '../../../core/hooks/useRouter';
 import FileUpload from '../../../core/components/file-upload-input';
 import customAlert from '../../../core/utils/custom-alert';
-import customConfirm from '../../../core/utils/custom-confirm';
 import { Organization, useOrganizationsApi } from '../../../organization/api/organizationsApi';
 import { useAuth } from '../../../auth/hooks/useAuth';
 import ActionButton from '../../../core/components/action-button';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { COLLECTION_ZIP_CHECKS, runCollectionZipUpload } from '../../../core/utils/upload-checklist-run';
+import type { BulkPricingError } from '../../../core/utils/upload-checks';
 
 export type CreateCollectionFormFieldProps = {
   value: string;
   onChange: (value: string) => void;
 };
 
-export type CreateCollectionFormProps = {
-  readonly setShowLoading: (show: boolean) => void;
-};
+/** SPHERE's answer to a collection created from a ZIP. */
+interface BulkCollectionAnswer {
+  collection?: { slug?: string };
+  pricingsWithErrors?: BulkPricingError[];
+}
 
-export default function CreateCollectionForm({ setShowLoading }: CreateCollectionFormProps) {
+export default function CreateCollectionForm() {
   const [collectionName, setCollectionName] = useState('');
   const [collectionDescription, setCollectionDescription] = useState('');
   const [visibility, setVisibility] = useState('Public');
@@ -35,6 +40,7 @@ export default function CreateCollectionForm({ setShowLoading }: CreateCollectio
   const [dismissedPermissionError, setDismissedPermissionError] = useState(false);
 
   const { createCollection, createBulkCollection, deleteCollection } = usePricingCollectionsApi();
+  const checklist = useUploadChecklist();
   const { getOrgPermissions } = useOrganizationsApi();
   const { authUser } = useAuth();
   const router = useRouter();
@@ -100,6 +106,7 @@ export default function CreateCollectionForm({ setShowLoading }: CreateCollectio
           customAlert(error instanceof Error ? error.message : String(error), 'error');
         });
     } else {
+      const organizationId = selectedOrg.id;
       const formData = new FormData();
 
       formData.append('zip', fileToUpload);
@@ -107,46 +114,25 @@ export default function CreateCollectionForm({ setShowLoading }: CreateCollectio
       formData.append('description', collectionDescription);
       formData.append('private', visibility === 'Private' ? 'true' : 'false');
 
-      setShowLoading(true);
-
-      createBulkCollection(formData, selectedOrg.id)
-        .then(data => {
-          setShowLoading(false);
-          handleBulkSuccess(data);
-        })
-        .catch(error => {
-          setShowLoading(false);
-          if (error instanceof Error && (error as unknown as { status?: number }).status === 409) {
-            customAlert(error.message, 'error');
-            return;
-          }
-          customAlert(error instanceof Error ? error.message : String(error), 'error');
-        });
+      // The ZIP's checks run in a checklist; when some of its pricings could not
+      // be added, the checklist asks whether to keep the collection.
+      const run = checklist.begin({
+        title: 'Creating a collection',
+        subject: fileToUpload.name,
+        checks: COLLECTION_ZIP_CHECKS,
+      });
+      void runCollectionZipUpload<BulkCollectionAnswer>(run, {
+        file: fileToUpload,
+        upload: () => createBulkCollection(formData, organizationId),
+        // By the slug SPHERE gave the new collection: its name is not always its slug.
+        discard: async created => {
+          const answer = await deleteCollection(organizationId, created.collection?.slug ?? collectionName, true);
+          if (answer?.error) throw new Error(answer.error);
+        },
+        done: { label: 'Go to my collections', onDone: () => router.push('/me/collections') },
+      });
     }
   };
-
-  function handleBulkSuccess(data: {
-    pricingsWithErrors?: Array<{ name: string; error: string }>;
-  }) {
-    if (data.pricingsWithErrors && data.pricingsWithErrors.length > 0) {
-      customConfirm(
-        `Some pricings could not be added to the collection due to errors: ${data.pricingsWithErrors.map((p: { name: string; error: string }) => p.name).join(' | ')}. Do you still want to save the collection and add them again manually?`,
-        { danger: false }
-      )
-        .then(() => {
-          router.push('/me/collections');
-        })
-        .catch(() => {
-          if (selectedOrg) {
-            deleteCollection(selectedOrg.id, collectionName, true).then(() => {
-              router.push('/me/collections');
-            });
-          }
-        });
-    } else {
-      router.push('/me/collections');
-    }
-  }
 
   function handleAddCollectionClick() {
     handleSubmit();
@@ -248,6 +234,7 @@ export default function CreateCollectionForm({ setShowLoading }: CreateCollectio
           <div className="mb-12" />
         </>
       )}
+      <UploadChecklistModal checklist={checklist} />
     </form>
   );
 }

@@ -33,6 +33,38 @@ export interface ServiceLink {
   [field: string]: unknown;
 }
 
+/** MARKDOWN is the only kind so far; the type leaves room for others (e.g. a link). */
+export type ConsumptionTermType = 'MARKDOWN' | (string & {});
+
+/**
+ * A card about how the service's API is consumed (quotas, rate limits, fair use...).
+ * A MARKDOWN term names an uploaded Markdown file by `documentId`; its text is read
+ * on demand. Fields other than the named ones are kept as given.
+ */
+export interface ServiceConsumptionTerm {
+  type: ConsumptionTermType;
+  title: string;
+  description: string;
+  documentId: string;
+  /** Of the stored file; the API copies them from it on save. */
+  fileName: string;
+  size: number;
+  [field: string]: unknown;
+}
+
+/** An uploaded Markdown file of a consumption term. */
+export interface ServiceDocumentSummary {
+  id: string;
+  fileName: string;
+  size: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServiceDocument extends ServiceDocumentSummary {
+  content: string;
+}
+
 export interface ServiceNode {
   id: string;
   parentId: string | null;
@@ -46,6 +78,8 @@ export interface ServiceNode {
   attributes: Record<string, unknown>;
   /** The ways the service is used (web app, API, bot...), grouped by channel when shown. */
   interfaces: ServiceInterface[];
+  /** How the service's API is consumed: Markdown files, shown between its pricings and its links. */
+  consumptionTerms: ServiceConsumptionTerm[];
   /** Pages answering questions about the service's terms. */
   links: ServiceLink[];
 }
@@ -81,6 +115,7 @@ function normalize(view: ServiceTreeView): ServiceTreeView {
       ...node,
       attributes: node.attributes ?? {},
       interfaces: node.interfaces ?? [],
+      consumptionTerms: node.consumptionTerms ?? [],
       links: node.links ?? [],
     })),
   };
@@ -138,5 +173,48 @@ export function useServiceTreeApi() {
     [fetchWithInterceptor]
   );
 
-  return { getServiceTree, getMemberServiceTree, saveServiceTree };
+  /** Uploads the Markdown file of a consumption term, before the tree that names it is saved. */
+  const uploadServiceDocument = useCallback(
+    async (
+      organizationId: string,
+      file: { fileName: string; content: string }
+    ): Promise<ServiceDocumentSummary> => {
+      const res = await fetchWithInterceptor(
+        `${BASE_PATH}/orgs/${organizationId}/services/documents`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileName: file.fileName, content: file.content }),
+        }
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Failed to upload the file');
+      }
+      return res.json();
+    },
+    [fetchWithInterceptor]
+  );
+
+  /** The text of a consumption term's file, read like the tree (`publicView` sends no credentials). */
+  const getServiceDocument = useCallback(
+    async (organizationId: string, documentId: string, publicView = false): Promise<ServiceDocument> => {
+      const url = `${BASE_PATH}/orgs/${organizationId}/services/documents/${encodeURIComponent(documentId)}`;
+      const res = publicView ? await fetch(url, { credentials: 'omit' }) : await fetchWithInterceptor(url);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Failed to load the file');
+      }
+      return res.json();
+    },
+    [fetchWithInterceptor]
+  );
+
+  return {
+    getServiceTree,
+    getMemberServiceTree,
+    saveServiceTree,
+    uploadServiceDocument,
+    getServiceDocument,
+  };
 }

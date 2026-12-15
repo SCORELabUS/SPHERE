@@ -7,8 +7,10 @@ import SlugPreview from '../../../core/components/slug-preview';
 import BlockAlert from '../../../core/components/block-alert';
 import { usePricingsApi } from '../../api/pricingsApi';
 import { useRouter } from '../../../core/hooks/useRouter';
-import { retrievePricingFromYaml } from 'pricing4ts';
 import customAlert from '../../../core/utils/custom-alert';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { pricingUploadChecks, runPricingUpload } from '../../../core/utils/upload-checklist-run';
 import { Organization, useOrganizationsApi } from '../../../organization/api/organizationsApi';
 import { useAuth } from '../../../auth/hooks/useAuth';
 import {
@@ -28,6 +30,7 @@ export default function CreatePricingForm() {
   const [dismissedPermissionError, setDismissedPermissionError] = useState(false);
 
   const { createPricing } = usePricingsApi();
+  const checklist = useUploadChecklist();
   const { getOrgPermissions } = useOrganizationsApi();
   const { authUser } = useAuth();
   const router = useRouter();
@@ -72,9 +75,15 @@ export default function CreatePricingForm() {
       return;
     }
 
-    file.text().then(text => {
-      try {
-        const uploadedPricing = retrievePricingFromYaml(text);
+    const organizationId = selectedOrg.id;
+    const run = checklist.begin({
+      title: 'Uploading your pricing',
+      subject: file.name,
+      checks: pricingUploadChecks({ readsFile: true }),
+    });
+    void runPricingUpload(run, {
+      file,
+      upload: uploadedPricing => {
         setErrors([]);
         const formData = new FormData();
         if (!useYamlName && pricingName.trim()) {
@@ -86,14 +95,17 @@ export default function CreatePricingForm() {
         const fields = visibilityFormFields(visibility);
         formData.append('private', fields.private);
         formData.append('unlisted', fields.unlisted);
-        createPricing(formData, selectedOrg.id, setErrors).then(() => {
-          router.push('/');
-        }).catch((error) => {
-          console.error('Error creating pricing:', error);
-        });
-      } catch (e) {
-        setErrors([(e as Error).message]);
-      }
+        return createPricing(formData, organizationId, setErrors);
+      },
+      success: (_created, uploadedPricing) => ({
+        summary: `${uploadedPricing.saasName} ${uploadedPricing.version} is published.`,
+        done: { label: 'Continue', onDone: () => router.push('/') },
+      }),
+    }).then(outcome => {
+      if (outcome.ok) return;
+      // The same errors the form always listed: the parser's, or SPHERE's (set by createPricing).
+      if (outcome.stage === 'file') setErrors([outcome.error]);
+      if (outcome.stage === 'sphere') console.error('Error creating pricing:', outcome.cause);
     });
   };
 
@@ -185,6 +197,7 @@ export default function CreatePricingForm() {
       )}
 
       <div className="h-12" />
+      <UploadChecklistModal checklist={checklist} />
     </form>
   );
 }

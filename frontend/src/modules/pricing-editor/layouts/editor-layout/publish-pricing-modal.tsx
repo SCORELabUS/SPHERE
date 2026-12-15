@@ -1,9 +1,10 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   FiArrowUpRight,
   FiCheck,
   FiFilePlus,
+  FiGitPullRequest,
   FiGlobe,
   FiLink,
   FiLock,
@@ -13,17 +14,31 @@ import {
 } from 'react-icons/fi';
 import { retrievePricingFromYaml } from 'pricing4ts';
 import { usePricingsApi } from '../../../pricing/api/pricingsApi';
-import { Organization, useOrganizationsApi } from '../../../organization/api/organizationsApi';
+import {
+  getPublicOrganization,
+  Organization,
+  useOrganizationsApi,
+} from '../../../organization/api/organizationsApi';
 import { useRouter } from '../../../core/hooks/useRouter';
 import OrgAvatar from '../../../core/components/org-avatar';
 import customConfirm from '../../../core/utils/custom-confirm';
 import { useEditorValue } from '../../hooks/useEditorValue';
 import { stampVersionMetadata, toDatetimeLocalValue } from '../../utils/publish-metadata';
+import type { EditorSourcePricing } from '../../contexts/editorValueContext';
+import type { ProposalBase, ProposalTarget } from './propose-changes-modal';
 import { visibilityFormFields } from '../../../core/utils/pricing-visibility';
+import UploadChecklistModal from '../../../core/components/upload-checklist-modal';
+import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
+import { pricingUploadChecks, runPricingUpload } from '../../../core/utils/upload-checklist-run';
 
 interface PublishPricingModalProps {
   yaml: string;
   onClose: () => void;
+  /**
+   * The chosen pricing does not let the caller publish versions (no CREATE):
+   * the draft can be proposed to it as a pull request instead.
+   */
+  onPropose: (proposal: { target: ProposalTarget; base: ProposalBase | null }) => void;
 }
 type Visibility = 'Public' | 'Unlisted' | 'Private';
 interface VisibilityChoice {
@@ -68,9 +83,19 @@ const formatDate = (date: string | Date) => {
 const sameName = (pricing: AccessiblePricing, name?: string) =>
   pricing.name.trim().toLowerCase() === name?.trim().toLowerCase();
 
-export default function PublishPricingModal({ yaml, onClose }: PublishPricingModalProps) {
+/** Whether the caller may publish versions of the chosen pricing, as far as it is known. */
+type VersionAccess = 'checking' | 'publish' | 'propose';
+
+export default function PublishPricingModal({ yaml, onClose, onPropose }: PublishPricingModalProps) {
   const router = useRouter();
-  const { createPricing, createPricingVersion, getPermissionBasedUserPricings, getPricingBySlug } = usePricingsApi();
+  const {
+    createPricing,
+    createPricingVersion,
+    getPermissionBasedUserPricings,
+    getPricingBySlug,
+    getPricingPermissions,
+  } = usePricingsApi();
+  const checklist = useUploadChecklist();
   const { sourcePricing } = useEditorValue();
   const { getMyOrganizations } = useOrganizationsApi();
   const parsedPricing = useMemo(() => {
@@ -103,6 +128,7 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
   const [releaseAt, setReleaseAt] = useState(() => toDatetimeLocalValue(new Date()));
   const [releaseAtEdited, setReleaseAtEdited] = useState(false);
   const [existingVersions, setExistingVersions] = useState<string[]>([]);
+  const [versionAccess, setVersionAccess] = useState<VersionAccess>('checking');
 
   useEffect(() => {
     let active = true;
@@ -178,30 +204,86 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
     };
   }, [getPermissionBasedUserPricings, parsedPricing.pricing?.saasName]);
 
-  // Opened from a published pricing: the new version goes back to that pricing.
+  // The pricing the editor was opened from, read by itself, as anyone who reads it gets it.
+  const readSourcePricing = useCallback(
+    async (source: EditorSourcePricing): Promise<AccessiblePricing | null> => {
+      const data = await getPricingBySlug(source.slug, source.organizationId, source.collectionSlug);
+      const latest = data.versions?.[0];
+      if (!latest) return null;
+      const organization = await getPublicOrganization(source.organizationId).catch(() => null);
+      return {
+        id: data.pricingId ?? `${source.organizationId}/${source.slug}`,
+        name: data.name ?? source.name,
+        slug: source.slug,
+        version: latest.version,
+        createdAt: latest.createdAt,
+        private: latest.private === true,
+        organization: {
+          id: source.organizationId,
+          name: organization?.name ?? '',
+          displayName: organization?.displayName || organization?.name || '',
+          avatar: null,
+        },
+        collection: data.collection?.slug
+          ? { id: data.collection.id, name: data.collection.name, slug: data.collection.slug }
+          : null,
+      };
+    },
+    [getPricingBySlug]
+  );
+
+  // Opened from a published pricing: the new version goes back to that pricing. A
+  // pricing of an organization the caller is not in is not among theirs: it is read
+  // on its own, so they can still propose their changes to it.
   useEffect(() => {
     if (!sourcePricing) return;
     let active = true;
     getPermissionBasedUserPricings({ name: sourcePricing.name, limit: 20, offset: 0 })
-      .then(result => {
-        if (!active) return;
-        const source = (result.pricings ?? []).find(
+      .then(result =>
+        (result.pricings ?? []).find(
           (pricing: AccessiblePricing) =>
             pricing.slug === sourcePricing.slug &&
             pricing.organization.id === sourcePricing.organizationId
-        );
-        if (source && !didSetDefaultPricing.current) {
-          didSetDefaultPricing.current = true;
-          setSelectedPricing(source);
-          setVersionVisibility(source.private ? 'Private' : 'Public');
-          setDestination('version');
-        }
+        )
+      )
+      .catch(() => undefined)
+      .then(found => found ?? readSourcePricing(sourcePricing))
+      .then(source => {
+        if (!active || !source || didSetDefaultPricing.current) return;
+        didSetDefaultPricing.current = true;
+        setSelectedPricing(source);
+        setVersionVisibility(source.private ? 'Private' : 'Public');
+        setDestination('version');
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [getPermissionBasedUserPricings, sourcePricing]);
+  }, [getPermissionBasedUserPricings, readSourcePricing, sourcePricing]);
+
+  // Publishing a version takes CREATE ("POST") on the pricing; without it the draft is proposed.
+  useEffect(() => {
+    setVersionAccess('checking');
+    if (!selectedPricing) return;
+    let active = true;
+    getPricingPermissions(
+      selectedPricing.organization.id,
+      selectedPricing.slug,
+      selectedPricing.collection?.slug ?? null
+    )
+      .then(permissions => {
+        if (active) setVersionAccess(permissions.CREATE ? 'publish' : 'propose');
+      })
+      // Someone outside the pricing's organization is refused its permissions (403): they
+      // have none, so they propose. Any other failure leaves publishing to the server.
+      .catch((error: { status?: number }) => {
+        if (!active) return;
+        setVersionAccess(error?.status === 401 || error?.status === 403 ? 'propose' : 'publish');
+      });
+    return () => {
+      active = false;
+    };
+  }, [getPricingPermissions, selectedPricing]);
 
   // Versions already published on the destination, to flag a clash before sending.
   useEffect(() => {
@@ -288,48 +370,73 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
     const publishedAt = releaseDate ?? new Date();
     const versionYaml =
       destination === 'version' ? stampVersionMetadata(yaml, trimmedVersionName, publishedAt) : yaml;
+    const fileName = `${parsedPricing.pricing.saasName || 'pricing'}.yaml`;
     const formData = new FormData();
-    formData.append(
-      'yaml',
-      new File([versionYaml], `${parsedPricing.pricing.saasName || 'pricing'}.yaml`, {
-        type: 'application/x-yaml',
-      })
-    );
+    formData.append('yaml', new File([versionYaml], fileName, { type: 'application/x-yaml' }));
+    const targetPricing = destination === 'version' ? selectedPricing : null;
+    const targetOrganization = selectedOrg;
+    const draft = parsedPricing.pricing;
+    const newPricingName = pricingName.trim();
+
+    // The draft is checked as it was when the button was enabled; SPHERE's
+    // checks come from its answer to the upload.
+    const run = checklist.begin({
+      title: targetPricing ? 'Publishing a new version' : 'Publishing to SPHERE',
+      subject: fileName,
+      checks: pricingUploadChecks({ readsFile: false }),
+    });
     try {
-      if (destination === 'version' && selectedPricing) {
-        // Multer needs the text fields before the file to place it, so the
-        // file is re-appended last.
-        const file = formData.get('yaml') as File;
-        formData.delete('yaml');
-        formData.append('private', versionVisibility === 'Private' ? 'true' : 'false');
-        formData.append('createdAt', publishedAt.toISOString());
-        formData.append('yaml', file);
-        await createPricingVersion(
-          formData,
-          selectedPricing.organization.id,
-          selectedPricing.slug,
-          trimmedVersionName
-        );
-        onClose();
-        router.push(`/pricings/${selectedPricing.organization.id}/${selectedPricing.slug}`);
-      } else if (selectedOrg) {
-        formData.append('name', pricingName.trim());
-        formData.append('saasName', parsedPricing.pricing.saasName);
-        formData.append('version', parsedPricing.pricing.version);
-        const fields = visibilityFormFields(visibility);
-        formData.append('private', fields.private);
-        formData.append('unlisted', fields.unlisted);
-        const createdPricing = await createPricing(formData, selectedOrg.id, publishErrors =>
-          setErrors(publishErrors.map(formatPublishError))
-        );
-        if (!createdPricing) return;
-        onClose();
-        router.push(`/pricings/${selectedOrg.id}/${createdPricing.slug}`);
+      const outcome = await runPricingUpload(run, {
+        text: yaml,
+        upload: async (): Promise<string | null> => {
+          if (targetPricing) {
+            // Multer needs the text fields before the file to place it, so the
+            // file is re-appended last.
+            const file = formData.get('yaml') as File;
+            formData.delete('yaml');
+            formData.append('private', versionVisibility === 'Private' ? 'true' : 'false');
+            formData.append('createdAt', publishedAt.toISOString());
+            formData.append('yaml', file);
+            await createPricingVersion(
+              formData,
+              targetPricing.organization.id,
+              targetPricing.slug,
+              trimmedVersionName
+            );
+            return `/pricings/${targetPricing.organization.id}/${targetPricing.slug}`;
+          }
+          if (!targetOrganization) return null;
+          formData.append('name', newPricingName);
+          formData.append('saasName', draft.saasName);
+          formData.append('version', draft.version);
+          const fields = visibilityFormFields(visibility);
+          formData.append('private', fields.private);
+          formData.append('unlisted', fields.unlisted);
+          const createdPricing = await createPricing(formData, targetOrganization.id, publishErrors =>
+            setErrors(publishErrors.map(formatPublishError))
+          );
+          return createdPricing ? `/pricings/${targetOrganization.id}/${createdPricing.slug}` : null;
+        },
+        success: path => ({
+          summary: targetPricing
+            ? `Version ${trimmedVersionName} was added to ${targetPricing.name}.`
+            : `${newPricingName} is published.`,
+          done: path
+            ? {
+                label: 'Open pricing',
+                onDone: () => {
+                  onClose();
+                  router.push(path);
+                },
+              }
+            : { label: 'Close' },
+        }),
+      });
+      if (!outcome.ok && outcome.stage === 'sphere') {
+        const message =
+          outcome.cause instanceof Error ? outcome.error : 'The pricing could not be published.';
+        setErrors(current => (current.length ? current : [formatPublishError(message)]));
       }
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'The pricing could not be published.';
-      setErrors(current => (current.length ? current : [formatPublishError(message)]));
     } finally {
       setIsPublishing(false);
     }
@@ -338,9 +445,32 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
     parsedPricing.pricing &&
     !isPublishing &&
     (destination === 'version'
-      ? selectedPricing && trimmedVersionName && !versionNameError && !releaseDateError
+      ? selectedPricing &&
+        versionAccess === 'publish' &&
+        trimmedVersionName &&
+        !versionNameError &&
+        !releaseDateError
       : selectedOrg && pricingName.trim())
   );
+  // A new version of a pricing the caller may not publish to: the draft is proposed to it.
+  const proposing = destination === 'version' && !!selectedPricing && versionAccess === 'propose';
+  const handlePropose = () => {
+    if (!proposing || !selectedPricing || !parsedPricing.pricing) return;
+    const source = cameFromSelected ? sourcePricing : null;
+    onPropose({
+      target: {
+        organizationId: selectedPricing.organization.id,
+        slug: selectedPricing.slug,
+        collectionSlug: selectedPricing.collection?.slug ?? null,
+        name: selectedPricing.name,
+        ...(source?.pricingId ? { pricingId: source.pricingId } : {}),
+      },
+      base:
+        source?.versionId && source.baseYaml !== undefined
+          ? { id: source.versionId, version: source.version, yaml: source.baseYaml }
+          : null,
+    });
+  };
   const searchTerm = pricingSearch.trim();
   const draftMatchIds = new Set(matchingPricings.map(pricing => pricing.id));
   // With nothing typed, the pricings named like the draft come first.
@@ -545,7 +675,15 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
                         )}
                       </motion.div>
                     </div>
-                    {selectedPricing ? (
+                    {selectedPricing && versionAccess === 'checking' ? (
+                      <p className="text-xs text-tp-muted">
+                        Checking whether you can publish versions of {selectedPricing.name}…
+                      </p>
+                    ) : null}
+                    {selectedPricing && proposing ? (
+                      <ProposeInstead pricingName={selectedPricing.name} />
+                    ) : null}
+                    {selectedPricing && versionAccess === 'publish' ? (
                       <VisibilityPicker
                         value={versionVisibility}
                         onChange={setVersionVisibility}
@@ -557,7 +695,7 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
                         }
                       />
                     ) : null}
-                    {selectedPricing ? (
+                    {selectedPricing && versionAccess === 'publish' ? (
                       <VersionDetails
                         versionName={versionName}
                         onVersionNameChange={value => {
@@ -603,7 +741,9 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
           <p className="hidden text-xs text-tp-muted sm:block">
             {destination === 'version'
               ? selectedPricing
-                ? `Adding a ${versionVisibility.toLowerCase()} version to ${selectedPricing.name}.`
+                ? proposing
+                  ? `Your changes will be proposed to ${selectedPricing.name} as a pull request.`
+                  : `Adding a ${versionVisibility.toLowerCase()} version to ${selectedPricing.name}.`
                 : 'Select a pricing to add a version.'
               : 'A new pricing will be created in the selected organization.'}
           </p>
@@ -615,21 +755,34 @@ export default function PublishPricingModal({ yaml, onClose }: PublishPricingMod
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={handlePublish}
-              disabled={!canPublish}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-tp-primary px-4 py-2 text-sm font-semibold text-tp-on-primary transition-all hover:bg-tp-primary-hover disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {isPublishing
-                ? 'Publishing…'
-                : destination === 'version'
-                  ? 'Publish version'
-                  : 'Publish'}
-              {!isPublishing ? <FiArrowUpRight className="h-4 w-4" /> : null}
-            </button>
+            {proposing ? (
+              <button
+                type="button"
+                onClick={handlePropose}
+                disabled={!parsedPricing.pricing}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-tp-primary px-4 py-2 text-sm font-semibold text-tp-on-primary transition-all hover:bg-tp-primary-hover disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <FiGitPullRequest className="h-4 w-4" />
+                Propose changes
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handlePublish}
+                disabled={!canPublish}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-tp-primary px-4 py-2 text-sm font-semibold text-tp-on-primary transition-all hover:bg-tp-primary-hover disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isPublishing
+                  ? 'Publishing…'
+                  : destination === 'version'
+                    ? 'Publish version'
+                    : 'Publish'}
+                {!isPublishing ? <FiArrowUpRight className="h-4 w-4" /> : null}
+              </button>
+            )}
           </div>
         </footer>
+        <UploadChecklistModal checklist={checklist} />
       </motion.div>
     </motion.div>
   );
@@ -685,6 +838,24 @@ function DestinationButton({
       <span className={active ? 'text-tp-primary' : ''}>{icon}</span>
       {title}
     </button>
+  );
+}
+/** In place of the version's details when the caller may not publish versions of the pricing. */
+function ProposeInstead({ pricingName }: { pricingName: string }) {
+  return (
+    <div
+      role="note"
+      className="rounded-xl border border-tp-severity-info-border bg-tp-severity-info-bg px-4 py-3"
+    >
+      <p className="flex items-start gap-2 text-sm font-medium text-tp-ink">
+        <FiLock aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-tp-severity-info" />
+        You don't have permission to publish versions of {pricingName}
+      </p>
+      <p className="mt-1 pl-6 text-xs leading-5 text-tp-slate">
+        You can propose your changes as a pull request instead. The maintainers of {pricingName} review
+        it and decide whether to publish it as a new version.
+      </p>
+    </div>
   );
 }
 function EmptyState({ children }: { children: React.ReactNode }) {
