@@ -23,7 +23,7 @@ const emails = 'subscriptionContext["emails"] < pricingContext.usageLimits.email
 test('each tracked and renewable limit is required in both expressions, in either order', () => {
   assert.equal(analyzePricingEnforceability(seed(`(${emails}) && ${flag} && ${seats}`, `${seats} && (${emails} && ${flag})`)).enforceable, true);
   const bad = analyzePricingEnforceability(seed(`${emails} && ${flag} && ${seats}`, `${seats} && ${flag}`));
-  assert.deepEqual(bad.issues.map(issue => issue.path), ['features.invites.serverExpression']);
+  assert.deepEqual(bad.issues.map(issue => issue.path.join('.')), ['features.invites.serverExpression']);
   assert.match(bad.issues[0].message, /emails/);
 });
 
@@ -40,5 +40,5 @@ test('numeric features and text functional features are reported independently o
   const pricing = seed(`${flag} && ${seats} && ${emails}`);
   Object.assign(pricing.features.invites, { valueType: 'TEXT', defaultValue: 'WEEKLY' });
   Object.assign(pricing.features.support, { valueType: 'NUMERIC', defaultValue: 3 });
-  assert.deepEqual(analyzePricingEnforceability(pricing).issues.map(issue => issue.path), ['features.invites', 'features.support']);
+  assert.deepEqual(analyzePricingEnforceability(pricing).issues.map(issue => issue.path.join('.')), ['features.invites.valueType', 'features.support.valueType']);
 });

@@ -1,4 +1,5 @@
-import { LintContext, isPlainObject } from './context';
+import { analyzePricingEnforceability } from '../../../../core/utils/pricing-enforceability';
+import { LintContext, formatPath, isPlainObject } from './context';
 import { Pricing2YamlDocument } from './document';
 import { checkAddOns } from './rules/addons';
 import { checkFeatures } from './rules/features';
@@ -72,6 +73,11 @@ export function lintPricing2Yaml(text: string): LintResult {
   checkPlans(context, index);
   checkAddOns(context, index);
   checkUnreferencedElements(context, index);
+
+  const errors = new Set(context.collect().filter(diagnostic => diagnostic.severity === 'error').map(diagnostic => diagnostic.path));
+  for (const { path, message } of analyzePricingEnforceability(pricing).issues) {
+    if (!errors.has(formatPath(path))) context.warn('pricing-not-enforceable', message, path);
+  }
 
   return {
     diagnostics: sortDiagnostics([...parserDiagnostics, ...context.collect()]),

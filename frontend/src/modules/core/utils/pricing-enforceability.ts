@@ -1,13 +1,23 @@
 import { parse, type Expression, type MemberExpression, type PrivateIdentifier } from 'acorn';
-import type { Pricing } from 'pricing4ts';
 
 export interface EnforceabilityIssue {
-  path: string;
+  path: string[];
   message: string;
 }
 
 const functionalTypes = new Set(['INFORMATION', 'INTEGRATION', 'DOMAIN', 'AUTOMATION', 'MANAGEMENT']);
+const extraFunctionalTypes = new Set(['GUARANTEE', 'SUPPORT', 'PAYMENT']);
 const comparisons = new Set(['<', '<=', '>', '>=']);
+
+function mapOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function enumName(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toUpperCase() : '';
+}
 
 function memberPath(node: MemberExpression['object'] | PrivateIdentifier): string[] | undefined {
   if (node.type === 'Identifier') return [node.name];
@@ -48,7 +58,7 @@ function hasComparison(clause: Expression, limit: string): boolean {
   return (usage(clause.left) && allowance(clause.right)) || (allowance(clause.left) && usage(clause.right));
 }
 
-function checkExpression(value: string | undefined, path: string, feature: string, limits: string[]): EnforceabilityIssue | undefined {
+function checkExpression(value: string | undefined, path: string[], feature: string, limits: string[]): EnforceabilityIssue | undefined {
   if (!value?.trim()) return { path, message: 'Add an expression that checks whether this feature is enabled.' };
 
   let clauses: Expression[];
@@ -70,51 +80,75 @@ function checkExpression(value: string | undefined, path: string, feature: strin
   if (missing.length > 0) return { path, message: `Require ${missing.join(' and ')} with &&.` };
 }
 
-/** Checks declared structure without executing expressions or contacting a subscription service. */
-export function analyzePricingEnforceability(pricing: Pricing): { enforceable: boolean; issues: EnforceabilityIssue[] } {
+/** Reads the declared structure of either parsed YAML or a Pricing4TS document. */
+export function analyzePricingEnforceability(document: unknown): { enforceable: boolean; issues: EnforceabilityIssue[] } {
+  const pricing = mapOf(document);
+  const features = mapOf(pricing.features);
   const issues: EnforceabilityIssue[] = [];
   const trackedLimitsByFeature = new Map<string, string[]>();
-  for (const [name, limit] of Object.entries(pricing.usageLimits ?? {})) {
-    if (limit.type !== 'RENEWABLE' && !(limit.type === 'NON_RENEWABLE' && limit.trackable === true)) continue;
-    for (const feature of new Set(limit.linkedFeatures ?? [])) {
-      const limits = trackedLimitsByFeature.get(feature) ?? [];
+  for (const [name, entry] of Object.entries(mapOf(pricing.usageLimits))) {
+    const limit = mapOf(entry);
+    const type = enumName(limit.type);
+    const trackable = limit.trackable === true || enumName(limit.trackable) === 'TRUE';
+    if (type !== 'RENEWABLE' && !(type === 'NON_RENEWABLE' && trackable)) continue;
+    if (!Array.isArray(limit.linkedFeatures)) continue;
+    for (const feature of new Set(limit.linkedFeatures)) {
+      if (typeof feature !== 'string') continue;
+      const featureKey = feature.trim();
+      const limits = trackedLimitsByFeature.get(featureKey) ?? [];
       limits.push(name);
-      trackedLimitsByFeature.set(feature, limits);
+      trackedLimitsByFeature.set(featureKey, limits);
     }
   }
 
-  for (const [name, feature] of Object.entries(pricing.features ?? {})) {
-    const path = `features.${name}`;
-    const functional = functionalTypes.has(feature.type);
-    if (functional && (feature.valueType !== 'BOOLEAN' || typeof feature.defaultValue !== 'boolean'
-      || (feature.value != null && typeof feature.value !== 'boolean'))) {
-      issues.push({ path, message: 'Functional features must be Boolean. Put quantities in a linked usage limit.' });
-    } else if (!functional && (feature.valueType === 'NUMERIC' || typeof feature.defaultValue === 'number' || typeof feature.value === 'number')) {
-      issues.push({ path, message: 'Extra-functional features accept Boolean or text values. Put quantities in a usage limit.' });
-    }
-    if (!functional) continue;
-    const limits = trackedLimitsByFeature.get(name) ?? [];
-    const client = checkExpression(feature.expression, `${path}.expression`, name, limits);
-    if (client) issues.push(client);
-    if (feature.serverExpression != null) {
-      const server = checkExpression(feature.serverExpression, `${path}.serverExpression`, name, limits);
-      if (server) issues.push(server);
+  for (const [name, entry] of Object.entries(features)) {
+    const feature = mapOf(entry);
+    const path = ['features', name];
+    const type = enumName(feature.type);
+    const valueType = enumName(feature.valueType);
+    const functional = functionalTypes.has(type);
+    if (functional) {
+      const field = valueType === 'TEXT' || valueType === 'NUMERIC' ? 'valueType'
+        : feature.defaultValue != null && typeof feature.defaultValue !== 'boolean' ? 'defaultValue'
+          : feature.value != null && typeof feature.value !== 'boolean' ? 'value' : undefined;
+      if (field) {
+        issues.push({ path: [...path, field], message: 'Functional features must be Boolean. Put quantities in a linked usage limit.' });
+      }
+
+      const limits = trackedLimitsByFeature.get(name) ?? [];
+      if (feature.expression == null || typeof feature.expression === 'string') {
+        const client = checkExpression(feature.expression ?? undefined, [...path, 'expression'], name, limits);
+        if (client) issues.push(client);
+      }
+      if (typeof feature.serverExpression === 'string') {
+        const server = checkExpression(feature.serverExpression, [...path, 'serverExpression'], name, limits);
+        if (server) issues.push(server);
+      }
+    } else if (extraFunctionalTypes.has(type)) {
+      const field = valueType === 'NUMERIC' ? 'valueType'
+        : typeof feature.defaultValue === 'number' ? 'defaultValue'
+          : typeof feature.value === 'number' ? 'value' : undefined;
+      if (field) {
+        issues.push({ path: [...path, field], message: 'Extra-functional features accept Boolean or text values. Put quantities in a usage limit.' });
+      }
     }
   }
 
-  const sections: [string, Record<string, { features?: Record<string, { value?: unknown }> }> | undefined][] = [
-    ['plans', pricing.plans], ['addOns', pricing.addOns],
-  ];
-  for (const [section, entries] of sections) {
-    for (const [entryName, entry] of Object.entries(entries ?? {})) {
-      for (const [name, feature] of Object.entries(entry.features ?? {})) {
-        const type = pricing.features[name]?.type;
-        if (feature.value == null || (typeof feature.value !== 'number' && (!type || !functionalTypes.has(type) || typeof feature.value === 'boolean'))) continue;
-        // A declared non-Boolean/NUMERIC type is already reported on the feature.
-        const declared = pricing.features[name]?.valueType;
-        if (declared === 'NUMERIC' || (type && functionalTypes.has(type) && declared !== 'BOOLEAN')) continue;
+  for (const section of ['plans', 'addOns']) {
+    for (const [entryName, entry] of Object.entries(mapOf(pricing[section]))) {
+      for (const [name, override] of Object.entries(mapOf(mapOf(entry).features))) {
+        const declaredFeature = mapOf(Object.prototype.hasOwnProperty.call(features, name) ? features[name] : undefined);
+        const type = enumName(declaredFeature.type);
+        const declared = enumName(declaredFeature.valueType);
+        const value = mapOf(override).value;
+        const functional = functionalTypes.has(type);
+        if (value == null || declared === 'NUMERIC') continue;
+        const invalid = functional
+          ? declared === 'BOOLEAN' && typeof value !== 'boolean'
+          : extraFunctionalTypes.has(type) && typeof value === 'number';
+        if (!invalid) continue;
         issues.push({
-          path: `${section}.${entryName}.features.${name}.value`,
+          path: [section, entryName, 'features', name, 'value'],
           message: 'Use an allowed feature value. Put quantities in a linked usage limit.',
         });
       }
