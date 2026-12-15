@@ -190,6 +190,43 @@ describe('Consumption terms', () => {
     expect(after.body.nodes[0].consumptionTerms).toEqual([]);
     expect(after.body.revision).toBe(2);
   });
+  it('keeps collection totals scoped to the reader and preserves history on removal', async () => {
+    const { auth, organizationId } = await owner();
+    const member = await owner();
+    await createMembership(member.user.id, organizationId, 'MEMBER');
+    const { body: collection } = await request(app)
+      .post(BASE_PATH + '/collections/' + organizationId)
+      .set(auth)
+      .send({ name: 'Documents', private: false, pricings: [] })
+      .expect(201);
+    const { body: term } = await request(app).post(base).set(auth)
+      .send({ action: 'create', organizationId, name: 'Account rules', version: '1', content: 'First' })
+      .expect(201);
+    const path = base + '/' + term.id;
+    const move = (revision: number, collectionId: string | null, headers = auth) =>
+      request(app).post(path).set(headers).send({ action: 'move', revision, collectionId });
+    const cards = async (as?: string) => {
+      const response = await request(app).get(base).set(auth).query({ organizationId, as }).expect(200);
+      return response.body.filter((item: {collectionId:string}) => item.collectionId === collection.id);
+    };
+    await move(1, collection.id, member.auth).expect(403);
+    await move(1, collection.id).expect(200);
+    await request(app).post(path).set(auth)
+      .send({ action:'publish', revision:2, version:'2', content:'Second' }).expect(200);
+    expect(await cards()).toHaveLength(1);
+    expect(await cards('any')).toHaveLength(1);
+    await request(app).post(path).set(auth)
+      .send({action:'visibility', revision:3, allVersions:true, private:true}).expect(200);
+    expect(await cards()).toHaveLength(1);
+    expect(await cards('visitor')).toHaveLength(0);
+    expect(await cards('any')).toHaveLength(0);
+    expect(await cards(member.user.id)).toHaveLength(0);
+    await move(3, null).expect(409);
+    await move(4, null).expect(200);
+    expect(await cards()).toHaveLength(0);
+    expect((await request(app).get(path).set(auth).expect(200)).body.versions).toHaveLength(2);
+  });
+
   it('imports Markdown histories from a ZIP and exports them', async () => {
     const { auth, organizationId } = await owner();
     const archive = archiver('zip');
