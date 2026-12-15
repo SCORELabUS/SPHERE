@@ -1,7 +1,7 @@
 import type { ServiceNode } from '../../../../api/serviceTreeApi';
 import { KNOWN_CHANNELS, interfaceExtras, normalizeInterface } from './interfaces';
 import { isWebAddress, linkExtras, normalizeLink } from './links';
-import { TERM_TYPES, termExtras, normalizeTerm } from './consumptionTerms';
+
 import { childrenOf, newServiceId } from './tree';
 
 // The JSON view writes the tree nested, as it is read: each service holds the
@@ -20,7 +20,7 @@ import { childrenOf, newServiceId } from './tree';
 //       "description": "Code hosting",
 //       "pricings": ["github"],
 //       "interfaces": [{ "name": "REST API", "channel": "programmatic", "mechanisms": ["HTTPS"] }],
-//       "consumptionTerms": [{ "type": "markdown", "title": "Fair use", "documentId": "<id of an uploaded file>" }],
+//       "consumptionTerms": [{ "type": "artifact", "documentId": "<consumption term ID>" }],
 //       "customers": ["Acme"],
 //       "services": [{ "name": "Actions", "kind": "dependent", "dependency": "functional" }]
 //     }
@@ -96,20 +96,9 @@ function writeInterface(item: ServiceNode['interfaces'][number]): Record<string,
   return Object.assign(out, Object.fromEntries(interfaceExtras(item)));
 }
 
-/**
- * A consumption term as written by hand: known types in lowercase, empty fields
- * left out. The file's name and size come from the stored file on save.
- */
-function writeTerm(term: ServiceNode['consumptionTerms'][number]): Record<string, unknown> {
-  const out: Record<string, unknown> = {
-    type: labelToJson(term.type, TERM_TYPES),
-    title: term.title,
-  };
-  if (term.description) out.description = term.description;
-  out.documentId = term.documentId;
-  out.fileName = term.fileName;
-  out.size = term.size;
-  return Object.assign(out, Object.fromEntries(termExtras(term)));
+// The service stores references only. Labels and versions are resolved by Sphere.
+function writeTerm(term: ServiceNode['consumptionTerms'][number]) {
+  return { type: term.type.toLowerCase(), documentId: term.documentId };
 }
 
 /** A link as written by hand: empty fields left out. */
@@ -135,7 +124,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** Reads the JSON view back into the tree, or says everything that is wrong with it. */
 export function parseTreeJson(
   text: string,
-  resolvePricing: PricingResolver
+  resolvePricing: PricingResolver,
+  existing: ServiceNode[] = []
 ): { nodes: ServiceNode[] } | { errors: string[] } {
   let data: unknown;
   try {
@@ -256,21 +246,32 @@ export function parseTreeJson(
       else
         raw.consumptionTerms.forEach((item, index) => {
           const at = `consumption term #${index + 1} of ${where}`;
-          if (!isObject(item))
-            return fail(`${at} must be an object with a "title" and the "documentId" of a file`);
-          if (typeof item.title !== 'string' || !item.title.trim()) fail(`${at} needs a "title"`);
-          if (typeof item.documentId !== 'string' || !/^[0-9a-f]{24}$/i.test(item.documentId.trim())) {
-            fail(`${at} needs the "documentId" of an uploaded file (upload it in the tree)`);
-          }
           if (
-            item.type !== undefined &&
-            (typeof item.type !== 'string' || !TERM_TYPES.includes(item.type.trim().toUpperCase()))
-          ) {
-            fail(`The "type" of ${at} must be "markdown"`);
-          }
-          if (item.description !== undefined && typeof item.description !== 'string')
-            fail(`The "description" of ${at} must be text`);
-          consumptionTerms.push(normalizeTerm(item));
+            !isObject(item) ||
+            Object.keys(item).some(key => !['type', 'documentId'].includes(key))
+          )
+            return fail(`${at} must only link an artifact by "documentId"`);
+          if (typeof item.documentId !== 'string' || !/^[0-9a-f]{24}$/i.test(item.documentId))
+            return fail(`${at} needs a consumption term "documentId"`);
+          const documentId = item.documentId.toLowerCase();
+          const type = String(item.type ?? 'artifact').toUpperCase();
+          const known = existing
+            .find(n => n.id === id)
+            ?.consumptionTerms.find(t => t.type === type && t.documentId === documentId);
+          if (type !== 'ARTIFACT' && !(type === 'MARKDOWN' && known))
+            return fail(`${at} must link a consumption term artifact`);
+          if (consumptionTerms.some(t => t.documentId === documentId))
+            return fail(`${at} is already linked`);
+          consumptionTerms.push(
+            known ?? {
+              type: 'ARTIFACT',
+              documentId,
+              title: documentId,
+              description: '',
+              fileName: '',
+              size: 0,
+            }
+          );
         });
     }
 

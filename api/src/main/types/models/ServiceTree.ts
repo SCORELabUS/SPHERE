@@ -44,10 +44,9 @@ export interface ServiceLink {
 }
 
 /**
- * The kinds of consumption term: MARKDOWN is the only one so far. The field
- * leaves room for others (e.g. a link to a page) without changing the shape.
+ * ARTIFACT resolves the latest visible version. MARKDOWN is a legacy reference.
  */
-export type ConsumptionTermType = 'MARKDOWN' | (string & {});
+export type ConsumptionTermType = 'MARKDOWN' | 'ARTIFACT' | (string & {});
 
 /**
  * A card about how the service's API is consumed (quotas, rate limits, capacity,
@@ -61,7 +60,7 @@ export interface ServiceConsumptionTerm {
   title: string;
   description: string;
   documentId: string;
-  /** Copied from the stored file on every save, so they cannot disagree with it. */
+  /** Current version label and zero bytes for artifacts, original metadata for legacy files. */
   fileName: string;
   size: number;
   [field: string]: unknown;

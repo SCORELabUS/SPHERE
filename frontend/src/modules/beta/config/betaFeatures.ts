@@ -20,6 +20,7 @@ export interface BetaFeature {
  *   },
  */
 export const BETA_FEATURES = {
+  'consumption-terms': { area:'Artifacts', name:'Consumption Terms', description:'Publish, follow and review versioned Markdown agreements in organizations, services and collections.' },
   'organization-services': {
     area: 'Organizations',
     name: 'Services',

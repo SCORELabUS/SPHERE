@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../../core/components/SphereSelect';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Iconify from '../../../../../core/components/iconify';
 import type { OrgPricing } from '../../../../api/organizationsApi';
@@ -214,9 +215,9 @@ export function ServiceDetailsForm({ node, nodes, onChange, onMove }: DetailsFor
 
       <label className="block">
         <span className={labelClass}>Inside</span>
-        <select
+        <SphereSelect
           value={node.parentId ?? ''}
-          onChange={e => onMove(e.target.value || null)}
+          onValueChange={choice => onMove(choice || null)}
           className={`${inputClass} cursor-pointer`}
         >
           {parents.map(option => (
@@ -224,7 +225,7 @@ export function ServiceDetailsForm({ node, nodes, onChange, onMove }: DetailsFor
               {option.label}
             </option>
           ))}
-        </select>
+        </SphereSelect>
       </label>
 
       {attributes.length > 0 && (
@@ -253,17 +254,42 @@ interface PickerProps {
 
 /** Links and unlinks the organization's pricings to a service. */
 export function PricingPicker({ node, pricings, error, onToggle }: PickerProps) {
+  return (
+    <ArtifactPicker
+      noun="pricing"
+      items={
+        pricings?.flatMap(p =>
+          p.pricingId
+            ? [{ id: p.pricingId, name: p.name, detail: p.collection?.name, private: p.private }]
+            : []
+        ) ?? null
+      }
+      selected={node.pricingIds}
+      error={error}
+      onToggle={onToggle}
+    />
+  );
+}
+
+export function ArtifactPicker({
+  noun,
+  items,
+  error,
+  selected,
+  onToggle,
+}: {
+  noun: string;
+  items: { id: string; name: string; detail?: string; private?: boolean }[] | null;
+  error: string | null;
+  selected: string[];
+  onToggle: (id: string) => void;
+}) {
   const [search, setSearch] = useState('');
-  const matching = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return (pricings ?? []).filter(
-      pricing =>
-        pricing.pricingId &&
-        (!term ||
-          pricing.name.toLowerCase().includes(term) ||
-          pricing.collection?.name.toLowerCase().includes(term))
-    );
-  }, [pricings, search]);
+  const term = search.trim().toLowerCase();
+  const matching = (items ?? []).filter(
+    item =>
+      !term || item.name.toLowerCase().includes(term) || item.detail?.toLowerCase().includes(term)
+  );
 
   return (
     <div className="rounded-xl border border-tp-hairline bg-tp-canvas p-3">
@@ -276,8 +302,8 @@ export function PricingPicker({ node, pricings, error, onToggle }: PickerProps) 
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="Search the organization's pricings..."
-          aria-label="Search the organization's pricings"
+          placeholder={`Search the organization's ${noun}s...`}
+          aria-label={`Search the organization's ${noun}s`}
           className={`${inputClass} pl-8`}
         />
       </div>
@@ -285,25 +311,25 @@ export function PricingPicker({ node, pricings, error, onToggle }: PickerProps) 
       <div className="mt-2 max-h-64 overflow-y-auto">
         {error ? (
           <p className="px-1 py-3 text-xs text-tp-severity-error">{error}</p>
-        ) : pricings === null ? (
+        ) : items === null ? (
           <p className="flex items-center gap-2 px-1 py-3 text-xs text-tp-steel">
-            <Iconify icon="mdi:loading" width={14} className="animate-spin" /> Loading pricings...
+            <Iconify icon="mdi:loading" width={14} className="animate-spin" /> Loading {noun}s...
           </p>
         ) : matching.length === 0 ? (
           <p className="px-1 py-3 text-xs text-tp-steel">
-            {pricings.length
-              ? 'No pricing matches the search.'
-              : 'This organization has no pricings yet.'}
+            {items.length
+              ? `No ${noun} matches the search.`
+              : `This organization has no ${noun}s yet.`}
           </p>
         ) : (
           <ul className="space-y-0.5">
-            {matching.map(pricing => {
-              const linked = node.pricingIds.includes(pricing.pricingId!);
+            {matching.map(item => {
+              const linked = selected.includes(item.id);
               return (
-                <li key={pricing.pricingId}>
+                <li key={item.id}>
                   <button
                     type="button"
-                    onClick={() => onToggle(pricing.pricingId!)}
+                    onClick={() => onToggle(item.id)}
                     aria-pressed={linked}
                     className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-tp-surface"
                   >
@@ -312,15 +338,13 @@ export function PricingPicker({ node, pricings, error, onToggle }: PickerProps) 
                       width={18}
                       className={linked ? 'text-tp-primary' : 'text-tp-stone'}
                     />
-                    <span className="min-w-0 flex-1 truncate text-sm text-tp-ink">
-                      {pricing.name}
-                    </span>
-                    {pricing.collection && (
+                    <span className="min-w-0 flex-1 truncate text-sm text-tp-ink">{item.name}</span>
+                    {item.detail && (
                       <span className="hidden truncate text-[11px] text-tp-steel sm:inline">
-                        {pricing.collection.name}
+                        {item.detail}
                       </span>
                     )}
-                    {pricing.private && (
+                    {item.private && (
                       <Iconify icon="mdi:lock-outline" width={13} className="text-tp-steel" />
                     )}
                   </button>

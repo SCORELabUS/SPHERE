@@ -21,6 +21,14 @@ function render(props: Partial<Parameters<typeof MarkdownComposer>[0]> = {}) {
 }
 
 describe('MarkdownComposer', () => {
+  it('publishes an imported file without requiring a dummy edit', async () => {
+    const onSubmit = vi.fn();
+    const view = render({ initialContent: '# Imported', allowUnchanged: true, onSubmit });
+    expect(button(view, 'Create').props.disabled).toBe(false);
+    await act(async () => button(view, 'Create').props.onClick());
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({content:'# Imported'}));
+  });
+
   it('names new text after its first heading and hands it over like an uploaded file', async () => {
     const onSubmit = vi.fn();
     const view = render({ onSubmit, submitLabel: 'Add the term' });

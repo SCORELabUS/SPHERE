@@ -11,7 +11,7 @@ export interface PermissionContext {
   /** Organization context */
   organizationId: string;
   /** Entity type being accessed */
-  entityType: EntityType;
+  entityType: EntityType | keyof typeof import('../services/artifacts/formats').formats;
   /** Specific entity slug (undefined for org-scoped operations like CREATE) */
   entitySlug?: string;
   /** Action being performed */

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { anonymousToken } from './artifacts/rules';
 import mongoose from 'mongoose';
 import { PricingService as PricingAnalytics, retrievePricingFromText } from 'pricing4ts/server';
 import container from '../config/container';
@@ -13,7 +13,6 @@ import PermissionService from './PermissionService';
 import { LeanUser } from '../types/models/User';
 import {
   ANONYMOUS_ANALYTICS_KEYS,
-  ANONYMOUS_TOKEN_BYTES,
   ANONYMOUS_TOKEN_PATTERN,
   AnonymousLinkView,
   AnonymousPricing,
@@ -190,7 +189,7 @@ class PricingAnonymousLinkService {
   }
 
   generateToken(): string {
-    return randomBytes(ANONYMOUS_TOKEN_BYTES).toString('base64url');
+    return anonymousToken();
   }
 
   private _view(link: StoredAnonymousLink, version: { version: string; private: boolean }): AnonymousLinkView {

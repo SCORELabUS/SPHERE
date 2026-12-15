@@ -21,9 +21,7 @@ import ServiceTreeNode, {
   TreeContext,
 } from './services/ServiceTreeNode';
 import { isWebAddress } from './services/links';
-import { termForDocument } from './services/consumptionTerms';
 import { readServicePricing, type ServicePricingSource } from './services/pricings';
-import type { MarkdownFile } from '../../../../core/utils/markdown-file';
 import { rowButtonClass } from './services/rowStyles';
 import ServiceDetail from './services/ServiceDetail';
 import ServiceKindBadge from './services/ServiceKindBadge';
@@ -102,7 +100,6 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
     getServiceTree,
     getMemberServiceTree,
     saveServiceTree,
-    uploadServiceDocument,
     getServiceDocument,
   } = useServiceTreeApi();
   const { getOrgPricings } = useOrganizationsApi();
@@ -122,7 +119,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
   const selectedInterface = detailTab === 'interfaces' ? selectedItem : null;
   const selectedTerm = detailTab === 'terms' ? selectedItem : null;
   const selectedLink = detailTab === 'links' ? selectedItem : null;
-  // The text of the consumption terms' files, read once each (uploads are kept as sent).
+  // Legacy files are read-only.
   const documents = useRef(new Map<string, Promise<string>>());
   // What each linked pricing is rendered from, read once per version listed.
   const pricingSources = useRef(new Map<string, Promise<ServicePricingSource>>());
@@ -303,15 +300,6 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
     [tree, viewAsUserId, publicView, getPricingBySlug, org.id, token]
   );
 
-  const uploadTerm = useCallback(
-    async (file: MarkdownFile) => {
-      const uploaded = await uploadServiceDocument(org.id, file);
-      documents.current.set(`${org.id}:${uploaded.id}`, Promise.resolve(file.content));
-      return termForDocument(uploaded, file.content);
-    },
-    [uploadServiceDocument, org.id]
-  );
-
   // ─── JSON: pricings are written by slug when the slug names only one pricing ───
   const pricingRefs = useMemo(() => {
     const slugs = new Map<string, Set<string>>();
@@ -454,7 +442,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
   const onJsonChange = (text: string) => {
     if (savingRef.current) return;
     setJsonText(text);
-    const result = parseTreeJson(text, resolvePricing);
+    const result = parseTreeJson(text, resolvePricing, draft.nodes);
     if ('errors' in result) return setJsonErrors(result.errors);
     setJsonErrors([]);
     if (sameTree(result.nodes, draft.nodes)) return;
@@ -594,7 +582,6 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
     },
     remove: handleDelete,
     togglePricing: (id, pricingId) => edit(current => togglePricing(current, id, pricingId)),
-    uploadTerm,
   };
 
   const handleSave = async () => {
@@ -933,7 +920,7 @@ export default function ServicesTab({ org, onDirtyChange, viewAsUserId, publicVi
                 orgPricings={orgPricings}
                 orgPricingsError={orgPricingsError}
                 actions={outlineActions}
-                loadDocument={loadDocument}
+                orgId={org.id}
                 focusId={focusId}
                 onFocused={onFocused}
               />

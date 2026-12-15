@@ -12,6 +12,8 @@ import {
 interface Props {
   /** The text to start from when editing a file; empty for a new one. */
   initialContent?: string;
+  /** A complete imported file or a fork can be submitted as-is. */
+  allowUnchanged?: boolean;
   /**
    * The file name to keep when editing a file. New text is named after its
    * first heading (`rate-limits.md`), or after `fallbackName`.
@@ -48,6 +50,7 @@ const tabClass = (active: boolean) =>
  */
 export default function MarkdownComposer({
   initialContent = '',
+  allowUnchanged = false,
   fileName,
   fallbackName = 'untitled',
   onSubmit,
@@ -67,7 +70,7 @@ export default function MarkdownComposer({
   const size = encoder.encode(content.replace(/^\uFEFF/, '')).length;
   const tooLarge = size > MARKDOWN_MAX_BYTES;
   const empty = !content.trim();
-  const changed = content !== initialContent;
+  const changed = allowUnchanged || content !== initialContent;
 
   const submit = async () => {
     if (busy || empty || !changed) return;

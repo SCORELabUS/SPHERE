@@ -6,7 +6,7 @@
       // every request of the app: no-referrer is set before any icon, font or
       // script loads. Case-insensitive, as the router also matches /A/<token>.
       (function () {
-        if (!/\/a\/[A-Za-z0-9_-]{32}\/?$/i.test(location.pathname)) return;
+        if (!/\/(?:a|at)\/[A-Za-z0-9_-]{32}\/?$/i.test(location.pathname)) return;
         var referrer = document.createElement('meta');
         referrer.name = 'referrer';
         referrer.content = 'no-referrer';

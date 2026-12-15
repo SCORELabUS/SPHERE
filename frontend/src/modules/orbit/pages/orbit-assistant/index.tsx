@@ -1,3 +1,4 @@
+import SphereSelect from '../../../core/components/SphereSelect';
 import { useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { MdAdd, MdDeleteOutline } from 'react-icons/md';
@@ -66,9 +67,9 @@ export default function OrbitAssistantPage() {
           </div>
           <div className="flex items-center gap-2 md:hidden">
             {chat.conversations.length > 0 && (
-              <select
+              <SphereSelect
                 value={conversationId ?? ''}
-                onChange={event => (event.target.value ? selectConversation(event.target.value) : chat.startNew())}
+                onValueChange={choice => (choice ? selectConversation(choice) : chat.startNew())}
                 className="max-w-[140px] cursor-pointer truncate rounded-lg border border-tp-hairline bg-tp-canvas px-2 py-1.5 text-[12px] text-tp-ink"
               >
                 <option value="">New conversation</option>
@@ -77,7 +78,7 @@ export default function OrbitAssistantPage() {
                     {conversation.title}
                   </option>
                 ))}
-              </select>
+              </SphereSelect>
             )}
             {currentConversation && chat.answeringConversationId !== currentConversation.id && (
               <button

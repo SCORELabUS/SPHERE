@@ -17,6 +17,12 @@ type OrbitPerson = { userId: string; username: string; identifier: string };
 
 export type OrbitOperation =
   | {
+      type: 'change_term';
+      organization: { id: string; label: string };
+      input: Record<string, unknown>;
+      description: string;
+    }
+  | {
       type: 'create_organization';
       ref: string;
       displayName: string;
@@ -103,7 +109,13 @@ export type OrbitOperation =
   | {
       type: 'fork_pricing';
       organization: { id: string; label: string };
-      source: { organizationId: string; organizationLabel: string; slug: string; label: string; version: string };
+      source: {
+        organizationId: string;
+        organizationLabel: string;
+        slug: string;
+        label: string;
+        version: string;
+      };
       name: string;
     }
   | {

@@ -246,11 +246,11 @@ export function usePricingsApi() {
     }).then(readUploadAnswer);
   }, [fetchWithInterceptor, token]);
 
-  const addPricingToCollection = useCallback(async (organizationId: string, pricingSlug: string, collectionSlug: string) => {
+  const addPricingToCollection = useCallback(async (organizationId: string, pricingSlug: string, collectionSlug: string, unassignedPricingId?: string) => {
     return fetchWithInterceptor(`${import.meta.env.VITE_API_URL}/collections/${organizationId}/${collectionSlug}`, {
       method: 'POST',
       headers: basicHeaders,
-      body: JSON.stringify({ pricingSlug }),
+      body: JSON.stringify({ pricingSlug, unassignedPricingId }),
     })
       .then(response => {
         if (!response.ok) {

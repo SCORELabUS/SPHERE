@@ -1,3 +1,4 @@
+import { readTerms, termTool,termChangeSchema } from './orbitArtifacts';
 import mongoose from 'mongoose';
 import container from '../../config/container';
 import OrganizationService from '../OrganizationService';
@@ -173,6 +174,7 @@ export const ORBIT_TOOLS: LlmTool[] = [
     },
   },
   ...PRICING_TOOLS,
+  termTool,
   ...ACCOUNT_TOOLS,
   {
     type: 'function',
@@ -410,6 +412,7 @@ export const ORBIT_TOOLS: LlmTool[] = [
               additionalProperties: false,
             },
           },
+          consumptionTerm: termChangeSchema,
           notificationsRead: {
             type: 'object',
             description: "Mark the user's notifications as read: all unread ones, or the ids from get_notifications.",
@@ -541,6 +544,7 @@ const TOOL_LABELS: Record<string, string> = {
   who_can_access: 'Reviewing who has access',
   get_member_access: "Reviewing the member's access",
   ...PRICING_TOOL_LABELS,
+  consumption_terms: 'Reading consumption terms',
   ...ACCOUNT_TOOL_LABELS,
   propose_plan: 'Drafting the plan',
   import_attachment: 'Reading your file',
@@ -611,6 +615,7 @@ class OrbitToolRunner {
   private async dispatch(name: string, args: any, context: OrbitToolContext): Promise<unknown> {
     const { actor } = context;
     switch (name) {
+      case 'consumption_terms': return readTerms(actor, args);
       case 'list_my_organizations': {
         const tree: any = await this.organizationService.indexByUser(actor.id, { treeFormat: true });
         const items = Array.isArray(tree) ? tree : tree?.items ?? [];

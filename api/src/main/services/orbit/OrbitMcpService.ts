@@ -1,3 +1,4 @@
+import { termRequester } from './orbitArtifacts';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -289,6 +290,7 @@ class OrbitMcpService {
     switch (name) {
       case 'attach_file': {
         const attachment = parseAttachment({ filename: args.filename, content: args.content });
+        if(attachment&&/[.](md|markdown)$/i.test(attachment.filename))await termRequester(actor);
         if (!attachment) return { ok: false, error: 'The file is missing.' };
         const conversation = await this.conversation(actor, attachment.size);
         await this.conversations.addAttachment(conversation.id, attachment);

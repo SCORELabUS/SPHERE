@@ -1,6 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 
-const ANONYMOUS_PREFIX = `${process.env.BASE_URL_PATH ?? ''}/api/v1/anonymous-pricings/`.toLowerCase();
+const prefixes=['anonymous-pricings','anonymous-terms'].map(resource =>
+  ((process.env.BASE_URL_PATH ?? '') + '/api/v1/' + resource + '/').toLowerCase()
+);
 
 /**
  * What an anonymous link shows is the same for everyone, so its requests are
@@ -10,7 +12,7 @@ const ANONYMOUS_PREFIX = `${process.env.BASE_URL_PATH ?? ''}/api/v1/anonymous-pr
  */
 export function anonymousAccess(req: Request, _res: Response, next: NextFunction) {
   // Express matches routes regardless of case, so the prefix is compared the same way.
-  if (req.path.toLowerCase().startsWith(ANONYMOUS_PREFIX)) {
+  if (prefixes.some(prefix => req.path.toLowerCase().startsWith(prefix))) {
     delete req.headers.authorization;
     delete req.headers['x-api-key'];
     delete req.headers.cookie;
