@@ -23,6 +23,10 @@ const NAV_STRUCTURE = [
     to: '/me/orgs',
   },
   {
+    label: 'Favorites',
+    to: '/me/favorites',
+  },
+  {
     label: 'Tools',
     children: [
       { label: 'Pricing2Yaml Editor', to: '/editor' },

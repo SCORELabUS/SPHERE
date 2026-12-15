@@ -5,6 +5,7 @@ import { up as initializeServiceTrees } from '../../../migrations/mongo/20261104
 import { up as initializePricingPullRequests } from '../../../migrations/mongo/20261111120000-create-pricing-pull-requests';
 import { up as initializeAnonymousLinks } from '../../../migrations/mongo/20261117120000-create-pricing-anonymous-links';
 import { up as initializeMarkdownDocuments } from '../../../migrations/mongo/20261130120000-create-markdown-documents';
+import { up as initializePricingFavorites } from '../../../migrations/mongo/20261215120000-create-pricing-favorites';
 import { up as stampPricingAddedAt } from '../../../migrations/mongo/20261106120000-pricing-added-at';
 import { up as initializeOrganizationVisibility } from '../../../migrations/mongo/20261120120000-organization-visibility';
 import { Seeder } from 'mongo-seeding';
@@ -43,6 +44,8 @@ export const seedDatabase = async () => {
     await initializeAnonymousLinks(mongoose.connection);
     // Nor are uploaded Markdown files (consumption terms, datasheets): only their empty indexed collection.
     await initializeMarkdownDocuments(mongoose.connection);
+    // Nor are favorite pricings: only their empty indexed collection.
+    await initializePricingFavorites(mongoose.connection);
     await assignPricingIdentities(mongoose.connection);
     await stampPricingAddedAt(mongoose.connection);
     await initializeOrganizationVisibility(mongoose.connection);

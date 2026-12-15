@@ -191,6 +191,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  // The user's own favorite pricings. PricingFavoriteService applies the pricing's
+  // visibility rule; this only requires login.
+  {
+    path: '/pricing-favorites',
+    methods: ['GET'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/pricing-favorites/*',
+    methods: ['GET', 'PUT', 'DELETE'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // Pull requests of pricings. PricingPullRequestService checks who may read the pricing,
   // propose to it and maintain it, and only web sessions are served; this only requires login.
   {

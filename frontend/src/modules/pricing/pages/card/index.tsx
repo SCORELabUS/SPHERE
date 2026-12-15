@@ -24,6 +24,7 @@ import { useRouter } from '../../../core/hooks/useRouter';
 import { transitionDefault } from '../../../core/utils/motion-variants';
 import customConfirm from '../../../core/utils/custom-confirm';
 import customAlert from '../../../core/utils/custom-alert';
+import FavoriteButton from '../../components/favorite-button';
 import { formatDistanceToNow, parseISO } from 'date-fns';
 import PricingCardSkeleton from '../../../core/components/skeletons/pricing-card-skeleton';
 import PrivateAccessFallback from '../../components/private-access-fallback';
@@ -818,7 +819,10 @@ export default function CardPage() {
           </div>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h1 className="font-display text-2xl font-normal text-tp-ink">{pricingName}</h1>
+              <div className="flex items-center gap-1.5">
+                <h1 className="font-display text-2xl font-normal text-tp-ink">{pricingName}</h1>
+                <FavoriteButton pricingId={pricingId} pricingName={pricingName} size="md" />
+              </div>
               {currentVersion && (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-tp-steel">
                   {versions.length > 1 ? (
