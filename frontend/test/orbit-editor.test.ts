@@ -5,15 +5,23 @@ import {
   MAX_EDITOR_DOCUMENT_BYTES,
   MAX_EDITOR_HISTORY,
   MAX_EDITOR_PROBLEMS,
+  MAX_SUGGESTION_COSTS_CHARS,
+  MAX_SUGGESTION_DESCRIPTION_CHARS,
   acceptProposal,
   canUndoProposal,
   documentTooLarge,
   historyFrom,
   lineChanges,
   problemsFrom,
+  reviewCounts,
+  reviewRows,
+  suggestionInputProblem,
+  suggestionMessage,
   type EditorOrbitMessage,
   type EditorOrbitProposal,
+  type EditorSuggestionInput,
 } from '../src/modules/pricing-editor/services/orbit-editor.ts';
+import type { OrbitPricingReview } from '../src/modules/orbit/types/orbit.ts';
 import type { LintDiagnostic } from '../src/modules/pricing-editor/services/pricing2yaml/linter/types.ts';
 
 const diagnostic = (line: number, severity: LintDiagnostic['severity'], message: string): LintDiagnostic => ({
@@ -107,4 +115,65 @@ test('line changes count what a diff shows', () => {
   // Moving a block counts it once removed and once added, and Windows line endings change nothing.
   assert.deepEqual(lineChanges('a: 1\nb: 2\nc: 3\n', 'c: 3\na: 1\nb: 2\n'), { added: 1, removed: 1 });
   assert.deepEqual(lineChanges('a: 1\r\nb: 2\r\n', 'a: 1\nb: 2\n'), { added: 0, removed: 0 });
+});
+
+const input = (change: Partial<EditorSuggestionInput> = {}): EditorSuggestionInput => ({
+  basis: 'scratch',
+  description: 'A clinic app for vets.',
+  strategy: null,
+  costs: '',
+  ...change,
+});
+
+test('a suggestion shows in the conversation as what the user asked for', () => {
+  assert.equal(suggestionMessage(input()), 'Suggest a pricing for my product from scratch.\n\nA clinic app for vets.');
+  assert.equal(
+    suggestionMessage(input({ basis: 'document', description: '  Vets.  ', strategy: 'demand-driven', costs: ' 30 € a month ' })),
+    'Suggest how to change this pricing for my product.\n\nVets.\n\nPricing strategy: demand-driven.\n\nOperating costs: 30 € a month'
+  );
+});
+
+test('a suggestion needs a description, and keeps to the server\'s limits', () => {
+  assert.equal(suggestionInputProblem(input()), null);
+  assert.equal(suggestionInputProblem(input({ description: '   ' })), 'Describe your product first.');
+  assert.match(suggestionInputProblem(input({ description: 'x'.repeat(MAX_SUGGESTION_DESCRIPTION_CHARS + 1) }))!, /at most 4000/);
+  assert.match(suggestionInputProblem(input({ costs: 'x'.repeat(MAX_SUGGESTION_COSTS_CHARS + 1) }))!, /at most 500/);
+});
+
+const review = (checks: Array<[string, OrbitPricingReview['checks'][number]['status'], string[]?]>): OrbitPricingReview => ({
+  plans: [],
+  addOns: [],
+  commonFeatures: [],
+  keyFeatures: [],
+  growingLimits: [],
+  unreachableFeatures: [],
+  configurationSpace: { size: 1, exact: true },
+  checks: checks.map(([id, status, findings = []]) => ({
+    id,
+    title: id,
+    status,
+    findings: findings.map(message => ({ severity: 'warning' as const, message })),
+  })),
+});
+
+test('the review shows the proposal\'s checks, with what each was in the pricing in the editor', () => {
+  const before = review([['plans', 'warn'], ['billing', 'tip'], ['add-ons', 'skip'], ['tiers', 'pass']]);
+  const after = review([['plans', 'pass'], ['billing', 'tip', ['Offer annual billing.']], ['add-ons', 'warn'], ['common', 'skip'], ['tiers', 'fail']]);
+
+  assert.deepEqual(reviewRows({ before, after }), [
+    { id: 'plans', title: 'plans', status: 'pass', before: 'warn', findings: [] },
+    { id: 'billing', title: 'billing', status: 'tip', before: null, findings: ['Offer annual billing.'] },
+    // It did not apply before: nothing to compare with.
+    { id: 'add-ons', title: 'add-ons', status: 'warn', before: null, findings: [] },
+    { id: 'tiers', title: 'tiers', status: 'fail', before: 'pass', findings: [] },
+  ]);
+  assert.deepEqual(reviewRows({ before: null, after }).map(row => row.before), [null, null, null, null]);
+  assert.deepEqual(reviewRows({ before, after: null }), []);
+
+  assert.deepEqual(reviewCounts(reviewRows({ before, after })), [
+    { status: 'fail', count: 1 },
+    { status: 'warn', count: 1 },
+    { status: 'tip', count: 1 },
+    { status: 'pass', count: 1 },
+  ]);
 });

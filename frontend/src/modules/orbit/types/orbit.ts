@@ -271,3 +271,45 @@ export interface OrbitEditorReply {
   /** Something the user should know about the proposal, such as problems it leaves. */
   notice: string | null;
 }
+
+/** Where a suggestion starts: the pricing in the editor, or the product's description alone. */
+export type OrbitSuggestionBasis = 'document' | 'scratch';
+
+export type OrbitPricingStrategy = 'demand-driven' | 'penetration' | 'skimming';
+
+export type OrbitReviewStatus = 'pass' | 'warn' | 'fail' | 'tip' | 'skip';
+
+/** One check of SPHERE's review of a pricing against the pricing design method. */
+export interface OrbitReviewCheck {
+  id: string;
+  title: string;
+  status: OrbitReviewStatus;
+  findings: Array<{ severity: 'error' | 'warning' | 'suggestion'; message: string }>;
+}
+
+/** SPHERE's review of a pricing with the method its suggestions follow (no language model). */
+export interface OrbitPricingReview {
+  plans: Array<{ name: string; price: number | string | null; unit: string | null }>;
+  addOns: Array<{ name: string; price: number | string | null; unit: string | null; availableFor: string[]; dependsOn: string[] }>;
+  commonFeatures: string[];
+  keyFeatures: Array<{ feature: string; from: string }>;
+  growingLimits: string[];
+  unreachableFeatures: string[];
+  configurationSpace: { size: number; exact: boolean };
+  checks: OrbitReviewCheck[];
+}
+
+export interface OrbitSuggestionRequest {
+  basis: OrbitSuggestionBasis;
+  /** The pricing in the editor: required to start from it, optional from scratch. */
+  yaml?: string;
+  description: string;
+  strategy?: OrbitPricingStrategy;
+  costs?: string;
+  history: OrbitEditorHistoryMessage[];
+}
+
+export interface OrbitSuggestionReply extends OrbitEditorReply {
+  /** The review of the pricing in the editor (null from scratch or when it is not valid) and of the proposal. */
+  review: { before: OrbitPricingReview | null; after: OrbitPricingReview | null };
+}

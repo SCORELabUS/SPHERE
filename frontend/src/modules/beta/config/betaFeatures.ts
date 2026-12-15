@@ -37,6 +37,12 @@ export const BETA_FEATURES = {
     description:
       'Ask ORBIT to change, explain or fix the pricing you are editing. Its changes show as a diff that you accept or reject.',
   },
+  'orbit-pricing-suggestions': {
+    area: 'ORBIT',
+    name: 'Pricing suggestions',
+    description:
+      'Describe your product and ORBIT suggests a pricing for it (plans, features, usage limits, add-ons and prices), or what to change in the one you are editing, following a published SaaS pricing design method. Also in the ORBIT chat.',
+  },
 } satisfies Record<string, BetaFeature>;
 
 export type BetaFeatureKey = keyof typeof BETA_FEATURES;

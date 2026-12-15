@@ -14,6 +14,8 @@ export interface OrbitActor {
    * does not apply (see `policies/privateReadRule.ts`).
    */
   apiKey?: ApiKey;
+  /** Whether the user turned on beta features: some tools only exist for them. */
+  betaFeatures?: boolean;
 }
 
 interface RoleSource {

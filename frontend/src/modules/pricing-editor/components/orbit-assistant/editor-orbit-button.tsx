@@ -10,7 +10,8 @@ export default function EditorOrbitButton() {
   const orbit = useEditorOrbit();
   if (!orbit.enabled || orbit.open) return null;
 
-  const waiting = orbit.pending !== null && !orbit.reviewOpen;
+  // A proposal waits for Accept or Reject in the diff, which stays over the editor while the panel is closed.
+  const waiting = orbit.pending !== null;
   return (
     <div className="fixed bottom-6 right-6 z-30">
       <OrbitBubble

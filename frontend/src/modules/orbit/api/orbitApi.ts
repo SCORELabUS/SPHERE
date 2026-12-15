@@ -10,6 +10,8 @@ import type {
   OrbitMessage,
   OrbitPlan,
   OrbitProgressEvent,
+  OrbitSuggestionReply,
+  OrbitSuggestionRequest,
   OrbitTurnEvent,
 } from '../types/orbit';
 
@@ -218,6 +220,19 @@ export function useOrbitApi() {
     [fetchWithInterceptor]
   );
 
+  const suggestEditorPricing = useCallback(
+    async (input: OrbitSuggestionRequest): Promise<OrbitSuggestionReply> => {
+      const response = await fetchWithInterceptor(`${ORBIT_BASE_PATH}/editor/suggestions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(await readError(response, 'ORBIT could not suggest a pricing'));
+      return response.json();
+    },
+    [fetchWithInterceptor]
+  );
+
   return {
     getStatus,
     listConversations,
@@ -230,5 +245,6 @@ export function useOrbitApi() {
     confirmPlan,
     cancelPlan,
     sendEditorMessage,
+    suggestEditorPricing,
   };
 }

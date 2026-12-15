@@ -1,5 +1,6 @@
 import { createContext } from 'react';
-import type { EditorOrbitMessage, EditorOrbitProposal } from '../services/orbit-editor';
+import type { OrbitSuggestionBasis } from '../../orbit/types/orbit';
+import type { EditorOrbitMessage, EditorOrbitProposal, EditorSuggestionInput } from '../services/orbit-editor';
 
 export type EditorOrbitAvailability = 'unknown' | 'available' | 'unavailable';
 
@@ -24,12 +25,16 @@ export interface EditorOrbitContextValue {
   blockedReason: string | null;
   /** Sends a message; false when it did not reach ORBIT, so the text can be kept. */
   send: (text: string) => Promise<boolean>;
+  /** Whether Suggest a pricing is offered (beta feature `orbit-pricing-suggestions`). */
+  canSuggest: boolean;
+  /** Why a suggestion from the editor's pricing or from scratch cannot be asked for, or null when it can. */
+  suggestionBlockedReason: (basis: OrbitSuggestionBasis) => string | null;
+  /** Asks for a suggested pricing; false when it did not reach ORBIT, so the form can be kept. */
+  suggest: (input: EditorSuggestionInput) => Promise<boolean>;
   /** Starts over: the conversation lives only in the editor. */
   reset: () => void;
+  /** The proposal waiting for Accept or Reject, shown as a diff over the editor until then. */
   pending: EditorOrbitPending | null;
-  /** Whether the pending proposal is shown as a diff over the editor. */
-  reviewOpen: boolean;
-  setReviewOpen: (open: boolean) => void;
   accept: () => void;
   reject: () => void;
   undo: (messageId: string) => void;
@@ -49,10 +54,11 @@ export const EditorOrbitContext = createContext<EditorOrbitContextValue>({
   dismissError: noop,
   blockedReason: null,
   send: () => Promise.resolve(false),
+  canSuggest: false,
+  suggestionBlockedReason: () => null,
+  suggest: () => Promise.resolve(false),
   reset: noop,
   pending: null,
-  reviewOpen: false,
-  setReviewOpen: noop,
   accept: noop,
   reject: noop,
   undo: noop,

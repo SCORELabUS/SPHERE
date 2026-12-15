@@ -1,10 +1,9 @@
 import { useMemo } from 'react';
-import { FiAlertTriangle, FiCheck, FiCornerUpLeft, FiEye, FiX } from 'react-icons/fi';
+import { FiAlertTriangle, FiCheck, FiCornerUpLeft, FiX } from 'react-icons/fi';
 import { lineChanges, type EditorOrbitMessage, type EditorProposalStatus } from '../../services/orbit-editor';
 
 interface Props {
   message: EditorOrbitMessage;
-  onReview: () => void;
   onAccept: () => void;
   onReject: () => void;
   onUndo: () => void;
@@ -20,7 +19,7 @@ const OUTCOMES: Record<Exclude<EditorProposalStatus, 'pending'>, { label: string
 };
 
 /** What ORBIT proposed in a message, and what became of it. */
-export default function OrbitProposalCard({ message, onReview, onAccept, onReject, onUndo, canUndo }: Props) {
+export default function OrbitProposalCard({ message, onAccept, onReject, onUndo, canUndo }: Props) {
   const proposal = message.proposal;
   const counts = useMemo(() => (proposal ? lineChanges(proposal.base, proposal.yaml) : null), [proposal]);
 
@@ -33,7 +32,7 @@ export default function OrbitProposalCard({ message, onReview, onAccept, onRejec
   return (
     <div data-proposal-status={proposal.status} className="mt-2 w-full min-w-[15rem] rounded-xl border border-tp-hairline bg-tp-canvas px-3 py-2.5 text-[12px] text-tp-ink shadow-sm">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold">Proposed change</span>
+        <span className="font-semibold">{message.review ? 'Suggested pricing' : 'Proposed change'}</span>
         <span className="font-mono text-[11px]">
           <span className="text-tp-severity-success">+{counts.added}</span>{' '}
           <span className="text-tp-severity-error">−{counts.removed}</span>
@@ -44,14 +43,6 @@ export default function OrbitProposalCard({ message, onReview, onAccept, onRejec
 
       {proposal.status === 'pending' ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={onReview}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-tp-hairline-strong px-2.5 py-1 font-medium text-tp-ink transition-colors hover:bg-tp-hairline-soft"
-          >
-            <FiEye className="h-3.5 w-3.5" />
-            Review
-          </button>
           <button
             type="button"
             onClick={onReject}

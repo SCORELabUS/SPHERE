@@ -25,6 +25,8 @@ const loadFileRoutes = function (app: express.Application) {
   // Beta: ORBIT in the pricing editor. Nothing is stored; the answer is a
   // proposal the editor shows as a diff.
   app.route(baseUrl + '/orbit/editor/messages').post(requireBetaFeatures, orbitController.sendEditorMessage);
+  // A pricing suggested by the SaaS pricing design method, as a proposal for the editor (beta).
+  app.route(baseUrl + '/orbit/editor/suggestions').post(requireBetaFeatures, orbitController.suggestEditorPricing);
 
   app.route(baseUrl + '/orbit/plans/:planId').get(orbitController.showPlan);
 

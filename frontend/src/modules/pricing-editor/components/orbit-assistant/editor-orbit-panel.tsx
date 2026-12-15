@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MdAdd, MdClose } from 'react-icons/md';
+import { MdAdd, MdAutoAwesome, MdClose } from 'react-icons/md';
 import HarveyChatInput from '../../../core/components/harvey-chat/harvey-chat-input';
 import HarveyChatMessage from '../../../core/components/harvey-chat/harvey-chat-message';
 import BetaBadge from '../../../beta/components/beta-badge';
@@ -9,7 +9,10 @@ import { ORBIT_MARKDOWN_CLASSES } from '../../../orbit/utils/markdown';
 import { useEditorOrbit } from '../../hooks/useEditorOrbit';
 import { useEditorValue } from '../../hooks/useEditorValue';
 import { usePricing2YamlLinter } from '../../hooks/usePricing2YamlLinter';
+import type { EditorSuggestionInput } from '../../services/orbit-editor';
+import OrbitPricingReviewCard from './orbit-pricing-review';
 import OrbitProposalCard from './orbit-proposal-card';
+import SuggestPricingForm from './suggest-pricing-form';
 
 /** Starting points: they fill the message box, to be completed or sent as they are. */
 const STARTERS = [
@@ -33,6 +36,10 @@ export default function EditorOrbitPanel() {
   const orbit = useEditorOrbit();
   const [mounted, setMounted] = useState(false);
   const [draft, setDraft] = useState('');
+  // Suggest a pricing: whether its form shows, what was typed in it, and whether the request on its way is one.
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestion, setSuggestion] = useState<EditorSuggestionInput | null>(null);
+  const [designing, setDesigning] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
@@ -59,7 +66,26 @@ export default function EditorOrbitPanel() {
     setTimeout(() => textarea.setSelectionRange(text.length, text.length), 0);
   };
 
+  const openSuggestion = () => {
+    // Starts from the pricing in the editor when there is one ORBIT can read.
+    const documentReady = orbit.suggestionBlockedReason('document') === null;
+    setSuggestion(current =>
+      current
+        ? { ...current, basis: current.basis === 'document' && !documentReady ? 'scratch' : current.basis }
+        : { basis: documentReady ? 'document' : 'scratch', description: '', strategy: null, costs: '' }
+    );
+    setSuggesting(true);
+  };
+
+  const submitSuggestion = async (input: EditorSuggestionInput) => {
+    // The thread shows while ORBIT works; the form comes back, as it was, if the request fails.
+    setSuggesting(false);
+    setDesigning(true);
+    if (!(await orbit.suggest(input))) setSuggesting(true);
+  };
+
   const send = async (text: string) => {
+    setDesigning(false);
     setDraft('');
     // A message that did not reach ORBIT goes back to the box, to try again.
     if (!(await orbit.send(text))) setDraft(current => current || text);
@@ -69,7 +95,11 @@ export default function EditorOrbitPanel() {
     <aside
       aria-label="ORBIT in the editor"
       hidden={!orbit.open}
-      className="absolute inset-0 z-40 flex min-h-0 w-full shrink-0 flex-col border-l border-tp-hairline bg-tp-canvas sm:static sm:z-auto sm:w-[380px]"
+      // Beside the editor from md up. Narrower, it covers the editor, and while a proposal waits it keeps to the
+      // lower part so the diff shows above it.
+      className={`absolute inset-0 z-40 flex min-h-0 w-full shrink-0 flex-col border-tp-hairline bg-tp-canvas md:static md:z-auto md:w-[380px] md:border-l ${
+        orbit.pending ? 'max-md:top-[45%] max-md:border-t max-md:shadow-elevation-4' : ''
+      }`}
     >
       <header className="flex items-center justify-between gap-2 border-b border-tp-hairline bg-tp-surface px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -85,6 +115,11 @@ export default function EditorOrbitPanel() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {orbit.canSuggest ? (
+            <PanelButton label="Suggest a pricing" onClick={() => (suggesting ? setSuggesting(false) : openSuggestion())} pressed={suggesting}>
+              <MdAutoAwesome size={16} />
+            </PanelButton>
+          ) : null}
           <PanelButton label="New conversation" onClick={orbit.reset} disabled={orbit.messages.length === 0 && !orbit.sending}>
             <MdAdd size={17} />
           </PanelButton>
@@ -101,8 +136,20 @@ export default function EditorOrbitPanel() {
       ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4" aria-live="polite">
-        {orbit.messages.length === 0 && !orbit.sending ? (
-          <Welcome onPick={fill} disabled={orbit.blockedReason !== null} />
+        {suggesting && suggestion ? (
+          <SuggestPricingForm
+            draft={suggestion}
+            onDraftChange={update => setSuggestion(current => (current ? update(current) : current))}
+            onSubmit={input => void submitSuggestion(input)}
+            onClose={() => setSuggesting(false)}
+          />
+        ) : orbit.messages.length === 0 && !orbit.sending ? (
+          <Welcome
+            onPick={fill}
+            disabled={orbit.blockedReason !== null}
+            onSuggest={orbit.canSuggest ? openSuggestion : undefined}
+            suggestDisabled={orbit.suggestionBlockedReason('scratch') !== null}
+          />
         ) : (
           <div className="flex flex-col gap-4">
             {orbit.messages.map(message => (
@@ -116,19 +163,19 @@ export default function EditorOrbitPanel() {
                 {message.role === 'assistant' && (message.proposal || message.notice) ? (
                   <OrbitProposalCard
                     message={message}
-                    onReview={() => orbit.setReviewOpen(true)}
                     onAccept={orbit.accept}
                     onReject={orbit.reject}
                     onUndo={() => orbit.undo(message.id)}
                     canUndo={orbit.canUndo(message.id)}
                   />
                 ) : null}
+                {message.role === 'assistant' && message.review ? <OrbitPricingReviewCard review={message.review} /> : null}
               </HarveyChatMessage>
             ))}
             {orbit.sending ? (
               <div role="status" className="flex items-center gap-2 text-[12px] text-tp-steel">
                 <OrbitAvatar size="sm" busy />
-                Reading the pricing…
+                {designing ? 'Designing a pricing with the method…' : 'Reading the pricing…'}
               </div>
             ) : null}
           </div>
@@ -172,7 +219,17 @@ export default function EditorOrbitPanel() {
   );
 }
 
-function Welcome({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
+function Welcome({
+  onPick,
+  disabled,
+  onSuggest,
+  suggestDisabled,
+}: {
+  onPick: (text: string) => void;
+  disabled: boolean;
+  onSuggest?: () => void;
+  suggestDisabled: boolean;
+}) {
   const { editorValue } = useEditorValue();
   // Linted again only while this shows, to offer the problem starters when there are problems.
   const lint = usePricing2YamlLinter(editorValue);
@@ -187,6 +244,25 @@ function Welcome({ onPick, disabled }: { onPick: (text: string) => void; disable
           Ask for a change, such as a new plan or a different price, or why the editor shows a problem. Changes show as a diff you accept or reject.
         </p>
       </div>
+      {onSuggest ? (
+        <button
+          type="button"
+          onClick={onSuggest}
+          disabled={suggestDisabled}
+          className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl border border-tp-primary/30 bg-tp-surface px-3 py-2.5 text-left transition-colors hover:border-tp-primary/60 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <MdAutoAwesome className="mt-0.5 h-4 w-4 shrink-0 text-tp-primary" aria-hidden />
+          <span className="min-w-0">
+            <span className="flex items-center gap-2 text-[12px] font-semibold text-tp-ink">
+              Suggest a pricing
+              <BetaBadge />
+            </span>
+            <span className="mt-0.5 block text-[11px] leading-snug text-tp-steel">
+              Describe your product: ORBIT suggests plans, features, limits, add-ons and prices, or what to change in this pricing.
+            </span>
+          </span>
+        </button>
+      ) : null}
       <div className="flex flex-wrap justify-center gap-1.5">
         {starters.map(starter => (
           <button
@@ -208,11 +284,13 @@ function PanelButton({
   label,
   onClick,
   disabled,
+  pressed,
   children,
 }: {
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  pressed?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -221,8 +299,11 @@ function PanelButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
-      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-tp-steel transition-colors hover:bg-tp-hairline-soft hover:text-tp-ink disabled:cursor-not-allowed disabled:opacity-40"
+      className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-tp-hairline-soft hover:text-tp-ink disabled:cursor-not-allowed disabled:opacity-40 ${
+        pressed ? 'bg-tp-hairline-soft text-tp-primary' : 'text-tp-steel'
+      }`}
     >
       {children}
     </button>
