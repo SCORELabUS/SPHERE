@@ -1,3 +1,6 @@
+import SphereSelect from '../../../core/components/SphereSelect';
+import OrganizationBadges from '../../../artifacts/OrganizationBadges';
+import { TermList } from '../../../artifacts/TermList';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -144,6 +147,7 @@ export default function OrganizationDetailPage() {
   /** Whose own rows the tabs mark and offer to leave: nobody's in a preview. */
   const tabsUserId = viewMode === 'self' ? authUser.user?.id : undefined;
   const previewCandidates = useMemo(() => previewMembers(members), [members]);
+  const showTerms = useBetaFeature('consumption-terms');
   const servicesBetaEnabled = useBetaFeature('organization-services');
   const showServices = isPublicView ? org?.servicesPublic === true : servicesBetaEnabled;
 
@@ -153,8 +157,15 @@ export default function OrganizationDetailPage() {
   // falls back to one the viewer gets: turning beta features off while on
   // Services, or a member opening an owner's link to Permissions.
   const sections = useMemo(
-    () => availableSections({ isPublicView, canManage, showServices, servicesPublic: !!org?.servicesPublic }),
-    [isPublicView, canManage, showServices, org?.servicesPublic]
+    () =>
+      availableSections({
+        showTerms,
+        isPublicView,
+        canManage,
+        showServices,
+        servicesPublic: !!org?.servicesPublic,
+      }),
+    [showTerms, isPublicView, canManage, showServices, org?.servicesPublic]
   );
   const tabs = useMemo(() => availableTabs(sections), [sections]);
   const activeSection = resolveSection(searchParams.get(TAB_PARAM), sections);
@@ -697,9 +708,7 @@ export default function OrganizationDetailPage() {
                   transition={transitionDefault}
                   className="flex flex-wrap items-center gap-3"
                 >
-                  <h1 className="font-display text-2xl text-tp-ink sm:text-3xl">
-                    {org.displayName}
-                  </h1>
+                  <h1 className="font-display text-2xl text-tp-ink sm:text-3xl">{org.displayName}</h1>
                   {viewRole && (
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${ROLE_COLORS[viewRole]}`}
@@ -764,9 +773,16 @@ export default function OrganizationDetailPage() {
                   value: org.subOrganizations?.length ?? 0,
                   icon: 'mdi:graph-outline',
                 },
-                { label: 'Pricings', value: pricingsTotal, icon: 'mdi:tag-outline', iconComponent: FaFileInvoiceDollar },
+                {
+                  label: 'Pricings',
+                  value: pricingsTotal,
+                  icon: 'mdi:tag-outline',
+                  iconComponent: FaFileInvoiceDollar,
+                },
                 { label: 'Collections', value: collectionsTotal, icon: 'mdi:folder-outline' },
-                ...(!isPublicView ? [{ label: 'Invitations', value: invitations.length, icon: 'mdi:link-variant' }] : []),
+                ...(!isPublicView
+                  ? [{ label: 'Invitations', value: invitations.length, icon: 'mdi:link-variant' }]
+                  : []),
               ].map(stat => (
                 <div key={stat.label} className="flex items-center gap-1.5">
                   {'iconComponent' in stat && stat.iconComponent ? (
@@ -812,27 +828,22 @@ export default function OrganizationDetailPage() {
         <div className="mx-auto max-w-5xl px-4 md:px-8">
           <div className="py-2 md:hidden">
             <div className="relative">
-              <select
+              <SphereSelect
                 value={activeTab}
-                onChange={e => selectTab(e.target.value as OrgTab)}
+                onValueChange={choice => selectTab(choice as OrgTab)}
                 aria-label="Organization tab"
-                className="w-full cursor-pointer appearance-none rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 pr-8 text-sm font-medium text-tp-ink transition-colors focus:border-tp-primary focus:outline-none"
+                className="w-full cursor-pointer rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 text-sm font-medium text-tp-ink transition-colors focus:border-tp-primary focus:outline-none"
               >
                 {tabs.map(tab => (
                   <option key={tab} value={tab}>
-                    {TAB_META[tab].beta ? `${TAB_META[tab].label} (Beta)` : TAB_META[tab].label}
+                    {tab === 'pricings' && showTerms
+                      ? 'Artifacts'
+                      : TAB_META[tab].beta
+                        ? `${TAB_META[tab].label} (Beta)`
+                        : TAB_META[tab].label}
                   </option>
                 ))}
-              </select>
-              <svg
-                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tp-steel"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-              </svg>
+              </SphereSelect>
             </div>
           </div>
 
@@ -862,7 +873,7 @@ export default function OrganizationDetailPage() {
                   ) : (
                     <Iconify icon={meta.icon} width={16} />
                   )}
-                  {meta.label}
+                  {tab === 'pricings' && showTerms ? 'Artifacts' : meta.label}
                   {meta.beta && <BetaBadge />}
                 </button>
               );
@@ -875,7 +886,7 @@ export default function OrganizationDetailPage() {
       {hasSectionTabs && (
         <div className="mx-auto max-w-5xl px-4 pt-6 md:px-8">
           <SectionTabs
-            label={TAB_META[activeTab].label}
+            label={activeTab === 'pricings' && showTerms ? 'Artifacts' : TAB_META[activeTab].label}
             panelId={sectionPanelId}
             active={activeSection}
             onSelect={selectSection}
@@ -950,8 +961,16 @@ export default function OrganizationDetailPage() {
             />
           )}
 
+          {activeSection === 'consumption-terms' && showTerms && (
+            <TermList
+              org={org.id}
+              create={viewMode === 'self' && !isPublicView}
+              as={isPublicView ? 'visitor' : (previewUserId ?? undefined)}
+            />
+          )}
           {activeSection === 'collections' && (
             <CollectionsTab
+              previewUserId={previewUserId}
               collections={collections}
               collectionsTotal={collectionsTotal}
               collectionPage={collectionPage}
@@ -968,7 +987,7 @@ export default function OrganizationDetailPage() {
           {showServices && (!isPublicView || org.servicesPublic) && activeSection === 'services' && (
             <ServicesTab
               // Another member is another tree, read from scratch.
-              key={isPublicView ? 'visitor' : previewUserId ?? 'self'}
+              key={isPublicView ? 'visitor' : (previewUserId ?? 'self')}
               org={org}
               onDirtyChange={onServicesDirtyChange}
               viewAsUserId={previewUserId}
@@ -976,7 +995,12 @@ export default function OrganizationDetailPage() {
             />
           )}
 
-          {canManage && activeSection === 'settings' && <SettingsTab org={org} onSaved={setOrg} />}
+          {canManage && activeSection === 'settings' && (
+            <div className="space-y-6">
+              <SettingsTab org={org} onSaved={setOrg} />
+              {showTerms && <OrganizationBadges key={org.id} org={org.id} />}
+            </div>
+          )}
 
           {activeSection === 'hierarchy' && (
             <HierarchyTab

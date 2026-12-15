@@ -91,18 +91,15 @@ export default function ServiceConsumptionTerms({ terms, selected, onSelect, loa
               }`}
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Iconify
-                  icon="mdi:language-markdown-outline"
-                  width={16}
-                  className="shrink-0 text-tp-steel"
-                />
+                <Iconify icon="mdi:language-markdown-outline" width={16} className="shrink-0 text-tp-steel" />
                 <span className="min-w-0 break-words text-sm font-semibold text-tp-ink">
                   {termLabel(item)}
                 </span>
               </span>
               {item.description && <span className="text-xs text-tp-steel">{item.description}</span>}
               <span className="truncate font-mono text-[11px] text-tp-steel">
-                {item.fileName} · {formatBytes(item.size)}
+                {item.fileName}
+                {item.type === 'ARTIFACT' ? ' · Latest version' : ' · ' + formatBytes(item.size)}
               </span>
             </button>
           </li>
@@ -122,7 +119,13 @@ export default function ServiceConsumptionTerms({ terms, selected, onSelect, loa
             </span>
           ))}
         </header>
-        <TermDocument documentId={term.documentId} loadDocument={loadDocument} />
+        {term.type === 'ARTIFACT' ? (
+          <a className="text-sm text-tp-primary underline" href={'/ct/' + term.documentId}>
+            Open consumption term →
+          </a>
+        ) : (
+          <TermDocument documentId={term.documentId} loadDocument={loadDocument} />
+        )}
       </article>
     </div>
   );

@@ -222,17 +222,23 @@ export function usePricingCollectionsApi() {
       });
   }, [fetchWithInterceptor, basicHeaders]);
 
-  const deleteCollection = useCallback(async (organizationId: string, collectionSlug: string, deleteCascade: boolean) => {
-    return fetchWithInterceptor(`${COLLECTIONS_BASE_PATH}/${organizationId}/${collectionSlug}?cascade=${deleteCascade}`, {
-      method: 'DELETE',
-      headers: basicHeaders
-    })
-      .then(async response => response.json())
-      .catch(async error => {
-        const body = await (error as Response).json().catch(() => ({}));
-        return Promise.reject(body as Error);
-      });
-  }, [fetchWithInterceptor, basicHeaders]);
+  const deleteCollection = useCallback(
+    async (organizationId: string, collectionSlug: string, deleteCascade: boolean, includeTerms = false) => {
+      return fetchWithInterceptor(
+        `${COLLECTIONS_BASE_PATH}/${organizationId}/${collectionSlug}?cascade=${deleteCascade}${includeTerms ? '&includeTerms=true' : ''}`,
+        {
+          method: 'DELETE',
+          headers: basicHeaders,
+        }
+      )
+        .then(async response => response.json())
+        .catch(async error => {
+          const body = await (error as Response).json().catch(() => ({}));
+          return Promise.reject(body as Error);
+        });
+    },
+    [fetchWithInterceptor, basicHeaders]
+  );
 
   return useMemo(() => ({
     getLoggedUserCollections,

@@ -8,8 +8,6 @@ import {
   MarkdownUpload,
 } from '../../types/models/MarkdownDocument';
 
-const SUMMARY_FIELDS = '_id fileName size createdAt updatedAt';
-
 function toSummary(doc: any): MarkdownDocumentSummary {
   return {
     id: String(doc._id),
@@ -33,26 +31,6 @@ const objectIds = (ids: string[]) =>
  * else never reaches it.
  */
 class MarkdownDocumentRepository extends RepositoryBase {
-  async createServiceTerm(organizationId: string, upload: MarkdownUpload, userId: string): Promise<MarkdownDocumentSummary> {
-    const doc = await MarkdownDocumentMongoose.create({
-      _organizationId: new mongoose.Types.ObjectId(organizationId),
-      purpose: 'service-term',
-      attached: false,
-      detachedAt: new Date(),
-      ...upload,
-      _uploadedBy: new mongoose.Types.ObjectId(userId),
-    });
-    return toSummary(doc);
-  }
-
-  async countDetached(organizationId: string): Promise<number> {
-    return MarkdownDocumentMongoose.countDocuments({
-      _organizationId: new mongoose.Types.ObjectId(organizationId),
-      purpose: 'service-term',
-      attached: false,
-    });
-  }
-
   async findOne(
     organizationId: string,
     purpose: MarkdownDocumentPurpose,
@@ -65,24 +43,6 @@ class MarkdownDocumentRepository extends RepositoryBase {
       purpose,
     }).lean();
     return doc ? { ...toDocument(doc), attached: doc.attached === true } : null;
-  }
-
-  /** The summaries of these documents that belong to the organization, by id. */
-  async findSummaries(
-    organizationId: string,
-    purpose: MarkdownDocumentPurpose,
-    documentIds: string[]
-  ): Promise<Map<string, MarkdownDocumentSummary>> {
-    const ids = objectIds(documentIds);
-    if (!ids.length) return new Map();
-    const docs = await MarkdownDocumentMongoose.find({
-      _id: { $in: ids },
-      _organizationId: new mongoose.Types.ObjectId(organizationId),
-      purpose,
-    })
-      .select(SUMMARY_FIELDS)
-      .lean();
-    return new Map(docs.map(doc => [String(doc._id), toSummary(doc)]));
   }
 
   /**

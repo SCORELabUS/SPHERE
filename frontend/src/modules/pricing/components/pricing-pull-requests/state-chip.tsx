@@ -42,7 +42,10 @@ const TONES: Record<PullRequestTone, { chip: string; icon: string }> = {
 
 /** Where a pull request stands, with an icon and its text (never colour alone). */
 export default function StateChip({ pullRequest }: { pullRequest: Pick<PullRequestSummary, 'state' | 'merged'> }) {
-  const { label, icon, tone } = describePullRequestState(pullRequest);
+  return <RequestChip {...describePullRequestState(pullRequest)} />;
+}
+
+export function RequestChip({label,icon,tone}:{label:string;icon:PullRequestStateIcon;tone:PullRequestTone}) {
   const Icon = ICONS[icon];
   return (
     <span

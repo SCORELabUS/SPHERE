@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -169,9 +170,9 @@ function CollectionTypeSelector({
   onChange: (next: CollectionItemKind) => void;
 }) {
   return (
-    <select
+    <SphereSelect
       value={value}
-      onChange={(e) => onChange(e.target.value as CollectionItemKind)}
+      onValueChange={choice => onChange(choice as CollectionItemKind)}
       className="rounded-lg border border-tp-input-border bg-tp-input-bg px-2 py-1.5 text-xs font-medium text-tp-ink outline-none transition focus:border-tp-primary focus:ring-2 focus:ring-tp-primary/20"
     >
       <option value="string">string</option>
@@ -179,7 +180,7 @@ function CollectionTypeSelector({
       <option value="boolean">boolean</option>
       <option value="null">null</option>
       <option value="json">json</option>
-    </select>
+    </SphereSelect>
   );
 }
 
@@ -194,14 +195,14 @@ function CollectionValueEditor({
 }) {
   if (type === 'boolean') {
     return (
-      <select
+      <SphereSelect
         value={value === true ? 'true' : 'false'}
-        onChange={(e) => onChange(e.target.value === 'true')}
+        onValueChange={choice => onChange(choice === 'true')}
         className="w-full rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2 text-sm text-tp-ink outline-none transition focus:border-tp-primary focus:ring-2 focus:ring-tp-primary/20"
       >
         <option value="true">true</option>
         <option value="false">false</option>
-      </select>
+      </SphereSelect>
     );
   }
 

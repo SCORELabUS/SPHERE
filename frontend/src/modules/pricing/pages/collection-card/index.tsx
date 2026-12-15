@@ -1,6 +1,10 @@
+import AddExistingPricings from '../../../artifacts/AddExistingPricings';
+import { primary } from '../../../artifacts/forms';
+import { TermListView, useTermList } from '../../../artifacts/TermList';
+import {useBetaFeature} from '../../../beta/hooks/useBetaFeatures';
 import PermanentLink from '../../../core/components/permanent-link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import Skeleton from 'react-loading-skeleton';
 import { usePricingCollectionsApi } from '../../../profile/api/pricingCollectionsApi';
@@ -22,7 +26,7 @@ import type { Collection } from '../../types/collection';
 import CollectionCardSkeleton from '../../../core/components/skeletons/collection-card-skeleton';
 import PrivateAccessFallback from '../../components/private-access-fallback';
 
-type Tab = 'pricings' | 'analytics' | 'settings';
+type Tab = 'consumption-terms' | 'pricings' | 'analytics' | 'settings';
 
 interface PricingEntry {
   name: string;
@@ -61,9 +65,20 @@ export default function CollectionCardPage() {
   const getOrgPricingsRef = useRef(getOrgPricings);
   getOrgPricingsRef.current = getOrgPricings;
 
+  const termsEnabled = useBetaFeature('consumption-terms');
   const [collection, setCollection] = useState<Collection | null>(null);
+  const terms = useTermList(
+    { org: organizationId, collection: collection?.id },
+    termsEnabled && !!organizationId && !!collection?.id
+  );
   const [isLoadingCollection, setIsLoadingCollection] = useState(true);
-  const [tab, setTab] = useState<Tab>('pricings');
+  const [params, setParams] = useSearchParams();
+  const setTab = (key: Tab) => {
+    const next = new URLSearchParams(params);
+    next.set('tab', key);
+    setParams(next);
+  };
+  const [addingPricings, setAddingPricings] = useState(false);
   const [sortAsc, setSortAsc] = useState(true);
   const [isDownloading, setIsDownloading] = useState(false);
   const [permissions, setPermissions] = useState<CollectionPermissions>({ GET: false, PUT: false, DELETE: false, CREATE: false });
@@ -221,10 +236,12 @@ export default function CollectionCardPage() {
 
   const availableTabs: [Tab, string][] = [
     ['pricings', 'Pricings'],
+    ...(termsEnabled ? [['consumption-terms', 'Consumption Terms'] as [Tab,string]] : []),
     ['analytics', 'Analytics'],
     ...(showSettingsTab ? [['settings', 'Settings'] as [Tab, string]] : []),
   ];
 
+  const tab = availableTabs.find(([key]) => params.get('tab') === key)?.[0] ?? 'pricings';
   if (isLoadingCollection) {
     return <CollectionCardSkeleton />;
   }
@@ -265,14 +282,18 @@ export default function CollectionCardPage() {
         </motion.div>
 
         {/* Stats */}
-        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...transitionDefault, delay: 0.05 }} className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...transitionDefault, delay: 0.05 }} className={`mb-6 grid grid-cols-2 gap-3 ${termsEnabled ? 'lg:grid-cols-5' : 'sm:grid-cols-4'}`}>
           {[
             { label: 'Pricings', value: String(pricingsTotal || (d?.pricings?.length ?? 0)) },
+            ...(termsEnabled ? [{
+              label: 'Consumption Terms',
+              value: terms.data ? String(terms.data.length) : terms.error || !collection?.id ? '—' : '…',
+            }] : []),
             { label: 'Min price', value: fmtRange(d?.minPrice, fmtPrice) },
             { label: 'Max price', value: fmtRange(d?.maxPrice, fmtPrice) },
             { label: 'Config space', value: fmtRange(d?.configurationSpaceSize, v => v.toLocaleString()) },
           ].map(s => (
-            <div key={s.label} className="rounded-xl border border-tp-hairline bg-tp-canvas p-3">
+            <div key={s.label} className={`min-w-0 rounded-xl border border-tp-hairline bg-tp-canvas p-3 ${termsEnabled ? 'last:col-span-2 lg:last:col-span-1' : ''}`}>
               <p className="text-[11px] text-tp-steel">{s.label}</p>
               <p className="mt-0.5 truncate text-lg font-semibold text-tp-ink">{s.value}</p>
             </div>
@@ -280,7 +301,7 @@ export default function CollectionCardPage() {
         </motion.div>
 
         {/* Tabs */}
-        <div className="mb-6 flex gap-1 border-b border-tp-hairline">
+        <div className="mb-6 flex gap-1 overflow-x-auto whitespace-nowrap border-b border-tp-hairline">
           {availableTabs.map(([key, label]) => (
             <button key={key} type="button" onClick={() => setTab(key)} className={`relative cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors ${tab === key ? 'text-tp-primary' : 'text-tp-steel hover:text-tp-ink'}`}>
               {label}
@@ -290,13 +311,19 @@ export default function CollectionCardPage() {
         </div>
 
         <AnimatePresence mode="wait">
+          {tab === 'consumption-terms' && (
+            <motion.div key="terms" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={transitionDefault}>
+              {collection?.id ? <TermListView list={terms} key={collection.id} org={organizationId} collection={collection.id} canAddExisting={permissions.PUT} /> : <PrivateAccessFallback entityLabel="collection" />}
+            </motion.div>
+          )}
           {/* PRICINGS TAB */}
           {tab === 'pricings' && (
             <motion.div key="pricings" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={transitionDefault}>
               {isPrivateNoAccess ? <PrivateAccessFallback entityLabel="collection" /> : (
               <>
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-sm font-medium text-tp-ink">
+
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <h2 className="mr-auto text-sm font-medium text-tp-ink">
                   {isLoadingPricings ? 'Loading...' : `${pricingsTotal} ${pricingsTotal === 1 ? 'pricing' : 'pricings'} in collection`}
                 </h2>
                 <button
@@ -308,7 +335,26 @@ export default function CollectionCardPage() {
                   </svg>
                   {sortAsc ? 'A→Z' : 'Z→A'}
                 </button>
+                {permissions.PUT && collection && (
+                  <button type="button" className={primary} onClick={() => setAddingPricings(true)}>
+                    + Add existing pricings
+                  </button>
+                )}
               </div>
+              {addingPricings && permissions.PUT && organizationId && collection && (
+                <AddExistingPricings
+                  key={collection.id}
+                  org={organizationId}
+                  collectionSlug={collection.slug}
+                  onClose={() => setAddingPricings(false)}
+                  onAdded={() => {
+                    setPricingsPage(1);
+                    getCollectionByOrganizationAndSlug(organizationId, collection.slug)
+                      .then(setCollection)
+                      .catch(() => fetchPricings());
+                  }}
+                />
+              )}
 
               {isLoadingPricings ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

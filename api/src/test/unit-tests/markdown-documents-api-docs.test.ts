@@ -55,7 +55,6 @@ describe('Markdown documents: routes, OpenAPI and permissions', () => {
   it('documents every route and method with resolvable references', () => {
     expect(routes.map(route => route.path)).toEqual(
       expect.arrayContaining([
-        '/orgs/{organizationId}/services/documents',
         '/orgs/{organizationId}/services/documents/{documentId}',
         '/pricing-datasheets/{organizationId}/{pricingSlug}',
       ])
@@ -71,10 +70,9 @@ describe('Markdown documents: routes, OpenAPI and permissions', () => {
     }
   });
 
-  it('lets only owners and admins upload consumption terms, and reads them like the tree', () => {
-    const upload = ruleFor('/orgs/abc/services/documents', 'POST');
-    expect(upload).toMatchObject({ allowedOrganizationRoles: ['OWNER', 'ADMIN'] });
-    expect(upload?.isPublic).toBeFalsy();
+  it('keeps legacy reads but has no service Markdown upload route', () => {
+    expect(routes.some(route=>route.path==='/orgs/{organizationId}/services/documents')).toBe(false);
+    expect(spec.paths['/orgs/{organizationId}/services/documents']).toBeUndefined();
     expect(ruleFor('/orgs/abc/services/documents/def', 'GET')).toMatchObject({ isPublic: true });
   });
 

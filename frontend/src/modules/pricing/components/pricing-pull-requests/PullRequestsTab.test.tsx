@@ -1282,7 +1282,7 @@ describe('Pull requests tab', () => {
       // A choice made on one version is not carried to another.
       await act(async () => button('Use proposal').props.onClick());
       mocks.previewProposal.mockResolvedValue(plain);
-      await act(async () => picker().props.onChange({ target: { value: 'f2' } }));
+      await act(async () => picker().props.onValueChange('f2'));
       await flush();
       expect(mocks.previewProposal).toHaveBeenLastCalledWith({ kind: 'fork', forkPricingId: FORK, versionId: 'f2' }, {});
       expect(picker().props.value).toBe('f2');
@@ -1290,7 +1290,7 @@ describe('Pull requests tab', () => {
       // With the YAML typed by hand, another version asks first; kept edits keep the version.
       await act(async () => button('YAML').props.onClick());
       type('saasName: Demo\n');
-      await act(async () => picker().props.onChange({ target: { value: 'f3' } }));
+      await act(async () => picker().props.onValueChange('f3'));
       await flush();
       expect(mocks.confirm).toHaveBeenCalledWith(
         'Proposing another version computes the proposal again and discards your edits to the YAML.',

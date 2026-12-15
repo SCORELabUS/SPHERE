@@ -280,7 +280,7 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(editButton()).toBeUndefined();
       expect(text(roleBadge()!)).toBe('Member');
       // A member's tabs: no Settings, Services (beta) included.
-      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Services', 'Hierarchy']);
+      expect(tabs()).toEqual(['Overview', 'People', 'Artifacts', 'Services', 'Hierarchy']);
       // People keeps Invitations, empty as members see it, and has no Permissions.
       openTab('People');
       expect(sections('People')).toEqual(['Members3', 'Invitations0']);
@@ -307,12 +307,12 @@ describe('Organization page seen as a member or a visitor', () => {
         managerRole: 'MEMBER',
       });
 
-      openTab('Pricings');
+      openTab('Artifacts');
       await settle();
       expect(view.root.findByType(PricingsTab).props).toMatchObject({ readOnly: true, isPublicView: false, myRole: 'MEMBER' });
       expect(mocks.api.getMemberViewPricings).toHaveBeenLastCalledWith('org', 'zed', expect.objectContaining({ limit: '10', offset: '0' }), expect.anything());
 
-      openSection('Pricings', 'collections');
+      openSection('Artifacts', 'collections');
       await settle();
       expect(view.root.findByType(CollectionsTab).props).toMatchObject({ readOnly: true, myRole: 'MEMBER' });
       expect(mocks.api.getMemberViewCollections).toHaveBeenLastCalledWith('org', 'zed', expect.objectContaining({ limit: '10' }));
@@ -366,7 +366,7 @@ describe('Organization page seen as a member or a visitor', () => {
       expect(banner().props.kind).toBe('visitor');
       expect(roleBadge()).toBeUndefined();
       expect(editButton()).toBeUndefined();
-      expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Hierarchy']);
+      expect(tabs()).toEqual(['Overview', 'People', 'Artifacts', 'Hierarchy']);
       // A visitor's People is only Members, so it shows no section tabs.
       openTab('People');
       expect(sections('People')).toEqual([]);
@@ -421,7 +421,7 @@ describe('Organization page seen as a member or a visitor', () => {
       managerRole: 'OWNER',
     });
     expect(menu()).toBeDefined();
-    expect(tabs()).toEqual(['Overview', 'People', 'Pricings', 'Services', 'Hierarchy', 'Settings']);
+    expect(tabs()).toEqual(['Overview', 'People', 'Artifacts', 'Services', 'Hierarchy', 'Settings']);
     expect(sections('People')).toEqual(['Members3', 'Invitations1', 'Permissions']);
   });
 

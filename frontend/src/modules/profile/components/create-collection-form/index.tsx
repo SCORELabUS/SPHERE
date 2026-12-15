@@ -1,3 +1,5 @@
+import { TermSelector } from '../../../artifacts/TermList';
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import VisibilityOptions from '../../../pricing/components/visibility-options';
@@ -40,6 +42,8 @@ export default function CreateCollectionForm() {
   const [dismissedPermissionError, setDismissedPermissionError] = useState(false);
 
   const { createCollection, createBulkCollection, deleteCollection } = usePricingCollectionsApi();
+  const termsEnabled = useBetaFeature('consumption-terms');
+  const [termIds, setTermIds] = useState<string[]>([]);
   const checklist = useUploadChecklist();
   const { getOrgPermissions } = useOrganizationsApi();
   const { authUser } = useAuth();
@@ -55,6 +59,7 @@ export default function CreateCollectionForm() {
       setDismissedPermissionError(false);
       // The selected pricings belong to the previous organization.
       setSelectedPricings([]);
+      setTermIds([]);
     }
 
     if (!selectedOrg) {
@@ -69,9 +74,7 @@ export default function CreateCollectionForm() {
 
     getOrgPermissions(selectedOrg.id, 'collection')
       .then(permissions => {
-        const orgScoped = permissions.find(
-          p => p.entitySlug === null && p._userId === authUser.user?.id
-        );
+        const orgScoped = permissions.find(p => p.entitySlug === null && p._userId === authUser.user?.id);
         setCanCreate(orgScoped?.permissions.CREATE ?? false);
       })
       .catch(() => setCanCreate(false));
@@ -91,6 +94,7 @@ export default function CreateCollectionForm() {
         description: collectionDescription,
         private: visibility === 'Private',
         pricings: selectedPricings,
+        ...(termsEnabled ? { consumptionTermIds: termIds } : {}),
       };
 
       createCollection(collectionToCreate, selectedOrg.id)
@@ -126,7 +130,12 @@ export default function CreateCollectionForm() {
         upload: () => createBulkCollection(formData, organizationId),
         // By the slug SPHERE gave the new collection: its name is not always its slug.
         discard: async created => {
-          const answer = await deleteCollection(organizationId, created.collection?.slug ?? collectionName, true);
+          const answer = await deleteCollection(
+            organizationId,
+            created.collection?.slug ?? collectionName,
+            true,
+            termsEnabled
+          );
           if (answer?.error) throw new Error(answer.error);
         },
         done: { label: 'Go to my collections', onDone: () => router.push('/me/collections') },
@@ -153,7 +162,7 @@ export default function CreateCollectionForm() {
         </button>
       )}
       <h2 className="mb-5 text-center text-2xl font-bold">
-        Create a collection to store your pricings
+        Create a collection to store your {termsEnabled ? 'artifacts' : 'pricings'}
       </h2>
 
       <div className="flex items-end gap-1">
@@ -164,9 +173,7 @@ export default function CreateCollectionForm() {
         <div className="text-4xl text-slate-400">/</div>
 
         <div className="relative flex-2">
-          <label className="absolute -top-8 left-0 block text-base text-slate-700">
-            Collection Name
-          </label>
+          <label className="absolute -top-8 left-0 block text-base text-slate-700">Collection Name</label>
           <input
             placeholder="e.g. My Collection"
             value={collectionName}
@@ -179,13 +186,11 @@ export default function CreateCollectionForm() {
       <SlugPreview value={collectionName} />
       {selectedOrg && !canCreate && !dismissedPermissionError && (
         <BlockAlert variant="error" onDismiss={() => setDismissedPermissionError(true)}>
-          You don't have permission to create a collection in this organization. Please contact an administrator to grant the necessary permissions.
+          You don't have permission to create a collection in this organization. Please contact an
+          administrator to grant the necessary permissions.
         </BlockAlert>
       )}
-      <CollectionDescriptionInput
-        value={collectionDescription}
-        onChange={setCollectionDescription}
-      />
+      <CollectionDescriptionInput value={collectionDescription} onChange={setCollectionDescription} />
       <VisibilityOptions value={visibility} onChange={setVisibility} />
       <div className="border-b border-slate-300">
         <div className="flex gap-2">
@@ -194,7 +199,7 @@ export default function CreateCollectionForm() {
             className={`cursor-pointer rounded-t-md px-4 py-2 ${tabValue === 0 ? 'bg-tp-primary text-white' : 'bg-slate-100 text-slate-700'}`}
             onClick={() => setTabValue(0)}
           >
-            Select unassigned pricings
+            {termsEnabled ? 'Select artifacts' : 'Select unassigned pricings'}
           </button>
           <button
             type="button"
@@ -207,27 +212,37 @@ export default function CreateCollectionForm() {
       </div>
       {tabValue === 0 ? (
         <>
+          {termsEnabled && selectedOrg && (
+            <TermSelector org={selectedOrg.id} value={termIds} change={setTermIds} />
+          )}
           <PricingSelector
             organizationId={selectedOrg?.id ?? null}
             value={selectedPricings}
             onChange={setSelectedPricings}
           />{' '}
           <div className="flex items-center justify-center">
-            <ActionButton 
-              text='Add Collection' 
-              onClick={handleAddCollectionClick} 
-              disabled={!canCreate} 
-              className={`mt-5 mb-12 rounded-md px-5 py-2 text-base font-bold cursor-pointer disabled:cursor-not-allowed disabled:bg-tp-primary/50 ${canCreate ? 'bg-tp-primary text-white' : 'bg-slate-200 text-slate-500'}`}/>
+            <ActionButton
+              text="Add Collection"
+              onClick={handleAddCollectionClick}
+              disabled={!canCreate}
+              className={`mt-5 mb-12 rounded-md px-5 py-2 text-base font-bold cursor-pointer disabled:cursor-not-allowed disabled:bg-tp-primary/50 ${canCreate ? 'bg-tp-primary text-white' : 'bg-slate-200 text-slate-500'}`}
+            />
           </div>
         </>
       ) : (
         <>
+          {termsEnabled && (
+            <p className="text-sm">
+              Include YAML pricings and Markdown agreements. Use consumption-terms/name/version.md for
+              multiple versions, oldest first.
+            </p>
+          )}
           <FileUpload
             onSubmit={handleSubmit}
             submitButtonText="Add Collection"
             submitButtonWidth={400}
-            isDragActiveText="Drop a .zip file containing all the pricings of the collection"
-            isNotDragActiveText="Drag and drop a .zip file containing all the pricings of the collection"
+            isDragActiveText="Drop a collection ZIP here"
+            isNotDragActiveText="Drag and drop a collection ZIP here"
             accept={{ 'application/zip': ['.zip'] }}
             disabled={!canCreate}
           />

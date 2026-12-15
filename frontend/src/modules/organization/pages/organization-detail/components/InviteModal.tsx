@@ -1,3 +1,4 @@
+import SphereSelect from '../../../../core/components/SphereSelect';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Iconify from '../../../../core/components/iconify';
@@ -151,10 +152,10 @@ export default function InviteModal({ orgId, invitations, onClose, onRefresh }: 
                   <motion.div variants={fadeInUp} className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-medium uppercase tracking-wide text-tp-steel">Expires in</label>
                     <div className="relative">
-                      <select
+                      <SphereSelect
                         value={expiresInDays}
-                        onChange={(e) => setExpiresInDays(Number(e.target.value))}
-                        className="cursor-pointer w-full appearance-none rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 pr-8 text-sm text-tp-ink outline-none transition-all duration-200 focus:border-tp-primary focus:ring-2 focus:ring-tp-primary/10"
+                        onValueChange={choice => setExpiresInDays(Number(choice))}
+                        className="cursor-pointer w-full rounded-lg border border-tp-input-border bg-tp-input-bg px-3 py-2.5 text-sm text-tp-ink outline-none transition-all duration-200 focus:border-tp-primary focus:ring-2 focus:ring-tp-primary/10"
                       >
                         <option value={1}>1 day</option>
                         <option value={3}>3 days</option>
@@ -162,8 +163,7 @@ export default function InviteModal({ orgId, invitations, onClose, onRefresh }: 
                         <option value={14}>14 days</option>
                         <option value={30}>30 days</option>
                         <option value={90}>90 days</option>
-                      </select>
-                      <Iconify icon="mdi:chevron-down" width={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-tp-muted" />
+                      </SphereSelect>
                     </div>
                   </motion.div>
 

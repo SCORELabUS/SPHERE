@@ -62,6 +62,12 @@ export interface OrbitPermissionChange {
 
 export type OrbitOperation =
   | {
+      type: 'change_term';
+      organization: { id: string; label: string };
+      input: Record<string, unknown>;
+      description: string;
+    }
+  | {
       type: 'create_organization';
       ref: string;
       displayName: string;
@@ -93,7 +99,13 @@ export type OrbitOperation =
   | {
       type: 'change_member_roles';
       organization: { id: string; label: string };
-      changes: Array<{ userId: string; username: string; identifier: string; from: OrbitAssignableRole; to: OrbitAssignableRole }>;
+      changes: Array<{
+        userId: string;
+        username: string;
+        identifier: string;
+        from: OrbitAssignableRole;
+        to: OrbitAssignableRole;
+      }>;
     }
   | {
       type: 'remove_members';
@@ -145,7 +157,13 @@ export type OrbitOperation =
       type: 'fork_pricing';
       /** Where the fork is created. */
       organization: { id: string; label: string };
-      source: { organizationId: string; organizationLabel: string; slug: string; label: string; version: string };
+      source: {
+        organizationId: string;
+        organizationLabel: string;
+        slug: string;
+        label: string;
+        version: string;
+      };
       name: string;
     }
   | {
@@ -289,6 +307,7 @@ export interface LeanOrbitPlan {
  * shape of the tree, and only then turns it into steps.
  */
 export interface OrbitPlanDraft {
+  consumptionTerm?: Record<string, unknown>;
   summary: string;
   organizations?: Array<{
     ref: string;
@@ -342,7 +361,12 @@ export interface OrbitPlanDraft {
     collection?: string | null;
     name?: string | null;
   }>;
-  visibilityChanges?: Array<{ organizationId: string; pricing: string; version?: string | null; private: boolean }>;
+  visibilityChanges?: Array<{
+    organizationId: string;
+    pricing: string;
+    version?: string | null;
+    private: boolean;
+  }>;
   forks?: Array<{
     sourceOrganizationId: string;
     pricing: string;
@@ -357,7 +381,12 @@ export interface OrbitPlanDraft {
     private?: boolean | null;
     pricings?: string[];
   }>;
-  collectionChanges?: Array<{ organizationId: string; collection: string; add?: string[]; remove?: string[] }>;
+  collectionChanges?: Array<{
+    organizationId: string;
+    collection: string;
+    add?: string[];
+    remove?: string[];
+  }>;
   /** The user's own notifications to mark as read: every unread one, or those ids. */
   notificationsRead?: { all?: boolean | null; ids?: string[] | null } | null;
   /** Channels to turn on or off per kind of notification; a channel left out stays as it is. */
