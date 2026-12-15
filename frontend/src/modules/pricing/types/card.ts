@@ -8,6 +8,7 @@ export interface VersionData {
   private: boolean;
   collection: { id: string; name: string; slug: string } | null;
   analytics: Record<string, number> | null;
+  currency?: string;
   forkedFrom: {
     /** The pricing it was forked from. */
     pricingId?: string;

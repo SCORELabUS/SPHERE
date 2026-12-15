@@ -13,6 +13,7 @@ RUN npm install -g pnpm@9
 # Copy package.json and ./pnpm-lock.yaml to the container
 COPY ./package.json .
 COPY ./pnpm-lock.yaml .
+COPY patches ./patches
 
 # Install Node.js dependencies
 RUN pnpm install 

@@ -20,9 +20,9 @@ export function AddOnSidePanel({
   const [availableFor, setAvailableFor] = useState<string[]>(addOn.availableFor ?? planKeys);
   const [dependsOn, setDependsOn] = useState<string[]>(addOn.dependsOn ?? []);
   const [excludes, setExcludes] = useState<string[]>(addOn.excludes ?? []);
-  const [minQty, setMinQty] = useState(String(addOn.subscriptionConstraints?.min ?? 1));
-  const [maxQty, setMaxQty] = useState(String(addOn.subscriptionConstraints?.max ?? 1));
-  const [stepQty, setStepQty] = useState(String(addOn.subscriptionConstraints?.step ?? 1));
+  const [minQty, setMinQty] = useState(String(addOn.subscriptionConstraints?.minQuantity ?? 1));
+  const [maxQty, setMaxQty] = useState(String(addOn.subscriptionConstraints?.maxQuantity ?? 1));
+  const [stepQty, setStepQty] = useState(String(addOn.subscriptionConstraints?.quantityStep ?? 1));
 
   const [featureValues, setFeatureValues] = useState<Record<string, string>>(
     Object.fromEntries(Object.entries(addOn.features ?? {}).map(([k, v]) => [k, String(v.value)]))
@@ -59,7 +59,7 @@ export function AddOnSidePanel({
       availableFor: availableFor.length === planKeys.length ? undefined : availableFor,
       dependsOn: dependsOn.length > 0 ? dependsOn : undefined,
       excludes: excludes.length > 0 ? excludes : undefined,
-      subscriptionConstraints: { min: Number(minQty) || 1, max: Number(maxQty) || 1, step: Number(stepQty) || 1 },
+      subscriptionConstraints: { minQuantity: Number(minQty) || 1, maxQuantity: Number(maxQty) || 1, quantityStep: Number(stepQty) || 1 },
       features: Object.keys(features).length > 0 ? features : undefined,
       usageLimits: Object.keys(usageLimits).length > 0 ? usageLimits : undefined,
       usageLimitsExtensions: Object.keys(usageLimitsExtensions).length > 0 ? usageLimitsExtensions : undefined,

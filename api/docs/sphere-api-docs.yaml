@@ -4440,7 +4440,7 @@ paths:
         '412':
           $ref: '#/components/responses/PricingPreconditionFailed'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/PricingUploadInvalid'
         default:
           description: Unexpected error
           content:
@@ -4744,7 +4744,7 @@ paths:
         '412':
           $ref: '#/components/responses/PricingPreconditionFailed'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          $ref: '#/components/responses/PricingUploadInvalid'
         default:
           description: Unexpected error
           content:
@@ -11763,6 +11763,30 @@ components:
                 items:
                   $ref: '#/components/schemas/PublicPricingCollection'
 
+    PricingUploadInvalid:
+      description: Invalid upload. When pricing data is inconsistent the version is refused before it is saved, and pricingIssues identifies the fields to correct.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              errors:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+              pricingIssues:
+                type: array
+                items:
+                  type: object
+                  required: [path, message]
+                  properties:
+                    path:
+                      type: string
+                    message:
+                      type: string
     PricingPreconditionFailed:
       description: |
         `If-Match` did not name the pricing's current revision: someone changed it since it was

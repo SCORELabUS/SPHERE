@@ -41,6 +41,7 @@ features:
     valueType: BOOLEAN
     defaultValue: false
     type: DOMAIN
+    expression: pricingContext.features.visits
 plans:
   BASIC:
     price: 0

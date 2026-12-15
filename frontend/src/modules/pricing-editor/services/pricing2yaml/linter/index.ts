@@ -1,4 +1,5 @@
-import { LintContext, isPlainObject } from './context';
+import { analyzePricingEnforceability } from '../../../../core/utils/pricing-enforceability';
+import { LintContext, formatPath, isPlainObject } from './context';
 import { Pricing2YamlDocument } from './document';
 import { checkAddOns } from './rules/addons';
 import { checkFeatures } from './rules/features';
@@ -23,7 +24,7 @@ const EMPTY_RESULT: LintResult = { diagnostics: [], hasSyntaxError: false };
  * Semantic rules only run once the YAML parses, since a broken document yields
  * an unreliable object tree and would produce a cascade of misleading errors.
  */
-export function lintPricing2Yaml(text: string): LintResult {
+export function lintPricing2Yaml(text: string, { enforceability = false }: { enforceability?: boolean } = {}): LintResult {
   if (text.trim().length === 0) {
     return EMPTY_RESULT;
   }
@@ -72,6 +73,13 @@ export function lintPricing2Yaml(text: string): LintResult {
   checkPlans(context, index);
   checkAddOns(context, index);
   checkUnreferencedElements(context, index);
+
+  if (enforceability) {
+    const errors = new Set(context.collect().filter(diagnostic => diagnostic.severity === 'error').map(diagnostic => diagnostic.path));
+    for (const { path, message } of analyzePricingEnforceability(pricing).issues) {
+      if (!errors.has(formatPath(path))) context.warn('pricing-not-enforceable', message, path);
+    }
+  }
 
   return {
     diagnostics: sortDiagnostics([...parserDiagnostics, ...context.collect()]),

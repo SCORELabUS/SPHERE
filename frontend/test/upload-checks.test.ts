@@ -31,10 +31,12 @@ features:
     valueType: BOOLEAN
     defaultValue: false
     type: DOMAIN
+    expression: pricingContext.features.visits
   pets:
     valueType: BOOLEAN
     defaultValue: true
     type: DOMAIN
+    expression: pricingContext.features.pets && pricingContext.usageLimits.maxPets > subscriptionContext.maxPets
 usageLimits:
   maxPets:
     valueType: NUMERIC
@@ -143,23 +145,23 @@ test('the checks never accept what pricing4ts refuses, nor refuse what it accept
 });
 
 test("SPHERE's checks come from its answer: the status names the failing check", () => {
-  assert.deepEqual(statuses(pricingSphereResults(null)), { upload: 'passed', permission: 'passed', version: 'passed', saved: 'passed' });
+  assert.deepEqual(statuses(pricingSphereResults(null)), { upload: 'passed', permission: 'passed', version: 'passed', data: 'passed', saved: 'passed' });
 
   const forbidden = pricingSphereResults({ status: 403, message: 'PERMISSION ERROR: You cannot create pricings here' });
-  assert.deepEqual(statuses(forbidden), { upload: 'passed', permission: 'failed', version: 'skipped', saved: 'skipped' });
+  assert.deepEqual(statuses(forbidden), { upload: 'passed', permission: 'failed', version: 'skipped', data: 'skipped', saved: 'skipped' });
   assert.equal(forbidden[1].message, 'You cannot create pricings here');
 
   const taken = pricingSphereResults({ status: 409, message: 'CONFLICT: Petclinic version 2024 already exists.' });
-  assert.deepEqual(statuses(taken), { upload: 'passed', permission: 'passed', version: 'failed', saved: 'skipped' });
+  assert.deepEqual(statuses(taken), { upload: 'passed', permission: 'passed', version: 'failed', data: 'skipped', saved: 'skipped' });
   assert.equal(taken[2].message, 'Petclinic version 2024 already exists.');
 
   // Any other error does not tell which earlier check SPHERE got through.
   const broken = pricingSphereResults({ status: 500, message: '' });
-  assert.deepEqual(statuses(broken), { upload: 'passed', permission: 'skipped', version: 'skipped', saved: 'failed' });
-  assert.equal(broken[3].message, 'SPHERE did not accept the upload (HTTP 500).');
+  assert.deepEqual(statuses(broken), { upload: 'passed', permission: 'skipped', version: 'skipped', data: 'skipped', saved: 'failed' });
+  assert.equal(broken[4].message, 'SPHERE did not accept the upload (HTTP 500).');
 
   const offline = pricingSphereResults(uploadFailureOf(new TypeError('Failed to fetch')));
-  assert.deepEqual(statuses(offline), { upload: 'failed', permission: 'skipped', version: 'skipped', saved: 'skipped' });
+  assert.deepEqual(statuses(offline), { upload: 'failed', permission: 'skipped', version: 'skipped', data: 'skipped', saved: 'skipped' });
   assert.match(offline[0].message!, /could not be reached \(Failed to fetch\)/);
 
   assert.deepEqual(uploadFailureOf(Object.assign(new Error('nope'), { status: 422 })), { status: 422, message: 'nope' });
@@ -366,4 +368,35 @@ test('a ZIP that is too big is never sent', async () => {
   assert.equal(box.state?.phase, 'failed');
   assert.equal(checkStatus(box.state, 'zip'), 'failed');
   assert.equal(checkStatus(box.state, 'upload'), 'skipped');
+});
+
+test('a structural warning requires a choice and can continue publishing', async () => {
+  const { box, run } = harness();
+  run.start({ title: 'Uploading', checks: pricingUploadChecks({ readsFile: false }) });
+  const text = PRICING.replace('pricingContext.features.visits', 'true || pricingContext.features.visits');
+  let uploads = 0;
+  const outcome = runPricingUpload(run, {
+    text,
+    upload: async () => ++uploads,
+    success: () => ({ summary: 'Published', done: { label: 'Continue' } }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(uploads, 0);
+  assert.equal(box.state?.phase, 'attention');
+  assert.equal(box.state?.question?.confirmLabel, 'Publish anyway');
+  assert.equal(box.state?.checks.find(check => check.id === 'enforceability')?.items?.[0]?.name, 'features.visits.expression');
+  run.answer(true);
+  assert.equal((await outcome).ok, true);
+  assert.equal(uploads, 1);
+  assert.equal(checkStatus(box.state, 'enforceability'), 'warning');
+});
+
+test('consistency errors mark the data row and skip saving', () => {
+  const failure = Object.assign(new Error('Invalid'), {
+    status: 422,
+    pricingIssues: [{ path: 'plans.BASIC.usageLimits.maxPets', message: 'Enable pets or set the limit to 0.' }],
+  });
+  const results = pricingSphereResults(uploadFailureOf(failure));
+  assert.deepEqual(statuses(results), { upload: 'passed', permission: 'passed', version: 'passed', data: 'failed', saved: 'skipped' });
+  assert.equal(results.find(check => check.id === 'data')?.items?.[0]?.name, 'plans.BASIC.usageLimits.maxPets');
 });

@@ -19,6 +19,7 @@ features:
     valueType: BOOLEAN
     defaultValue: false
     type: DOMAIN
+    expression: pricingContext.features.visits
 plans:
   BASIC:
     price: 0
@@ -116,6 +117,29 @@ describe('UploadChecklistModal', () => {
     expect(checklist.answer).toHaveBeenNthCalledWith(1, false);
     expect(checklist.answer).toHaveBeenNthCalledWith(2, true);
     for (const button of buttons(root)) expect(button.props.className).toContain('cursor-pointer');
+  });
+
+  it.each([
+    ['enforceability', 'warning', 12, 'Missing a limit comparison.', '12 issues'],
+    ['pricings', 'warning', 1, 'A long reason. '.repeat(25), '1 file'],
+    ['data', 'failed', 12, 'Use a canonical quantity field.', '12 issues'],
+  ] as const)('puts a long report for %s in a collapsed disclosure', (id, status, count, message, title) => {
+    const { root } = render(stateOf({
+      phase: status === 'warning' ? 'attention' : 'failed',
+      question: status === 'warning'
+        ? { checkId: id, text: 'Continue?', cancelLabel: 'Go back', confirmLabel: 'Publish anyway' }
+        : undefined,
+      checks: [{
+        id, status, label: 'Check', group: 'sphere', message: 'Review the pricing.',
+        items: Array.from({ length: count }, (_, index) => ({ name: `pricing-${index}`, message })),
+      }],
+    }));
+    const details = root.findByType('details');
+    expect(details.props.open).toBeUndefined();
+    expect(textOf(details.findByType('summary'))).toBe(`Details${title}`);
+    expect(details.findByType('ul').findAllByType('li')).toHaveLength(count);
+    expect(root.findAllByType('p').map(textOf)).toContain('Review the pricing.');
+    if (status === 'warning') expect(buttons(root).map(textOf)).toContain('Publish anyway');
   });
 
   it("offers the flow's next step once every check passed", () => {
