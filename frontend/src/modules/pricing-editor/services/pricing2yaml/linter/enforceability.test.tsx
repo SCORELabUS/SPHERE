@@ -32,9 +32,14 @@ plans:
     features: null
 `;
 
-const warnings = (text: string) => lintPricing2Yaml(text).diagnostics.filter(diagnostic => diagnostic.code === 'pricing-not-enforceable');
+const warnings = (text: string) => lintPricing2Yaml(text, { enforceability: true }).diagnostics.filter(diagnostic => diagnostic.code === 'pricing-not-enforceable');
 
 describe('enforceability in the editor linter', () => {
+  it('keeps enforcement diagnostics off by default and still checks invalid YAML', () => {
+    expect(lintPricing2Yaml(pricing).diagnostics).not.toContainEqual(expect.objectContaining({ code: 'pricing-not-enforceable' }));
+    expect(lintPricing2Yaml(pricing.replace('features:', 'features: [')).hasSyntaxError).toBe(true);
+  });
+
   it('marks the exact line of an expression missing a limit comparison as a warning', () => {
     const line = pricing.split('\n').findIndex(text => text.startsWith('    expression:')) + 1;
     expect(warnings(pricing)).toEqual([expect.objectContaining({

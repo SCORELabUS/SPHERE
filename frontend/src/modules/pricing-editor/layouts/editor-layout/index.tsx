@@ -11,12 +11,14 @@ import { useCacheApi } from '../../components/pricing-renderer/api/cacheApi';
 import { v4 as uuidv4 } from 'uuid';
 import { serializeDraftToYaml } from '../../services/pricing2yaml';
 import type { PricingDraft } from '../../services/pricing2yaml';
+import { useEditorPreferences } from '../../hooks/useEditorPreferences';
 
 export default function EditorLayout({ children }: { children?: React.ReactNode }) {
   const [sharedLinkModalOpen, setSharedLinkModalOpen] = useState(false);
   const [importModalOpen, setImportLinkModalOpen] = useState(false);
   const [editorValue, setEditorValue] = useState<string>('');
   const [editorMode, setEditorMode] = useState<EditorMode>('code');
+  const { preferences, setEditorPreference } = useEditorPreferences();
   const [tabValue, setTabValue] = useState(0);
   const [isDirty, setIsDirty] = useState(false);
   const [pendingVisualDraft, setPendingVisualDraft] = useState<PricingDraft | null>(null);
@@ -89,7 +91,7 @@ export default function EditorLayout({ children }: { children?: React.ReactNode 
   };
 
   return (
-    <EditorValueContext.Provider value={{ editorValue, setEditorValue, editorMode, setEditorMode, isDirty, setIsDirty, pendingVisualDraft, setPendingVisualDraft, saveDraft, sourcePricing, setSourcePricing }}>
+    <EditorValueContext.Provider value={{ editorValue, setEditorValue, preferences, setEditorPreference, editorMode, setEditorMode, isDirty, setIsDirty, pendingVisualDraft, setPendingVisualDraft, saveDraft, sourcePricing, setSourcePricing }}>
       <div className="flex h-dvh flex-col bg-tp-surface-code">
         <EditorHeader onShareLink={renderSharedLink} onImport={renderYamlImport} />
         <Main className="relative">{children}</Main>

@@ -100,14 +100,17 @@ export default function EditorPage() {
   const openingVisual = loadingYaml && new URLSearchParams(location.search).get('mode') === 'visual';
 
   const { mode } = useMode();
-  const { editorValue, setEditorValue, editorMode, setEditorMode, isDirty, setIsDirty, setPendingVisualDraft, saveDraft, setSourcePricing } = useEditorValue();
+  const { editorValue, setEditorValue, preferences, editorMode, setEditorMode, isDirty, setIsDirty, setPendingVisualDraft, saveDraft, setSourcePricing } = useEditorValue();
   const {getFromCache} = useCacheApi();
   const { getPricingBySlug } = usePricingsApi();
   const { authUser } = useAuth();
 
   const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
   const [codeEditor, setCodeEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const lint = usePricing2YamlLinter(editorValue);
+  const lint = usePricing2YamlLinter(editorValue, {
+    ...preferences,
+    lintEnabled: preferences.lintEnabled && editorMode === 'code' && !openingVisual,
+  });
   const [isTemplatesMenuOpen, setIsTemplatesMenuOpen] = useState(false);
   const insertSnippet = usePricing2YamlSnippets(
     codeEditor,
@@ -433,13 +436,13 @@ export default function EditorPage() {
                 </Suspense>
                 </ErrorBoundary>
               </div>
-              <ProblemsPanel
+              {(preferences.lintEnabled || errors.length > 0) && <ProblemsPanel
                 diagnostics={lint.diagnostics}
                 errors={lint.errors}
                 warnings={lint.warnings}
                 parseErrors={errors}
                 onSelect={goToDiagnostic}
-              />
+              />}
             </div>
             <div className="box-border flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden bg-slate-200 py-2">
               <div className="w-full">
