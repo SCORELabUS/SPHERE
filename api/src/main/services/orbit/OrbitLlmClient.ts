@@ -285,9 +285,6 @@ class OrbitLlmClient {
       model,
       messages: request.messages,
     };
-    // Use one mode for the whole conversation, including replies with tool results.
-    // Luna only supports function calling in Chat Completions with reasoning off.
-    if (model === 'gpt-6-luna') body.reasoning_effort = 'none';
     if (stream) body.stream = true;
     if (request.tools?.length) {
       body.tools = request.tools;
@@ -297,7 +294,8 @@ class OrbitLlmClient {
       body.response_format = { type: 'json_object' };
     }
     const optional: Record<OptionalField, unknown> = {
-      reasoning_effort: request.reasoningEffort || undefined,
+      // Luna defaults to reasoning off across Chat Completions turns so it can call tools.
+      reasoning_effort: request.reasoningEffort || (model === 'gpt-6-luna' ? 'none' : undefined),
       max_completion_tokens: request.maxOutputTokens || undefined,
       prompt_cache_key: request.cacheKey || undefined,
     };

@@ -15,6 +15,7 @@ import { PRICING_TOOL_LABELS, PRICING_TOOLS, requesterOf, runPricingTool } from 
 import { assertOrganizationReadable } from '../../policies/organizationVisibility';
 import type PermissionService from '../PermissionService';
 import { ACCOUNT_TOOL_LABELS, ACCOUNT_TOOLS, runAccountTool } from './orbitAccountTools';
+import { PRICING_DESIGN_TOOL_LABELS, PRICING_DESIGN_TOOL_NAME, runPricingDesignTool } from './orbitDesignTools';
 
 const MAX_TOOL_RESULT_CHARS = 12_000;
 const MAX_LOOKUP_IDENTIFIERS = 50;
@@ -546,6 +547,7 @@ const TOOL_LABELS: Record<string, string> = {
   ...PRICING_TOOL_LABELS,
   consumption_terms: 'Reading consumption terms',
   ...ACCOUNT_TOOL_LABELS,
+  ...PRICING_DESIGN_TOOL_LABELS,
   propose_plan: 'Drafting the plan',
   import_attachment: 'Reading your file',
 };
@@ -823,6 +825,9 @@ class OrbitToolRunner {
           plan: describePlan(result.plan),
         };
       }
+
+      case PRICING_DESIGN_TOOL_NAME:
+        return runPricingDesignTool(args, actor, context.conversation);
 
       default: {
         const result = (await runPricingTool(name, args, actor)) ?? (await runAccountTool(name, args, actor));

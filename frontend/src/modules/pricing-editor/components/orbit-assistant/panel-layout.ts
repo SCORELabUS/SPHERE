@@ -1,8 +1,8 @@
 /**
  * Moves a bottom-right overlay (the editor's alerts) clear of ORBIT's open panel,
- * which is 380px wide from the `sm` breakpoint on (`editor-orbit-panel.tsx`).
+ * which is 380px wide from the `md` breakpoint on (`editor-orbit-panel.tsx`).
  */
-export const ALERTS_BESIDE_ORBIT_PANEL = 'sm:right-[380px]';
+export const ALERTS_BESIDE_ORBIT_PANEL = 'md:right-[380px]';
 
 /** Lifts a bottom-right overlay above ORBIT's button (`bottom-6`, `h-14`: 80px). */
 export const ALERTS_ABOVE_ORBIT_BUTTON = 'pb-24';

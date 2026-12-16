@@ -107,8 +107,9 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
   return (
     <>
     <header className="sticky top-0 z-40 grid min-h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 border-b border-white/10 bg-tp-surface-code px-3 py-2 sm:flex sm:h-14 sm:flex-nowrap sm:px-4 sm:py-0">
-      {/* Left: Logo + back */}
-      <div className="flex min-w-0 items-center gap-3">
+      {/* Left: Logo + back. From sm the two sides share the width equally, which centres the toggle while they fit;
+          the actions never shrink, so on a narrow header the toggle moves aside instead of going under them. */}
+      <div className="flex min-w-0 items-center gap-3 sm:flex-1 sm:basis-0 sm:overflow-hidden">
         <button
           type="button"
           onClick={() => router.push('/')}
@@ -132,7 +133,7 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
       </div>
 
       {/* Center: Mode toggle */}
-      <div className="col-span-3 row-start-2 justify-self-center sm:absolute sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2">
+      <div className="col-span-3 row-start-2 justify-self-center sm:mx-2 sm:shrink-0">
         <div className="inline-flex items-center rounded-lg border border-white/10 bg-white/5 p-0.5">
           {(['code', 'visual'] as EditorMode[]).map((mode) => {
             const isActive = editorMode === mode;
@@ -163,7 +164,7 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
       </div>
 
       {/* Right: Action buttons */}
-      <div className="col-start-3 row-start-1 ml-auto flex items-center gap-0.5 sm:gap-1">
+      <div className="col-start-3 row-start-1 ml-auto flex items-center gap-0.5 sm:flex-1 sm:basis-0 sm:justify-end sm:gap-1">
         {/* File menu */}
         <div ref={fileMenuRef} className="relative">
           <button
@@ -327,11 +328,11 @@ export default function EditorHeader({ onShareLink, onImport }: Props) {
             <button
               type="button"
               onClick={() => setPublishModalOpen(true)}
-              className="group inline-flex cursor-pointer items-center gap-2 rounded-lg bg-tp-primary px-3 py-2 text-xs font-semibold text-tp-on-primary shadow-sm transition-all hover:bg-tp-primary-hover hover:shadow-md"
+              className="group inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-tp-primary px-3 py-2 text-xs font-semibold text-tp-on-primary shadow-sm transition-all hover:bg-tp-primary-hover hover:shadow-md"
             >
               <FiUploadCloud className="h-4 w-4" />
-              <span className="hidden sm:inline">Publish to SPHERE</span>
-              <span className="sm:hidden">Publish</span>
+              <span className="hidden md:inline">Publish to SPHERE</span>
+              <span className="md:hidden">Publish</span>
               <FiArrowUpRight className="hidden h-3.5 w-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 xl:block" />
             </button>
             <EditorAccountMenu />

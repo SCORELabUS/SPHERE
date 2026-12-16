@@ -30,24 +30,16 @@ function defineThemes(instance: Monaco) {
 /**
  * ORBIT's pending proposal as a diff over the editor: the pricing as it is
  * against the pricing as ORBIT would leave it (side by side when there is room).
- * Accepting puts it in the editor (Ctrl+Z there undoes it); nothing is saved or
- * published.
+ * It stays until it is accepted or rejected, or another message leaves it
+ * unapplied. Accepting puts it in the editor (Ctrl+Z there undoes it); nothing is
+ * saved or published. Below md, where the open panel covers the editor's lower
+ * part, it keeps to the part above the panel.
  */
 export default function OrbitProposalReview() {
   const orbit = useEditorOrbit();
   const { mode } = useMode();
-  const pending = orbit.reviewOpen ? orbit.pending : null;
+  const pending = orbit.pending;
   const counts = useMemo(() => (pending ? lineChanges(pending.proposal.base, pending.proposal.yaml) : null), [pending]);
-  const { setReviewOpen } = orbit;
-
-  useEffect(() => {
-    if (!pending) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) setReviewOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pending, setReviewOpen]);
 
   if (!pending || !counts) return null;
 
@@ -55,25 +47,18 @@ export default function OrbitProposalReview() {
     <section
       role="dialog"
       aria-label="Review ORBIT's proposed change"
-      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-tp-surface-code"
+      className={`absolute inset-0 z-30 flex min-h-0 flex-col bg-tp-surface-code ${orbit.open ? 'max-md:bottom-[55%]' : ''}`}
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2 text-xs text-white/60">
           <OrbitLogo className="h-4 w-4 text-white" />
-          <span className="font-semibold text-white">ORBIT's proposal</span>
+          <span className="whitespace-nowrap font-semibold text-white">ORBIT's proposal</span>
           <span className="font-mono">
             <span className="text-emerald-300">+{counts.added}</span> <span className="text-red-300">−{counts.removed}</span>
           </span>
-          <span className="hidden text-white/40 md:inline">Green: what ORBIT adds · Red: what it removes</span>
+          <span className="hidden text-white/40 lg:inline">Green: what ORBIT adds · Red: what it removes</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setReviewOpen(false)}
-            className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            Later
-          </button>
           <button
             type="button"
             onClick={orbit.reject}

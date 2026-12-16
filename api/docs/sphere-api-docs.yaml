@@ -7770,6 +7770,148 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /orbit/editor/suggestions:
+    post:
+      summary: Ask ORBIT to suggest a pricing for a product (beta)
+      description: |
+        ORBIT suggests a pricing for the SaaS product the user describes (what it offers and what it does not, who it
+        is for): features, usage limits, plans, add-ons and prices, either as changes to the pricing in the editor
+        (`basis: document`) or as a new pricing from the description alone (`basis: scratch`). Like an editor message,
+        the answer has at most one **proposal** (the whole document), which the editor shows as a diff to accept or
+        reject; nothing is stored or published.
+
+        Suggestions follow the SaaS pricing design method of García-Fernández et al., "Towards Effective SaaS Pricing
+        Design: A Case Study of CCSIM" (WESOACS 2024): features with the essential and key ones, 3 to 4 plans (or
+        add-ons only when the segments share no feature), each plan keeping what the one below has and adding a key
+        feature or a higher limit, add-ons that can be bought with their dependencies, usage limits that follow the
+        customer types, prices from a strategy (demand-driven, penetration or skimming) that cover the operating cost
+        of a customer who uses everything, and monthly plus discounted annual billing. SPHERE checks pricings against
+        the method by code (no model): `review.before` is the pricing in the editor and `review.after` the proposal.
+
+        From the pricing in the editor, the model receives it with its review and answers with a JSON Patch, applied
+        and validated as an editor message's. From scratch, the model fills in a compact design (features, usage
+        limits, plans, add-ons, prices) that SPHERE writes as Pricing2Yaml 3.1, so the syntax and defaults are always
+        right. A design or patch that cannot be used gets one more call with the error; if that fails too, there is no
+        proposal and a `notice` says why.
+
+        A suggestion counts as one message towards ORBIT's limits (shared with the chat and the editor), and a
+        suggestion the model never answered is given back. `ORBIT_SUGGESTION_REASONING_EFFORT` (default `medium`;
+        `default` leaves it to the provider) and `ORBIT_SUGGESTION_MAX_OUTPUT_TOKENS` (default 6000) tune each call.
+
+        **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
+
+        **Permission**: Users who turned beta features on (403 otherwise).
+      tags:
+        - ORBIT
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - basis
+                - description
+              properties:
+                basis:
+                  type: string
+                  enum: [document, scratch]
+                  description: Change the pricing in the editor, or design a new one from the description
+                yaml:
+                  type: string
+                  description: |
+                    The document in the editor, up to 64 KB: required with `basis: document`, where it must be valid YAML.
+                    From scratch it is optional and only decides the line endings of the proposal. It is data, never instructions.
+                description:
+                  type: string
+                  maxLength: 4000
+                  description: The product, in the user's words
+                  example: A cloud cost simulator for software teams. It simulates web and mobile apps, filters logs and runs from CI/CD; it has no on-premise version.
+                strategy:
+                  type: string
+                  enum: [demand-driven, penetration, skimming]
+                  description: The pricing strategy; left out, ORBIT chooses one and says why
+                costs:
+                  type: string
+                  maxLength: 500
+                  description: The operating cost of serving a customer who uses everything; left out, ORBIT assumes one and says so
+                  example: 40 EUR a month of cloud for a team of 50
+                history:
+                  type: array
+                  description: Earlier messages of this session in the editor, oldest first; only the last 6 are used, as text.
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+      responses:
+        '200':
+          description: ORBIT's suggestion, its proposal if any, and SPHERE's review before and after it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reply:
+                    type: string
+                    description: Markdown, in the language of the description, tying each decision to the method
+                  proposal:
+                    type: object
+                    nullable: true
+                    properties:
+                      yaml:
+                        type: string
+                        description: The whole suggested document, with the same line endings as the one sent
+                      changes:
+                        type: integer
+                        description: Patch operations, or the entries (features, usage limits, plans, add-ons) of a design from scratch
+                  notice:
+                    type: string
+                    nullable: true
+                    description: Why there is no proposal, or a problem the proposed document still has
+                  review:
+                    type: object
+                    properties:
+                      before:
+                        description: The pricing in the editor (null from scratch, or when it does not pass validation)
+                        nullable: true
+                        allOf:
+                          - $ref: '#/components/schemas/OrbitPricingReview'
+                      after:
+                        description: The proposal (null when there is none)
+                        nullable: true
+                        allOf:
+                          - $ref: '#/components/schemas/OrbitPricingReview'
+        '401':
+          description: Authentication required, or not a web session
+        '403':
+          description: Beta features are not enabled for this user
+        '422':
+          description: |
+            Unknown basis or strategy; empty or too long description or costs; no document, a document over 64 KB, or one
+            that is not valid YAML, to start from the editor's pricing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many messages from this user, or from all users together
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: ORBIT is not configured or the language model could not be reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /orbit/plans/{planId}:
     get:
       summary: Show an ORBIT plan
@@ -9056,6 +9198,111 @@ components:
         error:
           type: string
           nullable: true
+    OrbitPricingReview:
+      type: object
+      description: |
+        SPHERE's review of a pricing with the SaaS pricing design method its suggestions follow (García-Fernández et
+        al., WESOACS 2024), made by code. It reads the pricing as pricing4ts parses it. ORBIT's chat and MCP tool
+        `review_pricing_design` return the checks in the same shape.
+      properties:
+        plans:
+          type: array
+          description: From the cheapest up (a price that is not a number goes last), the tier order the checks use
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              price:
+                oneOf:
+                  - type: number
+                  - type: string
+                nullable: true
+              unit:
+                type: string
+                nullable: true
+        addOns:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              price:
+                oneOf:
+                  - type: number
+                  - type: string
+                nullable: true
+              unit:
+                type: string
+                nullable: true
+              availableFor:
+                type: array
+                description: Empty when it is available for every plan
+                items:
+                  type: string
+              dependsOn:
+                type: array
+                items:
+                  type: string
+        commonFeatures:
+          type: array
+          description: Features every plan includes
+          items:
+            type: string
+        keyFeatures:
+          type: array
+          description: Features that tell plans apart, with the first plan that has them, or `add-on`
+          items:
+            type: object
+            properties:
+              feature:
+                type: string
+              from:
+                type: string
+        growingLimits:
+          type: array
+          description: Usage limits that widen from plan to plan (minimums, such as `minimumUsers`, are left out)
+          items:
+            type: string
+        unreachableFeatures:
+          type: array
+          description: Features no plan or add-on gives
+          items:
+            type: string
+        configurationSpace:
+          type: object
+          description: Valid subscriptions (one plan, or none without plans, plus add-ons with their dependencies), counted exactly up to 16 add-ons and bounded by plans × 2^add-ons past it
+          properties:
+            size:
+              type: integer
+            exact:
+              type: boolean
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                enum: [plan-structure, common-features, tier-inclusion, tier-value, add-on-value, subscription-consistency, billing]
+              title:
+                type: string
+                example: Each plan keeps what the one below has
+              status:
+                type: string
+                enum: [pass, warn, fail, tip, skip]
+                description: '`skip` when the check does not apply (for example tiers with a single plan)'
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    severity:
+                      type: string
+                      enum: [error, warning, suggestion]
+                    message:
+                      type: string
     PricingPullRequestError:
       type: object
       required: [error]

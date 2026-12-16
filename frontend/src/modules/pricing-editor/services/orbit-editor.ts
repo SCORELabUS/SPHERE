@@ -9,7 +9,14 @@
  * proposals are never sent again; the history only says what became of them.
  */
 
-import type { OrbitEditorHistoryMessage, OrbitEditorProblem } from '../../orbit/types/orbit';
+import type {
+  OrbitEditorHistoryMessage,
+  OrbitEditorProblem,
+  OrbitPricingReview,
+  OrbitPricingStrategy,
+  OrbitReviewStatus,
+  OrbitSuggestionBasis,
+} from '../../orbit/types/orbit';
 import type { LintDiagnostic } from './pricing2yaml/linter/types';
 
 /** The server's limits (`OrbitEditorService`), checked here first to explain them. */
@@ -17,6 +24,8 @@ export const MAX_EDITOR_DOCUMENT_BYTES = 64 * 1024;
 export const MAX_EDITOR_MESSAGE_CHARS = 4000;
 export const MAX_EDITOR_PROBLEMS = 10;
 export const MAX_EDITOR_HISTORY = 6;
+export const MAX_SUGGESTION_DESCRIPTION_CHARS = 4000;
+export const MAX_SUGGESTION_COSTS_CHARS = 500;
 
 /**
  * - `pending`: waiting for the user to accept or reject it.
@@ -44,6 +53,88 @@ export interface EditorOrbitMessage {
   proposal?: EditorOrbitProposal;
   /** Something to know about the answer, such as problems its proposal leaves. */
   notice?: string | null;
+  /** A suggested pricing: SPHERE's review of the pricing before it (null from scratch) and of the proposal. */
+  review?: { before: OrbitPricingReview | null; after: OrbitPricingReview | null };
+}
+
+/** What the user asks for in Suggest a pricing. */
+export interface EditorSuggestionInput {
+  basis: OrbitSuggestionBasis;
+  description: string;
+  strategy: OrbitPricingStrategy | null;
+  costs: string;
+}
+
+export const PRICING_STRATEGIES: Array<{ value: OrbitPricingStrategy; label: string; hint: string }> = [
+  { value: 'demand-driven', label: 'Demand-driven', hint: 'From the value customers perceive' },
+  { value: 'penetration', label: 'Penetration', hint: 'Low prices to win price-sensitive customers' },
+  { value: 'skimming', label: 'Skimming', hint: 'High prices first, lowered later' },
+];
+
+/**
+ * The request as it shows in the conversation, and as later messages send it
+ * back in their history, so ORBIT knows what the product is when asked to
+ * adjust its suggestion.
+ */
+export function suggestionMessage(input: EditorSuggestionInput): string {
+  const strategy = PRICING_STRATEGIES.find(item => item.value === input.strategy);
+  const lines = [
+    input.basis === 'scratch' ? 'Suggest a pricing for my product from scratch.' : 'Suggest how to change this pricing for my product.',
+    '',
+    input.description.trim(),
+  ];
+  if (strategy) lines.push('', `Pricing strategy: ${strategy.label.toLowerCase()}.`);
+  if (input.costs.trim()) lines.push('', `Operating costs: ${input.costs.trim()}`);
+  return lines.join('\n');
+}
+
+/** Why a suggestion cannot be asked for yet, or null when it can (the server checks the same). */
+export function suggestionInputProblem(input: EditorSuggestionInput): string | null {
+  const description = input.description.trim();
+  if (!description) return 'Describe your product first.';
+  if (description.length > MAX_SUGGESTION_DESCRIPTION_CHARS) {
+    return `The description is at most ${MAX_SUGGESTION_DESCRIPTION_CHARS} characters.`;
+  }
+  if (input.costs.trim().length > MAX_SUGGESTION_COSTS_CHARS) return `The costs are at most ${MAX_SUGGESTION_COSTS_CHARS} characters.`;
+  return null;
+}
+
+const STATUS_RANK: Record<OrbitReviewStatus, number> = { fail: 0, warn: 1, tip: 2, pass: 3, skip: 4 };
+
+export interface ReviewRow {
+  id: string;
+  title: string;
+  status: OrbitReviewStatus;
+  /** The status the pricing in the editor had, when it differs from the proposal's. */
+  before: OrbitReviewStatus | null;
+  findings: string[];
+}
+
+/** The proposal's checks to show, with what each was before the suggestion; checks that do not apply are left out. */
+export function reviewRows(review: { before: OrbitPricingReview | null; after: OrbitPricingReview | null }): ReviewRow[] {
+  if (!review.after) return [];
+  const earlier = new Map((review.before?.checks ?? []).map(check => [check.id, check.status]));
+  return review.after.checks
+    .filter(check => check.status !== 'skip')
+    .map(check => {
+      const before = earlier.get(check.id) ?? null;
+      return {
+        id: check.id,
+        title: check.title,
+        status: check.status,
+        before: before && before !== check.status && before !== 'skip' ? before : null,
+        findings: check.findings.map(finding => finding.message),
+      };
+    });
+}
+
+/** How many checks the proposal passes, and how many leave a warning, a tip or a failure, worst first. */
+export function reviewCounts(rows: readonly ReviewRow[]): Array<{ status: OrbitReviewStatus; count: number }> {
+  const counts = new Map<OrbitReviewStatus, number>();
+  for (const row of rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort(([a], [b]) => STATUS_RANK[a] - STATUS_RANK[b])
+    .map(([status, count]) => ({ status, count }));
 }
 
 const SEVERITY_ORDER: Record<OrbitEditorProblem['severity'], number> = { error: 0, warning: 1, info: 2 };

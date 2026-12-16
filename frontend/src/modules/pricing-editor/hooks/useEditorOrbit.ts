@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useOrbitApi } from '../../orbit/api/orbitApi';
+import type { OrbitEditorHistoryMessage, OrbitEditorReply, OrbitSuggestionBasis, OrbitSuggestionReply } from '../../orbit/types/orbit';
 import {
   EditorOrbitContext,
   type EditorOrbitAvailability,
@@ -14,8 +15,11 @@ import {
   historyFrom,
   MAX_EDITOR_MESSAGE_CHARS,
   problemsFrom,
+  suggestionInputProblem,
+  suggestionMessage,
   type EditorOrbitMessage,
   type EditorProposalStatus,
+  type EditorSuggestionInput,
 } from '../services/orbit-editor';
 import { useEditorValue } from './useEditorValue';
 
@@ -31,16 +35,16 @@ const newId = () => `orbit-editor-${Date.now().toString(36)}-${(lastId++).toStri
  * leave it, already validated by SPHERE, and it only reaches the editor when the
  * user accepts it while the editor still holds the document ORBIT read.
  */
-export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
+export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false): EditorOrbitContextValue {
   const { editorValue, setEditorValue, editorMode, isDirty } = useEditorValue();
-  const { getStatus, sendEditorMessage } = useOrbitApi();
+  const { getStatus, sendEditorMessage, suggestEditorPricing } = useOrbitApi();
+  const canSuggest = enabled && suggestionsEnabled;
 
   const [open, setOpen] = useState(false);
   const [availability, setAvailability] = useState<EditorOrbitAvailability>('unknown');
   const [messages, setMessages] = useState<EditorOrbitMessage[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
 
   // Read inside callbacks that outlive a render (a reply arrives seconds later).
   const valueRef = useRef(editorValue);
@@ -98,34 +102,42 @@ export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
     return documentTooLarge(editorValue);
   }, [enabled, availability, visualChangesPending, editorValue]);
 
-  const send = useCallback(
-    async (text: string): Promise<boolean> => {
-      const message = text.trim();
-      if (!message || sending || blockedReason) return false;
-      if (message.length > MAX_EDITOR_MESSAGE_CHARS) {
-        setError(`Messages to ORBIT are at most ${MAX_EDITOR_MESSAGE_CHARS} characters.`);
-        return false;
-      }
+  // Why a suggestion cannot be asked for: from scratch it needs no pricing in the editor.
+  const suggestionBlockedReason = useCallback(
+    (basis: OrbitSuggestionBasis): string | null => {
+      if (!canSuggest) return 'Turn on beta features to get pricing suggestions from ORBIT.';
+      if (availability === 'unavailable') return 'ORBIT is not available on this server right now.';
+      if (visualChangesPending) return 'Save or discard your changes in the visual editor first.';
+      if (basis === 'scratch') return null;
+      if (!editorValue.trim()) return 'The editor is empty: start from your description instead.';
+      return documentTooLarge(editorValue);
+    },
+    [canSuggest, availability, visualChangesPending, editorValue]
+  );
 
+  /**
+   * One exchange with ORBIT: the user's message joins the thread, the request is
+   * made with the document as it is now, and its answer (with a proposal for
+   * that document) follows it. False when the request never got an answer.
+   */
+  const converse = useCallback(
+    async (
+      content: string,
+      ask: (base: string, history: OrbitEditorHistoryMessage[]) => Promise<OrbitEditorReply & Partial<Pick<OrbitSuggestionReply, 'review'>>>
+    ): Promise<boolean> => {
       const base = valueRef.current;
       // A proposal left unreviewed is not applied: the new message is about the document as it is.
       const earlier = messagesRef.current.map(item =>
         item.proposal?.status === 'pending' ? { ...item, proposal: { ...item.proposal, status: 'skipped' as const } } : item
       );
-      const question: EditorOrbitMessage = { id: newId(), role: 'user', content: message };
+      const question: EditorOrbitMessage = { id: newId(), role: 'user', content };
       const request = ++requestRef.current;
       setMessages([...earlier, question]);
-      setReviewOpen(false);
       setSending(true);
       setError(null);
 
       try {
-        const answer = await sendEditorMessage({
-          yaml: base,
-          message,
-          history: historyFrom(earlier),
-          problems: problemsFrom(lintPricing2Yaml(base).diagnostics),
-        });
+        const answer = await ask(base, historyFrom(earlier));
         if (request !== requestRef.current) return true;
 
         const proposal =
@@ -139,10 +151,15 @@ export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
             : undefined;
         setMessages(current => [
           ...current,
-          { id: newId(), role: 'assistant', content: answer.reply, proposal, notice: answer.notice },
+          {
+            id: newId(),
+            role: 'assistant',
+            content: answer.reply,
+            proposal,
+            notice: answer.notice,
+            ...(answer.review ? { review: answer.review } : {}),
+          },
         ]);
-        // The change is shown as soon as it arrives: reviewing it is the next step.
-        if (proposal?.status === 'pending') setReviewOpen(true);
         return true;
       } catch (err) {
         if (request !== requestRef.current) return false;
@@ -154,7 +171,45 @@ export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
         if (request === requestRef.current) setSending(false);
       }
     },
-    [sending, blockedReason, sendEditorMessage]
+    []
+  );
+
+  const send = useCallback(
+    async (text: string): Promise<boolean> => {
+      const message = text.trim();
+      if (!message || sending || blockedReason) return false;
+      if (message.length > MAX_EDITOR_MESSAGE_CHARS) {
+        setError(`Messages to ORBIT are at most ${MAX_EDITOR_MESSAGE_CHARS} characters.`);
+        return false;
+      }
+      return converse(message, (base, history) =>
+        sendEditorMessage({ yaml: base, message, history, problems: problemsFrom(lintPricing2Yaml(base).diagnostics) })
+      );
+    },
+    [sending, blockedReason, converse, sendEditorMessage]
+  );
+
+  const suggest = useCallback(
+    async (input: EditorSuggestionInput): Promise<boolean> => {
+      if (sending) return false;
+      const problem = suggestionBlockedReason(input.basis) ?? suggestionInputProblem(input);
+      if (problem) {
+        setError(problem);
+        return false;
+      }
+      return converse(suggestionMessage(input), (base, history) =>
+        suggestEditorPricing({
+          basis: input.basis,
+          // From scratch the pricing in the editor only tells the line endings to keep.
+          ...(input.basis === 'document' || (base.trim() && !documentTooLarge(base)) ? { yaml: base } : {}),
+          description: input.description.trim(),
+          ...(input.strategy ? { strategy: input.strategy } : {}),
+          ...(input.costs.trim() ? { costs: input.costs.trim() } : {}),
+          history,
+        })
+      );
+    },
+    [sending, suggestionBlockedReason, converse, suggestEditorPricing]
   );
 
   const reset = useCallback(() => {
@@ -162,7 +217,6 @@ export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
     setMessages([]);
     setSending(false);
     setError(null);
-    setReviewOpen(false);
   }, []);
 
   const accept = useCallback(() => {
@@ -174,13 +228,11 @@ export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
     const outcome = acceptProposal(valueRef.current, pending.proposal);
     setStatus(pending.messageId, outcome.status);
     if (outcome.status === 'accepted') setEditorValue(outcome.value);
-    setReviewOpen(false);
   }, [pending, visualChangesPending, setStatus, setEditorValue]);
 
   const reject = useCallback(() => {
     if (!pending) return;
     setStatus(pending.messageId, 'rejected');
-    setReviewOpen(false);
   }, [pending, setStatus]);
 
   const canUndo = useCallback(
@@ -212,10 +264,11 @@ export function useEditorOrbitState(enabled: boolean): EditorOrbitContextValue {
     dismissError: useCallback(() => setError(null), []),
     blockedReason,
     send,
+    canSuggest,
+    suggestionBlockedReason,
+    suggest,
     reset,
     pending,
-    reviewOpen: reviewOpen && pending !== null,
-    setReviewOpen,
     accept,
     reject,
     undo,
