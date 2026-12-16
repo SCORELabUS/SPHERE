@@ -1,5 +1,5 @@
 import { useAuthConfig } from '../contexts/authConfig';
-import { identitySession, jwtExpiration, isIdentityToken } from '../api/identityApi';
+import { identitySession, jwtExpiration, isIdentityToken, retryIdentitySignIn } from '../api/identityApi';
 import { useCallback, useContext, useEffect, useRef } from 'react';
 import { useLocalStorage } from '../../core/hooks/useLocalStorage';
 import { AuthContext } from '../contexts/authContext';
@@ -188,14 +188,20 @@ export const useAuth = () => {
       const storedUser = getItem(AUTH_USER_KEY);
 
       if (identity) {
-        if (window.location.pathname === '/sso/identity/callback') sessionStorage.removeItem('sphere_identity_signed_out');
+        const signingIn = window.location.pathname === '/sso/identity/callback';
+        if (signingIn) sessionStorage.removeItem('sphere_identity_signed_out');
         if (sessionStorage.getItem('sphere_identity_signed_out')) { clearSession(); return; }
+        const generation = identityGeneration;
         try {
-          const result = await identitySession(); const user = normalizeUser(await getCurrentUser(result.token));
-          const settings = await fetchUserSettings(result.token); if (settings) user.settings = settings;
-          setSession(user, result.token, new Date(result.tokenExpiration));
+          const result = await (signingIn ? retryIdentitySignIn(identitySession) : identitySession());
+          const readUser = () => getCurrentUser(result.token);
+          const user = normalizeUser(await (signingIn ? retryIdentitySignIn(readUser) : readUser()));
+          const settings = await fetchUserSettings(result.token);
+          if (settings) user.settings = settings;
+          if (generation === identityGeneration) setSession(user, result.token, new Date(result.tokenExpiration));
         } catch (error) {
-          if ((error as { status?: number }).status !== 401 && storedUser && storedToken && isIdentityToken(storedToken)) {
+          if (generation !== identityGeneration) return;
+          if (!signingIn && (error as { status?: number }).status !== 401 && storedUser && storedToken && isIdentityToken(storedToken)) {
             try { setSession(normalizeUser(JSON.parse(storedUser)), storedToken, jwtExpiration(storedToken)); return; } catch { /* Invalid local cache. */ }
           }
           clearSession();
