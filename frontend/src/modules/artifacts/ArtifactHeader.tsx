@@ -18,6 +18,7 @@ export function ArtifactHeader({
   handleToggleFollow,
   onFork,
   badge,
+  titleAction,
   origin,
   children,
 }: {
@@ -35,6 +36,8 @@ export function ArtifactHeader({
   handleToggleFollow: () => void;
   onFork?: () => void;
   badge?: ReactNode;
+  /** Drawn next to the title, e.g. the favorite star of a pricing. */
+  titleAction?: ReactNode;
   origin?: ReactNode;
   children: ReactNode;
 }) {
@@ -68,7 +71,14 @@ export function ArtifactHeader({
       </div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 break-words">
-          <h1 className="font-display text-2xl font-normal text-tp-ink">{name}</h1>
+          {titleAction ? (
+            <div className="flex items-center gap-1.5">
+              <h1 className="min-w-0 font-display text-2xl font-normal text-tp-ink">{name}</h1>
+              {titleAction}
+            </div>
+          ) : (
+            <h1 className="font-display text-2xl font-normal text-tp-ink">{name}</h1>
+          )}
           {currentVersion && (
             <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-tp-steel">
               {versions.length > 1 ? (
