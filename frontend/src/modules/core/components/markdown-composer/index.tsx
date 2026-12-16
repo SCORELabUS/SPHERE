@@ -32,6 +32,7 @@ interface Props {
   placeholder?: string;
   /** Lines of the text area (and height of the preview); it can also be dragged taller. */
   rows?: number;
+  semanticTables?: boolean;
 }
 
 const encoder = new TextEncoder();
@@ -59,6 +60,7 @@ export default function MarkdownComposer({
   label = 'Markdown text',
   placeholder = '# Title\n\nWrite in Markdown: **bold**, - lists, | tables |, [links](https://example.com)...',
   rows = 12,
+  semanticTables = false,
 }: Props) {
   const id = useId();
   const [content, setContent] = useState(initialContent);
@@ -143,7 +145,7 @@ export default function MarkdownComposer({
             {empty ? (
               <p className="text-sm text-tp-steel">Nothing to preview yet.</p>
             ) : (
-              <MarkdownView content={content} />
+              <MarkdownView content={content} semanticTables={semanticTables} />
             )}
           </div>
         ) : (

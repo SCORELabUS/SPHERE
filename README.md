@@ -74,11 +74,11 @@ Each release publishes the `ghcr.io/scorelabus/sphere-api` and `ghcr.io/scorelab
 
 ## AI services
 
-HARVEY and the services it relies on are developed in a separate repository, [Pricing Intelligence Interpretation Process (PIIP)](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process), released under the [MIT License](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/blob/main/LICENSE). Each PIIP release publishes their images to the GitHub Container Registry, and each SPHERE release pins them by version and digest in its Compose files, so it always runs the same build. This release uses [PIIP 1.4.1](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/releases/tag/v1.4.1).
+HARVEY and the services it relies on are developed in a separate repository, [Pricing Intelligence Interpretation Process (PIIP)](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process), released under the [MIT License](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/blob/main/LICENSE). Each PIIP release publishes their images to the GitHub Container Registry, and each SPHERE release pins them by version and digest in its Compose files, so it always runs the same build. This release uses [HARVEY from PIIP 1.4.2](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/releases/tag/v1.4.2) and the other services from [PIIP 1.4.1](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/releases/tag/v1.4.1).
 
 | Service | Role | Image | Source |
 | --- | --- | --- | --- |
-| HARVEY | Assistant that answers questions about pricings | `ghcr.io/scorelabus/harvey:1.4.1` | [`harvey_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/harvey_api) |
+| HARVEY | Assistant that answers questions about pricings | `ghcr.io/scorelabus/harvey:1.4.2` | [`harvey_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.2/harvey_api) |
 | A-MINT | Extracts Pricing2Yaml models from pricing web pages | `ghcr.io/scorelabus/a-mint:1.4.1` | [`src/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/src) |
 | Analysis engine (PRIME) | Pricing analysis used by HARVEY | `ghcr.io/scorelabus/pricing-analysis-engine:1.4.1` | [`analysis_api/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/analysis_api) |
 | CSP engine | Choco constraint solver behind the analysis engine | `ghcr.io/scorelabus/choco-pricing-analysis-engine:1.4.1` | [`csp/`](https://github.com/SCORELabUS/Pricing-Intelligence-Interpretation-Process/tree/v1.4.1/csp) |

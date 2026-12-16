@@ -90,7 +90,7 @@ services:
     environment:
       - LOG_LEVEL=INFO
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-5-nano}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
       # Any OpenAI-compatible API, e.g. a self-hosted model
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
       - AMINT_BASE_URL=http://a-mint:8000
@@ -108,5 +108,5 @@ services:
   server:
     environment:
       - ORBIT_OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - ORBIT_OPENAI_MODEL=${OPENAI_MODEL:-gpt-5-nano}
+      - ORBIT_OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
       - ORBIT_OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
