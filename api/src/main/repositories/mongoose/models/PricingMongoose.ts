@@ -2,6 +2,7 @@ import mongoose, { Schema } from 'mongoose';
 import PricingIdentity from './PricingIdentityMongoose';
 import PricingAnonymousLink from './PricingAnonymousLinkMongoose';
 import MarkdownDocument from './MarkdownDocumentMongoose';
+import PricingFavorite from './PricingFavoriteMongoose';
 import { generateSlug } from '../../../utils/slug-manager';
 
 const pricingSchema = new Schema(
@@ -201,6 +202,14 @@ async function refreshIdentities(ids: any[], pricingModel: any, deleted = false)
   }
   if (deleted) await dropOrphanLinks(identityIds, connection, Model);
   if (deleted && gone.length) await dropDatasheets(gone, connection);
+  if (deleted && gone.length) await dropFavorites(gone, connection);
+}
+
+/** Deletes the favorites of pricings whose last version is gone: a favorite never outlives its pricing. */
+async function dropFavorites(ids: any[], connection: any) {
+  const Favorite = connection.models.PricingFavorite ||
+    connection.model('PricingFavorite', PricingFavorite.schema, 'pricingFavorites');
+  await Favorite.deleteMany({ pricingId: { $in: ids } });
 }
 
 /** Deletes the datasheets of pricings whose last version is gone: a datasheet never outlives its pricing. */

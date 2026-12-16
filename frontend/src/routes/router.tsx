@@ -45,6 +45,7 @@ import CreateCollectionPage from '../modules/profile/pages/create-collection';
 import CollectionsListPage from '../modules/pricing/pages/collections-list';
 import UserPricingListPage from '../modules/pricing/pages/user-list';
 import UserCollectionsListPage from '../modules/pricing/pages/user-collections-list';
+import FavoritePricingsPage from '../modules/pricing/pages/favorites-list';
 import PricingAssistantPage from '../modules/harvey/pages/pricing-assistant';
 import OrbitAssistantPage from '../modules/orbit/pages/orbit-assistant';
 import OrganizationsListPage from '../modules/organization/pages/organizations-list';
@@ -200,6 +201,7 @@ export default function Router() {
         { element: <OrbitAssistantPage />, path: '/orbit' },
         { element: <UserPricingListPage />, path: '/me/pricings' },
         { element: <UserCollectionsListPage />, path: '/me/collections' },
+        { element: <FavoritePricingsPage />, path: '/me/favorites' },
         { element: <CreateOrganizationPage />, path: '/orgs/new' },
         {
           path: '/orgs/join/:code',

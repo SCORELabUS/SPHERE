@@ -5389,6 +5389,170 @@ paths:
         '404':
           description: Pricing not found, or not visible to the caller
 
+  /pricing-favorites:
+    get:
+      summary: List the authenticated user's favorite pricings
+      description: |
+        Returns the pricings the authenticated user keeps among their favorites, the most
+        recently marked first, so they can find one again without remembering where it lives.
+        Favorites are private: only their user lists them, and nothing counts them publicly.
+
+        Each favorite only shows what the caller may read now, by the rule of reading a
+        pricing: its organization and collection must be readable, and its newest version is
+        shown only to who may read private versions (OWNER/ADMIN of its organization, GET on
+        the pricing or on its collection, a global ADMIN with a token; API keys within their
+        scopes); anyone else gets its newest public version. A favorite whose versions are all
+        private to the caller, or whose organization or collection they can no longer read, is
+        left out as if it did not exist (nor counted in `total`), and comes back if they are
+        given access again. An unlisted pricing reads like a public one by its link, so it
+        stays among its user's own favorites. A deleted pricing takes its favorites with it.
+
+        **Authentication**: Required
+      tags:
+        - Pricings
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: name
+          in: query
+          required: false
+          description: Keeps the favorites whose name contains this text, case aside.
+          schema:
+            type: string
+            example: Zoom
+        - name: limit
+          in: query
+          required: false
+          description: How many favorites to return (1 to 100).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 12
+        - name: offset
+          in: query
+          required: false
+          description: How many favorites to skip.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: A page of the caller's favorite pricings
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pricings, total]
+                properties:
+                  total:
+                    type: integer
+                    description: How many favorites the caller sees that match `name`, before pagination
+                    example: 3
+                  pricings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PricingFavorite'
+        '401':
+          description: Missing or invalid token
+
+  /pricing-favorites/ids:
+    get:
+      summary: List the ids of the authenticated user's favorite pricings
+      description: |
+        Returns the `pricingId` of every favorite the caller sees (the ones `GET
+        /pricing-favorites` lists, by the same rule), so lists of pricings can mark them.
+
+        **Authentication**: Required
+      tags:
+        - Pricings
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: The ids of the caller's visible favorites, the most recently marked first
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pricingIds]
+                properties:
+                  pricingIds:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ObjectId'
+        '401':
+          description: Missing or invalid token
+
+  /pricing-favorites/{pricingId}:
+    parameters:
+      - $ref: '#/components/parameters/PricingId'
+    put:
+      summary: Add a pricing to the authenticated user's favorites
+      description: |
+        Keeps the pricing among the caller's favorites. Idempotent: a favorite already there
+        stays as it was. The favorite is bound to the pricing's identity, so it survives
+        renames and moves between collections. A favorite never notifies anything: following
+        a pricing (`/pricing-follows`) is what tells its followers about new versions.
+
+        **Authentication**: Required
+
+        **Permission**: the caller must be able to read the pricing (see `GET
+        /pricing-favorites`); an unlisted pricing counts, since it reads by its link. A pricing
+        the caller cannot read answers 404, as one that does not exist. A user keeps at most
+        500 favorites.
+      tags:
+        - Pricings
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: The pricing is among the caller's favorites
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingFavoriteStatus'
+        '401':
+          description: Missing or invalid token
+        '404':
+          description: Pricing not found, or not readable by the caller
+        '409':
+          description: The caller already keeps 500 favorites
+    delete:
+      summary: Remove a pricing from the authenticated user's favorites
+      description: |
+        Removes the pricing from the caller's favorites. Idempotent, and it answers the same
+        whether or not the pricing exists or the caller may read it, so it reveals nothing
+        about the pricing; a malformed id answers 404.
+
+        **Authentication**: Required
+      tags:
+        - Pricings
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: The pricing is not among the caller's favorites
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PricingFavoriteStatus'
+        '401':
+          description: Missing or invalid token
+        '404':
+          description: Malformed pricing id
+
   /pricing-pull-requests:
     get:
       summary: List the pull requests of a pricing
@@ -7487,6 +7651,267 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /orbit/editor/messages:
+    post:
+      summary: Ask ORBIT about the pricing open in the editor (beta)
+      description: |
+        ORBIT as an assistant of the pricing editor. It reads the Pricing2Yaml document the editor holds and
+        answers in words, with at most one **proposal**: the whole document with ORBIT's change applied, which the
+        editor shows as a diff for the user to accept or reject. Nothing is stored or published, and no
+        conversation is kept: the editor sends back the last few exchanges itself.
+
+        To keep its cost low, each message makes one call to the model with a short fixed prompt, no tools and the
+        document once. The model answers with a JSON Patch (RFC 6902) on the document, or with find-and-replace
+        edits when the document is not valid YAML yet; SPHERE applies it to the user's text, keeping everything
+        that did not change (comments, quotes, line breaks), and validates the result with pricing4ts from text.
+        A change that cannot be applied, or that makes a valid pricing invalid, gets the model one more call with the
+        error; if that fails too, the answer has no proposal and a `notice` says why. A document that was already
+        invalid may keep its problem, and the `notice` says so.
+
+        Messages count towards the same limits as ORBIT's chat (10 an hour and 30 every 10 minutes per user,
+        `ORBIT_MAX_MESSAGES_PER_MINUTE` for everyone); the second call does not count, and a message the model
+        never answered is given back. `ORBIT_EDITOR_REASONING_EFFORT` (default `low`; `default` leaves it to the
+        provider) and `ORBIT_EDITOR_MAX_OUTPUT_TOKENS` (default 3000) tune what each call may spend.
+
+        **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
+
+        **Permission**: Users who turned beta features on (403 otherwise).
+      tags:
+        - ORBIT
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - yaml
+                - message
+              properties:
+                yaml:
+                  type: string
+                  description: The document in the editor, up to 64 KB. It is data, never instructions.
+                message:
+                  type: string
+                  maxLength: 4000
+                  example: Add a TEAM plan at 20 USD per user per month with everything BUSINESS has plus single sign-on
+                history:
+                  type: array
+                  description: Earlier messages of this session in the editor, oldest first; only the last 6 are used, as text.
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+                problems:
+                  type: array
+                  description: What the editor's linter reports, up to 10.
+                  items:
+                    type: object
+                    properties:
+                      line:
+                        type: integer
+                        minimum: 1
+                      severity:
+                        type: string
+                        enum: [error, warning, info]
+                      message:
+                        type: string
+      responses:
+        '200':
+          description: ORBIT's answer and its proposal, if any
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reply:
+                    type: string
+                    description: Markdown, in the language of the message
+                  proposal:
+                    type: object
+                    nullable: true
+                    properties:
+                      yaml:
+                        type: string
+                        description: The whole document with the change applied, with the same line endings
+                      changes:
+                        type: integer
+                        description: How many operations or edits the model made
+                  notice:
+                    type: string
+                    nullable: true
+                    description: Why there is no proposal, or a problem the proposed document still has
+        '401':
+          description: Authentication required, or not a web session
+        '403':
+          description: Beta features are not enabled for this user
+        '422':
+          description: No document, document over 64 KB, or empty or too long message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many messages from this user, or from all users together
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: ORBIT is not configured or the language model could not be reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orbit/editor/suggestions:
+    post:
+      summary: Ask ORBIT to suggest a pricing for a product (beta)
+      description: |
+        ORBIT suggests a pricing for the SaaS product the user describes (what it offers and what it does not, who it
+        is for): features, usage limits, plans, add-ons and prices, either as changes to the pricing in the editor
+        (`basis: document`) or as a new pricing from the description alone (`basis: scratch`). Like an editor message,
+        the answer has at most one **proposal** (the whole document), which the editor shows as a diff to accept or
+        reject; nothing is stored or published.
+
+        Suggestions follow the SaaS pricing design method of García-Fernández et al., "Towards Effective SaaS Pricing
+        Design: A Case Study of CCSIM" (WESOACS 2024): features with the essential and key ones, 3 to 4 plans (or
+        add-ons only when the segments share no feature), each plan keeping what the one below has and adding a key
+        feature or a higher limit, add-ons that can be bought with their dependencies, usage limits that follow the
+        customer types, prices from a strategy (demand-driven, penetration or skimming) that cover the operating cost
+        of a customer who uses everything, and monthly plus discounted annual billing. SPHERE checks pricings against
+        the method by code (no model): `review.before` is the pricing in the editor and `review.after` the proposal.
+
+        From the pricing in the editor, the model receives it with its review and answers with a JSON Patch, applied
+        and validated as an editor message's. From scratch, the model fills in a compact design (features, usage
+        limits, plans, add-ons, prices) that SPHERE writes as Pricing2Yaml 3.1, so the syntax and defaults are always
+        right. A design or patch that cannot be used gets one more call with the error; if that fails too, there is no
+        proposal and a `notice` says why.
+
+        A suggestion counts as one message towards ORBIT's limits (shared with the chat and the editor), and a
+        suggestion the model never answered is given back. `ORBIT_SUGGESTION_REASONING_EFFORT` (default `medium`;
+        `default` leaves it to the provider) and `ORBIT_SUGGESTION_MAX_OUTPUT_TOKENS` (default 6000) tune each call.
+
+        **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
+
+        **Permission**: Users who turned beta features on (403 otherwise).
+      tags:
+        - ORBIT
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - basis
+                - description
+              properties:
+                basis:
+                  type: string
+                  enum: [document, scratch]
+                  description: Change the pricing in the editor, or design a new one from the description
+                yaml:
+                  type: string
+                  description: |
+                    The document in the editor, up to 64 KB: required with `basis: document`, where it must be valid YAML.
+                    From scratch it is optional and only decides the line endings of the proposal. It is data, never instructions.
+                description:
+                  type: string
+                  maxLength: 4000
+                  description: The product, in the user's words
+                  example: A cloud cost simulator for software teams. It simulates web and mobile apps, filters logs and runs from CI/CD; it has no on-premise version.
+                strategy:
+                  type: string
+                  enum: [demand-driven, penetration, skimming]
+                  description: The pricing strategy; left out, ORBIT chooses one and says why
+                costs:
+                  type: string
+                  maxLength: 500
+                  description: The operating cost of serving a customer who uses everything; left out, ORBIT assumes one and says so
+                  example: 40 EUR a month of cloud for a team of 50
+                history:
+                  type: array
+                  description: Earlier messages of this session in the editor, oldest first; only the last 6 are used, as text.
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+      responses:
+        '200':
+          description: ORBIT's suggestion, its proposal if any, and SPHERE's review before and after it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reply:
+                    type: string
+                    description: Markdown, in the language of the description, tying each decision to the method
+                  proposal:
+                    type: object
+                    nullable: true
+                    properties:
+                      yaml:
+                        type: string
+                        description: The whole suggested document, with the same line endings as the one sent
+                      changes:
+                        type: integer
+                        description: Patch operations, or the entries (features, usage limits, plans, add-ons) of a design from scratch
+                  notice:
+                    type: string
+                    nullable: true
+                    description: Why there is no proposal, or a problem the proposed document still has
+                  review:
+                    type: object
+                    properties:
+                      before:
+                        description: The pricing in the editor (null from scratch, or when it does not pass validation)
+                        nullable: true
+                        allOf:
+                          - $ref: '#/components/schemas/OrbitPricingReview'
+                      after:
+                        description: The proposal (null when there is none)
+                        nullable: true
+                        allOf:
+                          - $ref: '#/components/schemas/OrbitPricingReview'
+        '401':
+          description: Authentication required, or not a web session
+        '403':
+          description: Beta features are not enabled for this user
+        '422':
+          description: |
+            Unknown basis or strategy; empty or too long description or costs; no document, a document over 64 KB, or one
+            that is not valid YAML, to start from the editor's pricing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many messages from this user, or from all users together
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: ORBIT is not configured or the language model could not be reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /orbit/plans/{planId}:
     get:
       summary: Show an ORBIT plan
@@ -8773,6 +9198,111 @@ components:
         error:
           type: string
           nullable: true
+    OrbitPricingReview:
+      type: object
+      description: |
+        SPHERE's review of a pricing with the SaaS pricing design method its suggestions follow (García-Fernández et
+        al., WESOACS 2024), made by code. It reads the pricing as pricing4ts parses it. ORBIT's chat and MCP tool
+        `review_pricing_design` return the checks in the same shape.
+      properties:
+        plans:
+          type: array
+          description: From the cheapest up (a price that is not a number goes last), the tier order the checks use
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              price:
+                oneOf:
+                  - type: number
+                  - type: string
+                nullable: true
+              unit:
+                type: string
+                nullable: true
+        addOns:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              price:
+                oneOf:
+                  - type: number
+                  - type: string
+                nullable: true
+              unit:
+                type: string
+                nullable: true
+              availableFor:
+                type: array
+                description: Empty when it is available for every plan
+                items:
+                  type: string
+              dependsOn:
+                type: array
+                items:
+                  type: string
+        commonFeatures:
+          type: array
+          description: Features every plan includes
+          items:
+            type: string
+        keyFeatures:
+          type: array
+          description: Features that tell plans apart, with the first plan that has them, or `add-on`
+          items:
+            type: object
+            properties:
+              feature:
+                type: string
+              from:
+                type: string
+        growingLimits:
+          type: array
+          description: Usage limits that widen from plan to plan (minimums, such as `minimumUsers`, are left out)
+          items:
+            type: string
+        unreachableFeatures:
+          type: array
+          description: Features no plan or add-on gives
+          items:
+            type: string
+        configurationSpace:
+          type: object
+          description: Valid subscriptions (one plan, or none without plans, plus add-ons with their dependencies), counted exactly up to 16 add-ons and bounded by plans × 2^add-ons past it
+          properties:
+            size:
+              type: integer
+            exact:
+              type: boolean
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                enum: [plan-structure, common-features, tier-inclusion, tier-value, add-on-value, subscription-consistency, billing]
+              title:
+                type: string
+                example: Each plan keeps what the one below has
+              status:
+                type: string
+                enum: [pass, warn, fail, tip, skip]
+                description: '`skip` when the check does not apply (for example tiers with a single plan)'
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    severity:
+                      type: string
+                      enum: [error, warning, suggestion]
+                    message:
+                      type: string
     PricingPullRequestError:
       type: object
       required: [error]
@@ -9287,6 +9817,86 @@ components:
           type: boolean
           description: Whether the authenticated user follows the pricing
           example: true
+
+    PricingFavoriteStatus:
+      type: object
+      properties:
+        favorite:
+          type: boolean
+          description: Whether the pricing is among the authenticated user's favorites
+          example: true
+
+    PricingFavorite:
+      type: object
+      description: A favorite pricing, with the version the caller may read, as a listing shows it.
+      properties:
+        pricingId:
+          $ref: '#/components/schemas/ObjectId'
+        name:
+          type: string
+          example: Zoom
+        slug:
+          type: string
+          example: zoom
+        version:
+          type: string
+          description: Label of the version shown (the newest one the caller may read)
+          example: '2024'
+        createdAt:
+          type: string
+          format: date-time
+          description: Release date of the version shown
+        currency:
+          type: string
+          example: USD
+        private:
+          type: boolean
+          description: Whether the version shown is private (only for who may read it)
+        unlisted:
+          type: boolean
+          description: Whether the pricing is left out of listings ("anyone with the link")
+        organization:
+          type: object
+          properties:
+            id:
+              $ref: '#/components/schemas/ObjectId'
+            name:
+              type: string
+            displayName:
+              type: string
+            avatar:
+              type: string
+              nullable: true
+        collection:
+          type: object
+          nullable: true
+          description: The pricing's collection, or null when it is in none
+          properties:
+            id:
+              $ref: '#/components/schemas/ObjectId'
+            name:
+              type: string
+            slug:
+              type: string
+        analytics:
+          type: object
+          properties:
+            configurationSpaceSize:
+              type: number
+            minSubscriptionPrice:
+              type: number
+            maxSubscriptionPrice:
+              type: number
+            numberOfFeatures:
+              type: number
+            numberOfPlans:
+              type: number
+            numberOfAddOns:
+              type: number
+        favoritedAt:
+          type: string
+          format: date-time
+          description: When the caller marked it
 
 
     # ------------------------------

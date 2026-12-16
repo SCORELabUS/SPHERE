@@ -225,7 +225,7 @@ export async function runPricingTool(name: string, args: any, actor: OrbitActor)
  * show(), with a pricing the user may not see (all its versions private)
  * answered exactly like one that does not exist.
  */
-async function showVisible(pricingService: PricingService, slug: string, organizationId: string, user: any, raw: unknown) {
+export async function showVisible(pricingService: PricingService, slug: string, organizationId: string, user: any, raw: unknown) {
   return pricingService.show(slug, organizationId, user).catch((err: Error) => {
     if (String(err?.message).startsWith('NOT FOUND')) {
       throw new Error(`NOT FOUND: There is no pricing called "${typeof raw === 'string' ? raw.trim() : ''}" in this organization`);
@@ -234,7 +234,7 @@ async function showVisible(pricingService: PricingService, slug: string, organiz
   });
 }
 
-function requireOrganizationId(value: unknown): string {
+export function requireOrganizationId(value: unknown): string {
   const id = typeof value === 'string' ? value.trim() : '';
   if (!mongoose.isValidObjectId(id)) throw new Error('NOT FOUND: Organization not found');
   return id;
@@ -263,7 +263,7 @@ async function resolveCollectionSlug(organizationId: string, raw: unknown): Prom
  * library's path reader may rewrite the file it is given, and a comparison must
  * never change a pricing.
  */
-async function readVersion(organizationId: string, slug: string, visible: any, label: unknown): Promise<Pricing> {
+export async function readVersion(organizationId: string, slug: string, visible: any, label: unknown): Promise<Pricing> {
   const wanted = String(label ?? '').trim().toLowerCase();
   if (!visible.versions.some((version: any) => String(version.version).toLowerCase() === wanted)) {
     throw new Error(`NOT FOUND: "${visible.name}" has no version "${label}"`);

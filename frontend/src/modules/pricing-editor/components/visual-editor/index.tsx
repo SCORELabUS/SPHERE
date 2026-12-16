@@ -29,6 +29,7 @@ import { AddOnSidePanel } from './components/AddOnSidePanel';
 import { FeatureGroupHeader, FeaturesSectionHeader } from './components/FeatureGroupHeader';
 import { CURRENCIES, GROUP_DROP_PREFIX, LABEL_WIDTH, TRAILING_WIDTH } from './utils/constants';
 import { getNextName } from './utils/names';
+import { OrbitButtonSpace } from '../orbit-assistant/editor-orbit-button';
 
 interface VisualPricingEditorProps {
   loadedDraft: PricingDraft;
@@ -666,6 +667,7 @@ export default function VisualPricingEditor({ loadedDraft, isDirty, onDraftChang
             </DndContext>
           </motion.div>
         )}
+        <OrbitButtonSpace />
       </div>
 
       {/* Side panels */}

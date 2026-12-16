@@ -10,11 +10,12 @@ import { staggerContainer, fadeInUp, transitionDefault } from '../../utils/motio
 type FilterHistogram = { max: number; min: number; data: { value: string; count: number }[] };
 
 export interface PricingEntry {
+  pricingId?: string;
   name: string;
   slug: string;
   organization: { id: string; name: string; displayName: string; avatar: string };
   version: string;
-  collection: { id: string; name: string; slug: string };
+  collection: { id: string; name: string; slug: string } | null;
   createdAt: string;
   currency: string;
   analytics: {
@@ -37,9 +38,13 @@ interface Props {
   title: string;
   subtitle: string;
   perPage?: number;
+  /** Whether the price and configuration filters apply (the endpoint takes them). */
+  filterable?: boolean;
+  /** What to show when nothing is found and no search or filter is on. */
+  emptyState?: React.ReactNode;
 }
 
-export default function PricingListView({ fetchPricings, title, subtitle, perPage = 12 }: Props) {
+export default function PricingListView({ fetchPricings, title, subtitle, perPage = 12, filterable = true, emptyState }: Props) {
   const [pricings, setPricings] = useState<PricingEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -71,11 +76,11 @@ export default function PricingListView({ fetchPricings, title, subtitle, perPag
       if (committedOwners.length > 0) p.selectedOwners = committedOwners.join(',');
       if (limits) {
         if (committedMinPrice[0] > 0) p['min-minPrice'] = String(committedMinPrice[0]);
-        if (committedMinPrice[1] < limits.minPrice!.max) p['max-minPrice'] = String(committedMinPrice[1]);
+        if (limits.minPrice && committedMinPrice[1] < limits.minPrice.max) p['max-minPrice'] = String(committedMinPrice[1]);
         if (committedMaxPrice[0] > 0) p['min-maxPrice'] = String(committedMaxPrice[0]);
-        if (committedMaxPrice[1] < limits.maxPrice!.max) p['max-maxPrice'] = String(committedMaxPrice[1]);
+        if (limits.maxPrice && committedMaxPrice[1] < limits.maxPrice.max) p['max-maxPrice'] = String(committedMaxPrice[1]);
         if (committedConfig[0] > 0) p['min-configurationSpaceSize'] = String(committedConfig[0]);
-        if (committedConfig[1] < limits.configurationSpaceSize!.max) p['max-configurationSpaceSize'] = String(committedConfig[1]);
+        if (limits.configurationSpaceSize && committedConfig[1] < limits.configurationSpaceSize.max) p['max-configurationSpaceSize'] = String(committedConfig[1]);
       }
 
       const data = await fetchPricings(p);
@@ -142,7 +147,7 @@ export default function PricingListView({ fetchPricings, title, subtitle, perPag
         <div className="flex-1">
           <SearchInput placeholder="Search by name..." onSearch={(v) => { setSearchText(v); setPage(1); }} />
         </div>
-        <button
+        {filterable && <button
           type="button" onClick={() => setShowFilters(!showFilters)}
           className={`flex cursor-pointer shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
             hasActive ? 'border-tp-primary/30 bg-tp-primary/5 text-tp-primary' : 'border-tp-hairline-strong bg-tp-canvas text-tp-slate hover:border-tp-hairline hover:text-tp-ink'
@@ -153,11 +158,11 @@ export default function PricingListView({ fetchPricings, title, subtitle, perPag
           </svg>
           Filters
           {hasActive && <span className="flex h-4 w-4 items-center justify-center rounded-full bg-tp-primary text-[9px] text-tp-on-primary">!</span>}
-        </button>
+        </button>}
       </motion.div>
 
       <AnimatePresence>
-        {showFilters && (
+        {filterable && showFilters && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
             <div className="mb-5 rounded-xl border border-tp-hairline bg-tp-canvas p-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -214,6 +219,8 @@ export default function PricingListView({ fetchPricings, title, subtitle, perPag
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {Array.from({ length: perPage }).map((_, i) => <Skeleton key={i} height={128} />)}
           </div>
+        ) : pricings.length === 0 && emptyState && !searchText && !hasActive ? (
+          emptyState
         ) : pricings.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-tp-hairline bg-tp-canvas py-16 text-center">
             <svg className="mb-3 h-10 w-10 text-tp-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>

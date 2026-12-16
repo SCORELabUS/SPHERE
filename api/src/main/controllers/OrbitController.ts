@@ -1,11 +1,13 @@
+import { hasBetaFeatures } from '../middlewares/BetaFeaturesMiddleware';
 import container from '../config/container';
 import OrbitService from '../services/orbit/OrbitService';
 import OrbitMcpService from '../services/orbit/OrbitMcpService';
+import OrbitEditorService from '../services/orbit/OrbitEditorService';
 import { OrbitActor } from '../services/orbit/orbitAccess';
 import { handleError } from '../utils/users/helpers';
 
 function actorOf(req: any): OrbitActor {
-  return { id: req.user.id, username: req.user.username, role: req.user.role };
+  return { id: req.user.id, username: req.user.username, role: req.user.role, betaFeatures: hasBetaFeatures(req.user) };
 }
 
 // The chat gives a stream up as lost after 45 seconds of silence.
@@ -82,6 +84,8 @@ class OrbitController {
     this.showConversation = this.showConversation.bind(this);
     this.deleteConversation = this.deleteConversation.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
+    this.sendEditorMessage = this.sendEditorMessage.bind(this);
+    this.suggestEditorPricing = this.suggestEditorPricing.bind(this);
     this.showPlan = this.showPlan.bind(this);
     this.confirmPlan = this.confirmPlan.bind(this);
     this.cancelPlan = this.cancelPlan.bind(this);
@@ -156,6 +160,60 @@ class OrbitController {
     } catch (err: any) {
       const { status, message } = handleError(err);
       stream.fail(status, message);
+    }
+  }
+
+  /**
+   * A message to ORBIT from the pricing editor, about the document the editor
+   * holds. Only for a web session: it is the editor's, not an API.
+   */
+  async sendEditorMessage(req: any, res: any) {
+    if (req.authType !== 'token') {
+      res.status(401).send({ error: 'UNAUTHORIZED: ORBIT in the editor needs a SPHERE web session' });
+      return;
+    }
+    try {
+      const editorService: OrbitEditorService = container.resolve('orbitEditorService');
+      const body = req.body ?? {};
+      res.json(
+        await editorService.sendMessage(actorOf(req), {
+          yaml: body.yaml,
+          message: body.message,
+          history: body.history,
+          problems: body.problems,
+        })
+      );
+    } catch (err: any) {
+      const { status, message } = handleError(err);
+      res.status(status).send({ error: message });
+    }
+  }
+
+  /**
+   * A pricing suggested for the product the user describes, from the pricing
+   * in the editor or from scratch. Only for a web session, like editor messages.
+   */
+  async suggestEditorPricing(req: any, res: any) {
+    if (req.authType !== 'token') {
+      res.status(401).send({ error: 'UNAUTHORIZED: ORBIT in the editor needs a SPHERE web session' });
+      return;
+    }
+    try {
+      const editorService: OrbitEditorService = container.resolve('orbitEditorService');
+      const body = req.body ?? {};
+      res.json(
+        await editorService.suggest(actorOf(req), {
+          yaml: body.yaml,
+          basis: body.basis,
+          description: body.description,
+          strategy: body.strategy,
+          costs: body.costs,
+          history: body.history,
+        })
+      );
+    } catch (err: any) {
+      const { status, message } = handleError(err);
+      res.status(status).send({ error: message });
     }
   }
 

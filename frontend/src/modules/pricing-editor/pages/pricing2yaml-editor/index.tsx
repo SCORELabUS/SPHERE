@@ -30,6 +30,8 @@ import { useAuth } from '../../../auth/hooks/useAuth';
 import { pricingYamlRequestInit } from '../../../core/utils/pricing-yaml';
 import { usePricing2YamlLinter } from '../../hooks/usePricing2YamlLinter';
 import { usePricing2YamlSnippets } from '../../hooks/usePricing2YamlSnippets';
+import { useEditorOrbit } from '../../hooks/useEditorOrbit';
+import { alertsClearOfOrbit, OrbitButtonSpace } from '../../components/orbit-assistant';
 import { templatesShortcutLabel } from '../../services/pricing2yaml/snippets';
 import type { LintDiagnostic, LintSeverity } from '../../services/pricing2yaml/linter';
 
@@ -104,6 +106,7 @@ export default function EditorPage() {
   const {getFromCache} = useCacheApi();
   const { getPricingBySlug } = usePricingsApi();
   const { authUser } = useAuth();
+  const orbit = useEditorOrbit();
 
   const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
   const [codeEditor, setCodeEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -398,9 +401,11 @@ export default function EditorPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
-            className="grid h-full w-full gap-4 bg-slate-300 lg:grid-cols-2"
+            // One column and two rows of half the height below lg, two columns from lg. A track never grows past its
+            // share, so a wide preview cannot push the editor out of view or over ORBIT's panel.
+            className="grid h-full w-full grid-cols-1 grid-rows-2 gap-4 bg-slate-300 lg:grid-cols-2 lg:grid-rows-1"
           >
-            <div className="relative flex h-full min-h-0 flex-col">
+            <div className="relative flex h-full min-h-0 min-w-0 flex-col">
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-tp-surface-code px-3 py-1.5">
                 <TemplatesMenu
                   snippets={PRICING2YAML_SNIPPETS}
@@ -447,7 +452,7 @@ export default function EditorPage() {
                 onSelect={goToDiagnostic}
               />}
             </div>
-            <div className="box-border flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden bg-slate-200 py-2">
+            <div className="box-border flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overflow-x-hidden bg-slate-200 py-2">
               <div className="w-full">
                 {pricing ? <PricingRenderer pricing={pricing} errors={errors} onApplyVariables={(variables) => {
                   const newYaml = (function replaceVariablesInYaml(yaml: string, vars: Record<string, unknown>) {
@@ -487,6 +492,7 @@ export default function EditorPage() {
                   </div>
                 ) : <EditorSkeleton />}
               </div>
+              <OrbitButtonSpace />
             </div>
           </motion.div>
         )}
@@ -513,7 +519,8 @@ export default function EditorPage() {
         </div>
       ) : null}
 
-      <Alerts messages={errors} />
+      {/* Kept clear of ORBIT's panel, whose message box it would cover, and of its button. */}
+      <Alerts messages={errors} className={alertsClearOfOrbit(orbit)} />
     </>
   );
 }

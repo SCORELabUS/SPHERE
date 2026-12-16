@@ -38,6 +38,7 @@ import OrbitImportService from '../services/orbit/OrbitImportService';
 import OrbitExecutorService from '../services/orbit/OrbitExecutorService';
 import OrbitService from '../services/orbit/OrbitService';
 import OrbitMcpService from '../services/orbit/OrbitMcpService';
+import OrbitEditorService from '../services/orbit/OrbitEditorService';
 import OidcService from '../services/OidcService';
 import OAuthService from '../services/OAuthService';
 import OAuthRepository from '../repositories/mongoose/OAuthRepository';
@@ -51,6 +52,8 @@ import PricingAnonymousLinkRepository from '../repositories/mongoose/PricingAnon
 import PricingAnonymousLinkService from '../services/PricingAnonymousLinkService';
 import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumentRepository';
 import PricingDatasheetService from '../services/PricingDatasheetService';
+import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
+import PricingFavoriteService from '../services/PricingFavoriteService';
 
 dotenv.config();
 
@@ -86,6 +89,8 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingAnonymousLinkService: asClass(PricingAnonymousLinkService).singleton(),
     markdownDocumentRepository: asValue(new MarkdownDocumentRepository()),
     pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
+    pricingFavoriteRepository: asValue(new PricingFavoriteRepository()),
+    pricingFavoriteService: asClass(PricingFavoriteService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),
@@ -124,6 +129,7 @@ function initContainer(databaseType: string): AwilixContainer {
     orbitExecutorService: asClass(OrbitExecutorService).singleton(),
     orbitService: asClass(OrbitService).singleton(),
     orbitMcpService: asClass(OrbitMcpService).singleton(),
+    orbitEditorService: asClass(OrbitEditorService).singleton(),
   });
   return container;
 }
