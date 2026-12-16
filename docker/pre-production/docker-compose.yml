@@ -102,7 +102,7 @@ services:
     networks:
       - testing-network
   harvey:
-    image: ghcr.io/scorelabus/harvey:1.4.1@sha256:c6fa19bc4a675ffa0c3789df13d3f40d4defacdb2b9ef06a75b15fd0c3a6db5c
+    image: ghcr.io/scorelabus/harvey:1.4.2@sha256:44763a44e25ec54c964c9923358343a33cdf444a7ad64758435f16a0581551a0
     container_name: harvey
     env_file: .env
     ports:
