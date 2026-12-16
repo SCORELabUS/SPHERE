@@ -11,6 +11,7 @@ import { useCacheApi } from '../../components/pricing-renderer/api/cacheApi';
 import { v4 as uuidv4 } from 'uuid';
 import { serializeDraftToYaml } from '../../services/pricing2yaml';
 import type { PricingDraft } from '../../services/pricing2yaml';
+import { EditorOrbitButton, EditorOrbitPanel, EditorOrbitProvider, OrbitProposalReview } from '../../components/orbit-assistant';
 import { useEditorPreferences } from '../../hooks/useEditorPreferences';
 
 export default function EditorLayout({ children }: { children?: React.ReactNode }) {
@@ -92,10 +93,18 @@ export default function EditorLayout({ children }: { children?: React.ReactNode 
 
   return (
     <EditorValueContext.Provider value={{ editorValue, setEditorValue, preferences, setEditorPreference, editorMode, setEditorMode, isDirty, setIsDirty, pendingVisualDraft, setPendingVisualDraft, saveDraft, sourcePricing, setSourcePricing }}>
+      <EditorOrbitProvider>
       <div className="flex h-dvh flex-col bg-tp-surface-code">
         <EditorHeader onShareLink={renderSharedLink} onImport={renderYamlImport} />
-        <Main className="relative">{children}</Main>
+        <div className="relative flex min-h-0 flex-1">
+          <Main className="relative">
+            {children}
+            <OrbitProposalReview />
+          </Main>
+          <EditorOrbitPanel />
+        </div>
       </div>
+      <EditorOrbitButton />
 
       {/* Share Link Modal */}
       <AnimatePresence>
@@ -186,6 +195,7 @@ export default function EditorLayout({ children }: { children?: React.ReactNode 
           </motion.div>
         )}
       </AnimatePresence>
+      </EditorOrbitProvider>
     </EditorValueContext.Provider>
   );
 }

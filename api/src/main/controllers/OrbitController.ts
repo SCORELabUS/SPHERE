@@ -1,6 +1,7 @@
 import container from '../config/container';
 import OrbitService from '../services/orbit/OrbitService';
 import OrbitMcpService from '../services/orbit/OrbitMcpService';
+import OrbitEditorService from '../services/orbit/OrbitEditorService';
 import { OrbitActor } from '../services/orbit/orbitAccess';
 import { handleError } from '../utils/users/helpers';
 
@@ -82,6 +83,7 @@ class OrbitController {
     this.showConversation = this.showConversation.bind(this);
     this.deleteConversation = this.deleteConversation.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
+    this.sendEditorMessage = this.sendEditorMessage.bind(this);
     this.showPlan = this.showPlan.bind(this);
     this.confirmPlan = this.confirmPlan.bind(this);
     this.cancelPlan = this.cancelPlan.bind(this);
@@ -156,6 +158,32 @@ class OrbitController {
     } catch (err: any) {
       const { status, message } = handleError(err);
       stream.fail(status, message);
+    }
+  }
+
+  /**
+   * A message to ORBIT from the pricing editor, about the document the editor
+   * holds. Only for a web session: it is the editor's, not an API.
+   */
+  async sendEditorMessage(req: any, res: any) {
+    if (req.authType !== 'token') {
+      res.status(401).send({ error: 'UNAUTHORIZED: ORBIT in the editor needs a SPHERE web session' });
+      return;
+    }
+    try {
+      const editorService: OrbitEditorService = container.resolve('orbitEditorService');
+      const body = req.body ?? {};
+      res.json(
+        await editorService.sendMessage(actorOf(req), {
+          yaml: body.yaml,
+          message: body.message,
+          history: body.history,
+          problems: body.problems,
+        })
+      );
+    } catch (err: any) {
+      const { status, message } = handleError(err);
+      res.status(status).send({ error: message });
     }
   }
 

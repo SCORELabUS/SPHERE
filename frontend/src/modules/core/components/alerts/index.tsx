@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { CSSTransition, TransitionGroup } from 'react-transition-group';
 
-export default function Alerts({ messages }: { messages: string[] }): JSX.Element {
+/** `className` places the stack, e.g. clear of a side panel. */
+export default function Alerts({ messages, className = '' }: { messages: string[]; className?: string }): JSX.Element {
   const [renderedMessages, setRenderedMessages] = useState<string[]>([]);
 
   useEffect(() => {
@@ -19,7 +20,7 @@ export default function Alerts({ messages }: { messages: string[] }): JSX.Elemen
   }, [messages]);
 
   return (
-    <div className="fixed bottom-0 right-0 w-dvw max-w-[500px] p-[10px]">
+    <div className={`fixed bottom-0 right-0 w-dvw max-w-[500px] p-[10px] ${className}`}>
       <TransitionGroup>
         {renderedMessages.map((message, index) => (
           <CSSTransition key={index} timeout={500} classNames="alert">

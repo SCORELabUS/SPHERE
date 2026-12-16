@@ -1,5 +1,6 @@
 import express from 'express';
 import OrbitController from '../controllers/OrbitController';
+import { requireBetaFeatures } from '../middlewares/BetaFeaturesMiddleware';
 
 const loadFileRoutes = function (app: express.Application) {
   const orbitController = new OrbitController();
@@ -20,6 +21,10 @@ const loadFileRoutes = function (app: express.Application) {
   app
     .route(baseUrl + '/orbit/conversations/:conversationId/messages')
     .post(orbitController.sendMessage);
+
+  // Beta: ORBIT in the pricing editor. Nothing is stored; the answer is a
+  // proposal the editor shows as a diff.
+  app.route(baseUrl + '/orbit/editor/messages').post(requireBetaFeatures, orbitController.sendEditorMessage);
 
   app.route(baseUrl + '/orbit/plans/:planId').get(orbitController.showPlan);
 
