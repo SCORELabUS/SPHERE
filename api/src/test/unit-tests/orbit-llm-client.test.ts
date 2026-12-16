@@ -27,11 +27,33 @@ describe('OrbitLlmClient', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     fetchMock.mockReset();
     delete process.env.ORBIT_OPENAI_API_KEY;
     delete process.env.ORBIT_OPENAI_BASE_URL;
     delete process.env.HTTP_PROXY;
     delete process.env.NO_PROXY;
+  });
+
+  it.each([
+    [undefined, true, 'none'],
+    ['gpt-6-luna', true, 'none'],
+    ['gpt-6-luna', false, 'none'],
+    ['custom-model', true, undefined],
+  ])('sets the Chat Completions reasoning mode for Luna (model %s, tools %s)', async (model, withTools, effort) => {
+    vi.stubEnv('ORBIT_OPENAI_MODEL', model);
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { choices: [{ message: { content: 'Hello' } }] }));
+    await new OrbitLlmClient().chat({
+      messages: [{ role: 'user', content: 'Hi' }],
+      tools: withTools
+        ? [{ type: 'function', function: { name: 'list_members', description: 'List members', parameters: {} } }]
+        : undefined,
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.model).toBe(model ?? 'gpt-6-luna');
+    expect(body.reasoning_effort).toBe(effort);
+    expect(body.tool_choice).toBe(withTools ? 'auto' : undefined);
   });
 
   it('waits as long as the provider asks and tries again when it is rate limited', async () => {

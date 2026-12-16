@@ -1,6 +1,11 @@
 import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkDirective from 'remark-directive';
 import remarkGfm from 'remark-gfm';
 import { safeMarkdownUrl } from '../../utils/markdown-file';
+import remarkSemanticTables from './semantic-tables';
+
+const standardMarkdown = [remarkGfm];
+const markdownWithSemanticTables = [remarkGfm, remarkDirective, remarkSemanticTables];
 
 /**
  * Turns every address of the document into one that may be followed, or
@@ -73,13 +78,13 @@ const components: Components = {
   ),
   thead: ({ children }) => <thead className="bg-tp-surface">{children}</thead>,
   tr: ({ children }) => <tr className="border-t border-tp-hairline first:border-t-0">{children}</tr>,
-  th: ({ children, style }) => (
-    <th style={style} className="whitespace-nowrap px-3 py-2 text-xs font-semibold text-tp-slate">
+  th: ({ children, style, className }) => (
+    <th style={style} className={`whitespace-nowrap px-3 py-2 text-xs font-semibold ${className ?? 'text-tp-slate'}`}>
       {children}
     </th>
   ),
-  td: ({ children, style }) => (
-    <td style={style} className="px-3 py-2 align-top text-tp-ink">
+  td: ({ children, style, className }) => (
+    <td style={style} className={`px-3 py-2 align-top ${className ?? 'text-tp-ink'}`}>
       {children}
     </td>
   ),
@@ -100,6 +105,7 @@ interface Props {
   /** The Markdown text, e.g. a file a user uploaded. */
   content: string;
   className?: string;
+  semanticTables?: boolean;
 }
 
 /**
@@ -109,10 +115,15 @@ interface Props {
  * page (`rel="noreferrer noopener"`); only http(s), mail and in-page addresses
  * are followed, and images load only from http(s) without a referrer.
  */
-export default function MarkdownView({ content, className = '' }: Props) {
+export default function MarkdownView({ content, className = '', semanticTables = false }: Props) {
   return (
     <div className={`min-w-0 break-words text-sm text-tp-ink ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={urlTransform} components={components}>
+      <ReactMarkdown
+        remarkPlugins={semanticTables ? markdownWithSemanticTables : standardMarkdown}
+        skipHtml
+        urlTransform={urlTransform}
+        components={components}
+      >
         {content}
       </ReactMarkdown>
     </div>

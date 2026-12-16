@@ -155,7 +155,7 @@ export function Review({ term, p, act }: { term: Term; p: Term['proposals'][numb
         {target ? (
           <Changes before={target.content} after={p.content} />
         ) : (
-          <MarkdownView content={p.content} />
+          <MarkdownView content={p.content} semanticTables />
         )}
         {p.state === 'open' && (
           <>
@@ -173,7 +173,7 @@ export function Review({ term, p, act }: { term: Term; p: Term['proposals'][numb
             {target && (
               <details>
                 <summary className="cursor-pointer">Preview result</summary>
-                <MarkdownView content={text} />
+                <MarkdownView content={text} semanticTables />
               </details>
             )}
             <div className="flex flex-wrap items-center gap-2">

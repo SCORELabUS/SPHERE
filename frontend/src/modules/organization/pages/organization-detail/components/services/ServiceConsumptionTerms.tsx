@@ -47,7 +47,7 @@ export function TermDocument({ documentId, loadDocument }: { documentId: string;
       </div>
     );
   }
-  return <MarkdownView content={loaded.content} />;
+  return <MarkdownView content={loaded.content} semanticTables />;
 }
 
 interface Props {
