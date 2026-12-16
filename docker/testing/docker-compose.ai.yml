@@ -80,7 +80,7 @@ services:
     networks:
       - testing-network
   harvey:
-    image: ghcr.io/scorelabus/harvey:1.4.1@sha256:c6fa19bc4a675ffa0c3789df13d3f40d4defacdb2b9ef06a75b15fd0c3a6db5c
+    image: ghcr.io/scorelabus/harvey:1.4.2@sha256:44763a44e25ec54c964c9923358343a33cdf444a7ad64758435f16a0581551a0
     platform: linux/amd64
     container_name: harvey
     # The testing web client calls HARVEY directly (VITE_HARVEY_URL in
@@ -90,7 +90,7 @@ services:
     environment:
       - LOG_LEVEL=INFO
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-5-nano}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
       # Any OpenAI-compatible API, e.g. a self-hosted model
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
       - AMINT_BASE_URL=http://a-mint:8000
@@ -108,5 +108,5 @@ services:
   server:
     environment:
       - ORBIT_OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - ORBIT_OPENAI_MODEL=${OPENAI_MODEL:-gpt-5-nano}
+      - ORBIT_OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
       - ORBIT_OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}

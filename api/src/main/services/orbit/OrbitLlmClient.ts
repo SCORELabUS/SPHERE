@@ -32,8 +32,8 @@ export interface LlmChatResponse {
 }
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
-// ORBIT shares HARVEY's model and key unless told otherwise.
-const DEFAULT_MODEL = 'gpt-5-nano';
+// ORBIT shares HARVEY's model and key in Compose unless configured separately.
+const DEFAULT_MODEL = 'gpt-6-luna';
 const REQUEST_TIMEOUT_MS = 90_000;
 // Free tiers answer 429 with a short wait; waiting that long beats failing the turn.
 const MAX_RATE_LIMIT_WAIT_SECONDS = 60;
@@ -208,10 +208,14 @@ class OrbitLlmClient {
       throw new Error('ORBIT UNAVAILABLE: No OpenAI API key is configured for ORBIT');
     }
 
+    const model = this.model;
     const body: Record<string, any> = {
-      model: this.model,
+      model,
       messages: request.messages,
     };
+    // Use one mode for the whole conversation, including replies with tool results.
+    // Luna only supports function calling in Chat Completions with reasoning off.
+    if (model === 'gpt-6-luna') body.reasoning_effort = 'none';
     if (stream) body.stream = true;
     if (request.tools?.length) {
       body.tools = request.tools;

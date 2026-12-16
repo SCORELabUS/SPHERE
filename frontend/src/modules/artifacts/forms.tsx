@@ -190,6 +190,7 @@ export function Editor({
       </div>
       <MarkdownComposer
         allowUnchanged
+        semanticTables
         key={text}
         initialContent={text}
         rows={16}

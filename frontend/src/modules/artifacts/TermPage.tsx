@@ -36,7 +36,7 @@ function Anonymous({ token }: { token: string }) {
           </option>
         ))}
       </SphereSelect>
-      <MarkdownView className="mt-6" content={data.versions[index].content} />
+      <MarkdownView className="mt-6" content={data.versions[index].content} semanticTables />
     </>
   );
 }
@@ -288,6 +288,7 @@ function TermDetail({ id }: { id: string }) {
         <MarkdownView
           className="rounded-xl border border-tp-hairline bg-tp-canvas p-5 sm:p-8"
           content={v.content}
+          semanticTables
         />
       ) : tab === 'versions' ? (
         <TermVersions
