@@ -82,9 +82,11 @@ describe('Consumption terms in the JSON shape', () => {
 });
 
 describe('ServiceConsumptionTerms', () => {
-  it('lists the terms and renders the Markdown of the one picked', async () => {
+  it('lists the terms and renders the semantic tables of the one picked', async () => {
     const loadDocument = vi.fn(async (id: string) =>
-      id === DOC ? '# Fair use\n\n**100** a minute' : '# Other'
+      id === DOC
+        ? '# Fair use\n\n**100** a minute'
+        : '# Other\n\n| Quota | Status |\n| --- | --- |\n| [pricing] 100/min | :cell[Near limit]{type=warning} |'
     );
     const onSelect = vi.fn();
     const terms = [term, { ...term, title: 'Quotas', documentId: OTHER }];
@@ -110,6 +112,10 @@ describe('ServiceConsumptionTerms', () => {
     expect(view.root.findAllByType('h1').map(heading => heading.children.join(''))).toEqual([
       'Other',
     ]);
+    const [quota, status] = view.root.findAllByType('td');
+    expect(quota.findByType('span').children).toEqual(['Pricing']);
+    expect(status.props.className).toContain('bg-amber-50');
+    expect(status.findByType('span').children).toEqual(['Warning']);
 
     act(() => cards[0].props.onClick());
     expect(onSelect).toHaveBeenCalledWith(0);

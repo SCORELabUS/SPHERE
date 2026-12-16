@@ -210,6 +210,7 @@ export default function PricingDatasheetTab({ organizationId, slug, collectionSl
               placeholder={DATASHEET_PLACEHOLDER}
               submitLabel={datasheet ? 'Save the datasheet' : 'Publish the datasheet'}
               rows={20}
+              semanticTables
               onCancel={() => setComposing(false)}
               onSubmit={async file => {
                 await upload(file);
@@ -229,7 +230,7 @@ export default function PricingDatasheetTab({ organizationId, slug, collectionSl
                     : `Updated ${formatDistanceToNow(parseISO(datasheet.updatedAt))} ago`}
                 </span>
               </p>
-              <MarkdownView content={datasheet.content} className="max-w-3xl" />
+              <MarkdownView content={datasheet.content} className="max-w-3xl" semanticTables />
             </>
           ) : canEdit ? (
             // max-w-[36rem], not max-w-xl: the theme's --spacing-xl (24px) would win.

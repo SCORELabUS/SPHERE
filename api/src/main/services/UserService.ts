@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs';
 import { generateUserTokenDTO, generateJwtToken, hashPassword } from '../utils/users/helpers';
 import OrganizationService from './OrganizationService';
 import EmailVerificationService from './EmailVerificationService';
+import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
 
 class UserService {
   private userRepository: UserRepository;
@@ -17,6 +18,7 @@ class UserService {
   private organizationMembershipRepository: OrganizationMembershipRepository;
   private entityPermissionRepository: EntityPermissionRepository;
   private notificationRepository: NotificationRepository;
+  private pricingFavoriteRepository: PricingFavoriteRepository;
   private emailVerificationService: EmailVerificationService;
 
   constructor() {
@@ -25,6 +27,7 @@ class UserService {
     this.organizationMembershipRepository = container.resolve('organizationMembershipRepository');
     this.entityPermissionRepository = container.resolve('entityPermissionRepository');
     this.notificationRepository = container.resolve('notificationRepository');
+    this.pricingFavoriteRepository = container.resolve('pricingFavoriteRepository');
     this.emailVerificationService = container.resolve('emailVerificationService');
   }
 
@@ -312,6 +315,7 @@ class UserService {
 
     await this.entityPermissionRepository.destroyByUserId(userId);
     await this.notificationRepository.destroyByUserId(userId);
+    await this.pricingFavoriteRepository.destroyByUserId(userId);
 
     const result = await this.userRepository.destroy(targetUsername);
     if (!result) {

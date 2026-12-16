@@ -24,6 +24,7 @@ import { useRouter } from '../../../core/hooks/useRouter';
 import { transitionDefault } from '../../../core/utils/motion-variants';
 import customConfirm from '../../../core/utils/custom-confirm';
 import customAlert from '../../../core/utils/custom-alert';
+import FavoriteButton from '../../components/favorite-button';
 import { ArtifactHeader } from '../../../artifacts/ArtifactHeader';
 import PricingCardSkeleton from '../../../core/components/skeletons/pricing-card-skeleton';
 import PrivateAccessFallback from '../../components/private-access-fallback';
@@ -802,6 +803,7 @@ export default function CardPage() {
             isFollowing={authUser.isAuthenticated ? isFollowing : null}
             isTogglingFollow={isTogglingFollow} handleToggleFollow={handleToggleFollow}
             onFork={authUser.isAuthenticated ? () => setShowForkModal(true) : undefined}
+            titleAction={<FavoriteButton pricingId={pricingId} pricingName={pricingName} size="md" />}
             origin={<>
               {currentVersion?.forkedFrom && (
                 <button

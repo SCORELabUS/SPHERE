@@ -4,8 +4,11 @@ import { useRouter } from '../../../core/hooks/useRouter';
 import OrgAvatar from '../../../core/components/org-avatar';
 import { getCurrency } from '../stats';
 import { hasAnalytics } from '../../../core/utils/pricing-analytics';
+import FavoriteButton from '../favorite-button';
 
 interface PricingEntry {
+  /** The pricing's identity; without it the card draws no favorite star. */
+  pricingId?: string;
   name: string;
   slug: string;
   organization: { id: string; name: string; displayName: string; avatar: string };
@@ -80,9 +83,12 @@ export default function PricingCard({ data, showMenu = false, menuItems = [] }: 
           </h3>
         </div>
 
-        {showMenu && menuItems.length > 0 && (
-          <CardMenu name={data.name} menuItems={menuItems}/>
-        )}
+        <div className="ml-2 flex shrink-0 items-start gap-0.5">
+          <FavoriteButton pricingId={data.pricingId} pricingName={data.name} revealOnHover />
+          {showMenu && menuItems.length > 0 && (
+            <CardMenu name={data.name} menuItems={menuItems}/>
+          )}
+        </div>
       </div>
 
       {/* Stats */}
