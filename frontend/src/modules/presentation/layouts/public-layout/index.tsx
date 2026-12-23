@@ -1,9 +1,8 @@
 import { useLocation } from 'react-router-dom';
 import { useRouter } from '../../../core/hooks/useRouter';
-import FloatingMorphHeader from '../../pages/home/components/floating-morph-header';
+import AppHeader from '../authenticated-layout/app-header';
 import FullFooterSection from '../../pages/home/components/full-footer-section';
 import SunsetStripeBand from '../../../core/components/sunset-stripe';
-import { NAV_ITEMS } from '../../pages/home/data';
 
 export default function PublicLayout({ children }: { children?: React.ReactNode }) {
   const location = useLocation();
@@ -19,11 +18,9 @@ export default function PublicLayout({ children }: { children?: React.ReactNode 
 
   return (
     <div className="flex min-h-dvh flex-col bg-tp-canvas">
-      <FloatingMorphHeader navItems={NAV_ITEMS} onNavigate={handleNavigate} />
+      <AppHeader />
 
-      <main className="flex-1 pt-24 pb-16">
-        {children}
-      </main>
+      <main className="flex-1 pt-10 pb-16">{children}</main>
 
       <SunsetStripeBand />
       <FullFooterSection onNavigate={handleNavigate} />
