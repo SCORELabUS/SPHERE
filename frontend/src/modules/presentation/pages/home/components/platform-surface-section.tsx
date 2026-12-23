@@ -11,13 +11,13 @@ import {
 
 const views = [
   {
-    label: 'Plans',
+    label: 'Configurations',
     heading: 'Compare',
-    emphasis: 'plans.',
+    emphasis: 'configurations.',
     Icon: LuPanelsTopLeft,
     image: 'pricing',
     alt: 'Slack plans compared side by side in the SPHERE pricing overview',
-    text: 'See what each plan includes, where usage limits kick in and which features cost extra.',
+    text: 'Compare features, usage limits and add-on costs across configurations.',
     to: '/editor',
     action: 'Try the editor',
   },
