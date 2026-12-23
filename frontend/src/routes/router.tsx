@@ -90,6 +90,14 @@ export default function Router() {
       path: '/',
       element: <RootPage />,
     },
+    {
+      path: '/lab',
+      element: <Suspense fallback={<LoadingView />}><HomePage lab="platform" /></Suspense>,
+    },
+    {
+      path: '/lab/motion',
+      element: <Suspense fallback={<LoadingView />}><HomePage lab="motion" /></Suspense>,
+    },
 
     // What an anonymous link shows: outside AppLayout, so nothing on the page
     // names an account, an organization or where the pricing lives.
@@ -166,6 +174,7 @@ export default function Router() {
         { element: <SpherePricingPage />, path: '/pricing' },
         { element: <TeamPage />, path: '/team' },
         { element: <ResearchPage />, path: '/research' },
+        { element: <Navigate to="/research" replace />, path: '/lab/research' },
         { element: <ContributionsPage />, path: '/contributions' },
         { element: <ChangelogPage />, path: '/changelog' },
         {
