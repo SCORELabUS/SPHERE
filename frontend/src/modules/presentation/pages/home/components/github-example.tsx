@@ -46,10 +46,10 @@ export default function GithubExample() {
       <div className="sp-section sp-wrap">
         <p className="sp-kicker">Interactive example · March 2025</p>
         <h2 id="github-title">
-          Which GitHub plan <em>fits?</em>
+          Which GitHub configuration <em>fits your needs?</em>
         </h2>
         <p className="sp-description">
-          Choose what your team needs. SPHERE filters the 1,896 subscriptions and shows the
+          Choose what your team needs. SPHERE filters the 1,896 configurations and shows the
           lowest-cost match for those requirements.
         </p>
         <div className="sp-config">
@@ -185,7 +185,7 @@ export default function GithubExample() {
             GitHub 2025 · SPECTRA v1.4.0 <LuArrowUpRight aria-hidden />
           </a>
           <Link to="/harvey" className="sp-link">
-            Compare other plans with HARVEY <LuArrowUpRight aria-hidden />
+            Compare other configurations with HARVEY <LuArrowUpRight aria-hidden />
           </Link>
         </div>
       </div>
