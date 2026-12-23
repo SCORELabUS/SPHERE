@@ -1,37 +1,107 @@
-import RevealBlock from './reveal-block';
-import IslandButton from './island-button';
+import { useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import { FaGithub } from 'react-icons/fa';
+import { LuArrowDown, LuArrowRight, LuArrowUpRight } from 'react-icons/lu';
+import { FUNDERS, REPO } from '../data';
 
-export default function HeroSection({ onRegister, onPricings }: { onRegister: () => void; onPricings: () => void }) {
+export function Supporters() {
   return (
-    <section className="py-24 md:py-32">
-      <RevealBlock className="mb-8">
-        <span className="inline-flex rounded-full border border-black/10 bg-white/70 px-3 py-1 text-[10px] font-medium uppercase tracking-[0.22em] text-[#475467]">
-          Pricing Intelligence Ecosystem
-        </span>
-      </RevealBlock>
+    <section className="sp-support sp-wrap" aria-label="Supporting institutions">
+      <p>Supported by</p>
+      {FUNDERS.map(funder => (
+        <a key={funder.name} href={funder.href}>
+          <img src={funder.image} alt={funder.name} />
+        </a>
+      ))}
+    </section>
+  );
+}
 
-      <RevealBlock className="max-w-4xl" delay={120}>
-        <h1 className="[font-family:'Clash_Display','Geist',sans-serif] text-[2.35rem] font-semibold leading-[0.9] text-[#111827] md:text-[4.9rem] lg:text-[5.8rem]">
-          <span className="block">Design</span>
-          <span className="block text-[#334155]">Ship</span>
-          <span className="relative block w-fit">
-            <span className="bg-[length:200%_200%] bg-[linear-gradient(100deg,#0f172a_0%,#2563eb_45%,#10b981_100%)] bg-clip-text text-transparent [animation:hero-gradient-shift_6.8s_cubic-bezier(0.32,0.72,0,1)_infinite]">
-              Repeat
-            </span>
-          </span>
-        </h1>
-      </RevealBlock>
+function GlassSphere() {
+  return (
+    <div className="sp-glass" aria-hidden>
+      <img src="/assets/landing/layers.webp" alt="" />
+      <svg viewBox="0 0 600 600" fill="none">
+        <g stroke="currentColor" strokeWidth="1">
+          <path d="M371 127 422 76H495 M195 267 90 154H4 M432 378 495 441H588" />
+          <circle cx="371" cy="127" r="4" />
+          <circle cx="195" cy="267" r="4" />
+          <circle cx="432" cy="378" r="4" />
+          <path d="M62 104h12m-6-6v12M527 241h12m-6-6v12M100 470h12m-6-6v12" />
+        </g>
+        <text x="434" y="65">
+          Plans
+        </text>
+        <text x="4" y="143">
+          Features
+        </text>
+        <text x="506" y="430">
+          Add-ons
+        </text>
+      </svg>
+    </div>
+  );
+}
 
-      <RevealBlock className="mt-8 max-w-2xl" delay={220}>
-        <p className="text-base leading-relaxed text-[#475467] md:text-lg">
-          SPHERE unifies pricing design, simulation, and analysis so growth, product, and engineering teams ship pricing updates with no blind spots.
-        </p>
-      </RevealBlock>
+export default function HeroSection({ cinematic }: { cinematic: boolean }) {
+  const hero = useRef<HTMLElement>(null);
+  const reduced = useReducedMotion();
+  const { scrollYProgress } = useScroll({ target: hero, offset: ['start start', 'end start'] });
+  const y = useTransform(scrollYProgress, [0, 1], ['0%', '18%']);
 
-      <RevealBlock className="mt-10 flex flex-wrap items-center gap-4" delay={300}>
-        <IslandButton label="Start for Free" onClick={onRegister} />
-        <IslandButton label="Explore Pricings" onClick={onPricings} outlined/>
-      </RevealBlock>
+  return (
+    <section className="sp-cover" ref={hero} aria-labelledby="sp-title">
+      {cinematic && (
+        <motion.div style={{ y: reduced ? 0 : y }} className="sp-scene">
+          <img src="/assets/landing/horizon.webp" alt="" />
+        </motion.div>
+      )}
+      <div className="sp-hero sp-wrap">
+        <div className="sp-intro">
+          {!cinematic && (
+            <a className="sp-source" href={REPO}>
+              <FaGithub aria-hidden /> Open source on GitHub <LuArrowUpRight aria-hidden />
+            </a>
+          )}
+          <h1 id="sp-title">
+            {cinematic ? (
+              <>
+                SaaS pricing,
+                <br />
+                <em>in motion.</em>
+              </>
+            ) : (
+              <>
+                Version control
+                <br />
+                for SaaS <em>pricing.</em>
+              </>
+            )}
+          </h1>
+          <p>
+            {cinematic
+              ? 'Design, version and analyze SaaS pricing. See how GitHub turned three plans into 1,896 ways to subscribe.'
+              : 'Design plans, compare versions and find the best mix of features and add-ons for your customers.'}
+          </p>
+          <div className="sp-actions">
+            <Link className="sp-cta" to="/editor">
+              Open editor <LuArrowRight aria-hidden />
+            </Link>
+            <Link className="sp-cta sp-outline" to="/pricings">
+              Explore pricings
+            </Link>
+          </div>
+        </div>
+        {!cinematic && <GlassSphere />}
+      </div>
+      {cinematic && (
+        <div className="sp-wrap sp-scroll">
+          <a href="#github-story">
+            <LuArrowDown aria-hidden /> Scroll to explore
+          </a>
+        </div>
+      )}
     </section>
   );
 }

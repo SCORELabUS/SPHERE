@@ -1,0 +1,14 @@
+.team-hero {
+  background:
+    radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--color-tp-sunshine-500) 19%, transparent), transparent 65%),
+    var(--color-tp-cream-light);
+}
+
+.team-portrait {
+  background-image: radial-gradient(circle at top right, var(--color-tp-cream-deeper), transparent 72%);
+}
+
+.team-focus:focus-visible {
+  outline: 2px solid var(--color-tp-primary-deep);
+  outline-offset: 3px;
+}

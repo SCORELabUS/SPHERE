@@ -1,7 +1,7 @@
 {
   "name": "sphere",
   "private": true,
-  "version": "2.18.0",
+  "version": "2.18.1",
   "type": "module",
   "scripts": {
     "install": "cd frontend && pnpm install && cd ../api && pnpm install",

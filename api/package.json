@@ -1,7 +1,7 @@
 {
   "name": "sphere-backend",
   "private": true,
-  "version": "2.18.0",
+  "version": "2.18.1",
   "type": "module",
   "main": "src/main/backend.ts",
   "scripts": {
