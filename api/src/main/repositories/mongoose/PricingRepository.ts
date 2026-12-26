@@ -631,9 +631,18 @@ class PricingRepository extends RepositoryBase {
         selectedOrganizations,
         collection,
         excludePricingsInCollection,
+        pricingIds,
         sortBy,
         sort,
       } = queryParams;
+
+      if (pricingIds) {
+        filteringPipeline.push({
+          $match: {
+            pricingId: { $in: pricingIds.map(id => new mongoose.Types.ObjectId(id)) },
+          },
+        });
+      }
 
       if (collection) {
         filteringPipeline.push({

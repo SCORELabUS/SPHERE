@@ -332,7 +332,13 @@ class PricingCollectionRepository extends RepositoryBase {
     const sortPipeline: PipelineStage[] = [];
 
     if (Object.keys(queryParams).length > 0) {
-      const { name, organizationIds, sortBy, sort } = queryParams;
+      const { name, organizationIds, collectionIds, sortBy, sort } = queryParams;
+
+      if (collectionIds) {
+        filteringPipeline.push({
+          $match: { _id: { $in: collectionIds.map(id => new mongoose.Types.ObjectId(id)) } },
+        });
+      }
 
       if (name) {
         filteringPipeline.push({

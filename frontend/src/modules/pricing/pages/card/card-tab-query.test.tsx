@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getPricingFollow: vi.fn(),
   getOrgMembers: vi.fn(),
   listPullRequests: vi.fn(),
+  addRecentPricing: vi.fn(),
   authUser: { isAuthenticated: true, token: 'token', user: { id: 'u1', username: 'alice' } } as {
     isAuthenticated: boolean;
     token: string | null;
@@ -35,7 +36,7 @@ vi.mock('../../../organization/api/organizationsApi', () => ({
   getPublicOrganization: () => Promise.resolve({ name: 'acme', displayName: 'Acme' }),
 }));
 vi.mock('../../../auth/hooks/useAuth', () => ({ useAuth: () => ({ authUser: mocks.authUser }) }));
-vi.mock('../../../core/hooks/useRecentItems', () => ({ useRecentItems: () => ({ addRecentPricing: () => {} }) }));
+vi.mock('../../../core/hooks/useRecentItems', () => ({ useRecentItems: () => ({ addRecentPricing: mocks.addRecentPricing }) }));
 vi.mock('../../../core/hooks/useRouter', () => ({ useRouter: () => ({ push: () => {} }) }));
 vi.mock('react-helmet-async', () => ({ Helmet: () => null }));
 // Plain elements instead of animations.
@@ -163,6 +164,25 @@ describe('pricing page tabs in the URL', () => {
     mocks.getPricingPermissions.mockResolvedValue({ GET: true, PUT: false, DELETE: false, CREATE: true });
     await render();
     expect(view.root.findAllByType(NewVersionMenu)).toHaveLength(1);
+  });
+
+  it('records the visit for Recent Pricings under its pricingId once it loads, opened from anywhere', async () => {
+    // An organization's or collection's card, a search and the permanent link all land here.
+    await render('?collection=main');
+    expect(mocks.addRecentPricing).toHaveBeenCalledTimes(1);
+    expect(mocks.addRecentPricing).toHaveBeenCalledWith({ id: PRICING_ID, name: 'Demo', orgId: 'acme', orgName: 'acme' });
+  });
+
+  it('records no visit for a visitor, nor for a pricing that does not load', async () => {
+    mocks.authUser = { isAuthenticated: false, token: null, user: null };
+    await render();
+    expect(mocks.addRecentPricing).not.toHaveBeenCalled();
+
+    act(() => view.unmount());
+    mocks.authUser = { isAuthenticated: true, token: 'token', user: { id: 'u1', username: 'alice' } };
+    mocks.getPricingBySlug.mockRejectedValue(new Error('Pricing not found'));
+    await render();
+    expect(mocks.addRecentPricing).not.toHaveBeenCalled();
   });
 
   it('asks a visitor for no permissions and offers them no New version', async () => {

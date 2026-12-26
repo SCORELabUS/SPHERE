@@ -2051,6 +2051,54 @@ describe('Pricings API integration', () => {
       expect(response.body.pricings[0].id).toBe(privatePricing.id);
     });
 
+    it('Return 200 and only the pricings named by pricingIds, as the listing would list them (Recent Pricings).', async () => {
+      const { user, organizationId } = await createAndLoginUser('USER');
+      const { organizationId: memberOrg } = await createTestUser('USER');
+      const { organizationId: foreignOrg } = await createTestUser('USER');
+      await createMembership(user.id, memberOrg, 'MEMBER');
+
+      const pricingIdOf = async (created: { id: string }) =>
+        String((await PricingMongoose.findById(created.id).select('pricingId').lean())!.pricingId);
+      const [first, second, third] = [
+        await createPricingForOrganization({ organizationId, isPrivate: false }),
+        await createPricingForOrganization({ organizationId, isPrivate: false }),
+        await createPricingForOrganization({ organizationId, isPrivate: true }),
+      ];
+      // Readable elsewhere, but not listed for this user: private without a grant, or outside their organizations.
+      const hiddenPrivate = await createPricingForOrganization({ organizationId: memberOrg, isPrivate: true });
+      const foreignPublic = await createPricingForOrganization({ organizationId: foreignOrg, isPrivate: false });
+      const ids = {
+        first: await pricingIdOf(first),
+        second: await pricingIdOf(second),
+        third: await pricingIdOf(third),
+        hiddenPrivate: await pricingIdOf(hiddenPrivate),
+        foreignPublic: await pricingIdOf(foreignPublic),
+      };
+
+      const list = (query: string) =>
+        request(app).get(`${BASE_PATH}/users/me/pricings?${query}`).set('Authorization', `Bearer ${user.token}`);
+
+      const response = await list(
+        `pricingIds=${[ids.third, ids.hiddenPrivate, ids.first, ids.foreignPublic].join(',')}&limit=20`
+      );
+      expect(response.status).toBe(200);
+      expect(response.body.total).toBe(2);
+      expect(response.body.pricings.map((p: any) => p.pricingId).sort()).toEqual([ids.first, ids.third].sort());
+      expect(response.body.pricings.map((p: any) => p.id).sort()).toEqual([first.id, third.id].sort());
+
+      // Upper case and repeated ids name the same pricings.
+      const repeated = await list(`pricingIds=${ids.second.toUpperCase()},${ids.second}`);
+      expect(repeated.status).toBe(200);
+      expect(repeated.body.pricings.map((p: any) => p.pricingId)).toEqual([ids.second]);
+
+      // Without the filter, the same pricings come back, paginated as before.
+      const all = await list('limit=20');
+      expect(all.body.total).toBe(3);
+
+      await list('pricingIds=not-a-pricing-id').expect(422);
+      await list(`pricingIds=${Array.from({ length: 101 }, () => new mongoose.Types.ObjectId().toString()).join(',')}`).expect(422);
+    });
+
     it('Return 200 and filtered pricing list when name query parameter is provided.', async () => {
       const { user, organizationId } = await createAndLoginUser('USER');
 

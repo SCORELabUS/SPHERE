@@ -7,6 +7,7 @@ import { PricingIndexQueryParams, SortByType } from '../types/services/PricingSe
 import { handleError } from '../utils/users/helpers';
 import { memberAudience } from '../services/OrganizationMemberViewService';
 import { parseBooleanField } from '../utils/boolean-field';
+import { parseIdListFilter } from '../utils/id-list-filter';
 import { parsePricingOptimization } from './validation/PricingOptimization';
 import {
   isIfMatchRequired,
@@ -400,6 +401,7 @@ class PricingController {
         : undefined,
       collection: indexQueryParams.collection as string,
       excludePricingsInCollection: indexQueryParams.excludePricingsInCollection === 'true',
+      pricingIds: parseIdListFilter(indexQueryParams.pricingIds, 'pricingIds'),
       limit: parseInt(indexQueryParams.limit) || 10,
       offset: parseInt(indexQueryParams.offset) || 0,
     };
@@ -412,12 +414,13 @@ class PricingController {
       'selectedOrganizations',
       'collection',
       'excludePricingsInCollection',
+      'pricingIds',
       'sortBy',
       'sort',
     ] as const;
 
     optionalFields.forEach(field => {
-      if (['name', 'selectedOrganizations', 'sortBy', 'sort', 'collection', 'excludePricingsInCollection'].includes(field)) {
+      if (['name', 'selectedOrganizations', 'sortBy', 'sort', 'collection', 'excludePricingsInCollection', 'pricingIds'].includes(field)) {
         if (!transformedData[field]) {
           delete transformedData[field];
         }

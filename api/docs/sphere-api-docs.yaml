@@ -2237,7 +2237,7 @@ paths:
 
         **Supported Filters**: `name`, `sortBy`, `sort`, `min-subscription`,
         `max-subscription`, `min-minPrice`, `max-minPrice`, `min-maxPrice`, `max-maxPrice`,
-        `selectedOrganizations`, `collection`.
+        `selectedOrganizations`, `collection`, `pricingIds`.
 
       tags:
         - Users
@@ -2262,6 +2262,7 @@ paths:
             type: string
             example: "ieee-tsc-2025"
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -2311,7 +2312,7 @@ paths:
         - Non-ADMIN users can only query their own collections (`{username}` must match their username or be `me`).
         - Results are scoped to collections the user can access according to role and entity permissions.
 
-        **Supported Filters**: `name`, `organizationIds`, `sortBy`, `sort`.
+        **Supported Filters**: `name`, `organizationIds`, `collectionIds`, `sortBy`, `sort`.
 
         The `organizationIds` query parameter accepts a comma-separated list of
         organization IDs. For non-admin users, only organization IDs the user
@@ -2334,6 +2335,7 @@ paths:
             example: me
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/OrganizationIds'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/SortByCollections'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/Limit'
@@ -3395,6 +3397,7 @@ paths:
         - $ref: '#/components/parameters/MemberViewUserId'
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -3429,6 +3432,7 @@ paths:
         - $ref: '#/components/parameters/OrganizationId'
         - $ref: '#/components/parameters/MemberViewUserId'
         - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -4234,6 +4238,7 @@ paths:
             type: string
             example: "ieee-tsc-2025"
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -4375,6 +4380,7 @@ paths:
         - $ref: '#/components/parameters/MaxMaxPrice'
         - $ref: '#/components/parameters/CollectionQuery'
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -6289,6 +6295,7 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/SortByCollections'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/SelectedOwners'
@@ -6329,6 +6336,7 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Username'
+        - $ref: '#/components/parameters/CollectionIds'
       responses:
         '200':
           description: Operation Completed
@@ -12890,6 +12898,26 @@ components:
       schema:
         type: string
         example: "my-collection"
+
+    PricingIds:
+      name: pricingIds
+      description: Only the pricings with these ids (`pricingId`), separated by commas, at most 100. They are listed as the rest of the listing would list them, so a pricing the caller may not list is left out without an error. The web app sends the pricings its user visited lately, for the dashboard's Recent Pricings.
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}(,[a-fA-F0-9]{24})*$'
+        example: "6abbe6cd48e777a09bba4fe4,6ac25fc2d986298543c6ef42"
+
+    CollectionIds:
+      name: collectionIds
+      description: Only the collections with these ids, separated by commas, at most 100. They are listed as the rest of the listing would list them, so a collection the caller may not list is left out without an error. The web app sends the collections its user visited lately, for the dashboard's Recent Collections.
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}(,[a-fA-F0-9]{24})*$'
+        example: "6787d0facaeb2b25748bc12a,6abbe8a1cf3ea8cf8bcc4210"
 
     ExcludePricingsInCollection:
       name: excludePricingsInCollection

@@ -7,6 +7,7 @@ import { CollectionIndexQueryParams } from '../types/services/PricingCollection.
 import path from 'path';
 import archiver from 'archiver';
 import { handleError } from '../utils/users/helpers';
+import { parseIdListFilter } from '../utils/id-list-filter';
 import { memberAudience } from '../services/OrganizationMemberViewService';
 import { MAX_STORED_PRICING_BYTES, readPricingFile } from '../utils/pricing-files';
 
@@ -318,12 +319,13 @@ class PricingCollectionController {
       organizationIds: indexQueryParams.organizationIds
         ? indexQueryParams.organizationIds.split(',')
         : undefined,
+      collectionIds: parseIdListFilter(indexQueryParams.collectionIds, 'collectionIds'),
       limit: parseInt(indexQueryParams.limit) || 10,
       offset: parseInt(indexQueryParams.offset) || 0,
       writableOnly: indexQueryParams.writableOnly === 'true',
     };
 
-    const optionalFields = ['name', 'sortBy', 'sort', 'organizationIds'] as const;
+    const optionalFields = ['name', 'sortBy', 'sort', 'organizationIds', 'collectionIds'] as const;
 
     optionalFields.forEach(field => {
       if (!transformedData[field]) {
