@@ -17,6 +17,8 @@ export type PricingIndexQueryParams = {
   selectedOrganizations?: string[];
   collection?: string;
   excludePricingsInCollection?: boolean;
+  /** Only these pricings (their `pricingId`), e.g. the ones a user visited lately. */
+  pricingIds?: string[];
   limit: number;
   offset: number;
 }

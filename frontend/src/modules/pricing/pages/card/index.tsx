@@ -138,6 +138,8 @@ export default function CardPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showForkModal, setShowForkModal] = useState(false);
   const [showAnonymousDialog, setShowAnonymousDialog] = useState(false);
+  // The pricing this page loaded, as the dashboard's Recent Pricings keeps it.
+  const [visit, setVisit] = useState<{ pricingId: string; name: string; organizationId: string } | null>(null);
 
   useEffect(() => {
     if (!organizationId) return;
@@ -152,6 +154,7 @@ export default function CardPage() {
     getPricingBySlug(slug, organizationId, collectionSlug)
       .then(async data => {
         setPricingId(data.pricingId);
+        setVisit(data.pricingId ? { pricingId: data.pricingId, name: data.name ?? slug, organizationId } : null);
         setEtag(data.etag);
         setPricingName(data.name ?? slug);
         setUnlisted(data.unlisted === true);
@@ -232,15 +235,18 @@ export default function CardPage() {
     }
   };
 
+  // Recorded by its pricingId once it loads, whichever way it was opened (an
+  // organization, a collection, a search, its permanent link), so the dashboard
+  // can ask for exactly these pricings.
   useEffect(() => {
-    if (!authUser.isAuthenticated || !slug || !organizationId) return;
+    if (!authUser.isAuthenticated || !visit) return;
     addRecentPricing({
-      id: `${organizationId}/${slug}`,
-      name: slug,
-      orgId: organizationId,
-      orgName: organizationId,
+      id: visit.pricingId,
+      name: visit.name,
+      orgId: visit.organizationId,
+      orgName: visit.organizationId,
     });
-  }, [slug, organizationId, authUser.isAuthenticated]);
+  }, [visit, authUser.isAuthenticated, addRecentPricing]);
 
   useEffect(() => {
     if (!currentVersion?.yaml) return;
