@@ -7664,6 +7664,19 @@ paths:
         document once. The model answers with a JSON Patch (RFC 6902) on the document, or with find-and-replace
         edits when the document is not valid YAML yet; SPHERE applies it to the user's text, keeping everything
         that did not change (comments, quotes, line breaks), and validates the result with pricing4ts from text.
+        New plans and add-ons are placed by price, and new features in the order below, without moving the others;
+        their tags are declared in the root `tags` list.
+
+        When the user asks to group or order the features, similar ones share a tag and all of them go in SPHERE's
+        order: without a tag first and then each tag, and inside each group the ones with a usage limit, then booleans,
+        then numbers and texts last, each from the feature most plans include to the one the fewest do. ORBIT does not
+        go past 4 plans before asking whether the user really needs more, and getting a yes in a later message.
+
+        A change that leaves a feature in no plan and no add-on, so that no customer could have it, gets the model one
+        more call to place it. If it does not, the change is proposed as it is and the `reply` names the feature and
+        asks where it goes. Features the pricing already had in that state are not touched unless the user asks; the
+        `reply` of the first change names them and offers to place them.
+
         A change that cannot be applied, or that makes a valid pricing invalid, gets the model one more call with the
         error; if that fails too, the answer has no proposal and a `notice` says why. A document that was already
         invalid may keep its problem, and the `notice` says so.
@@ -7779,6 +7792,12 @@ paths:
         (`basis: document`) or as a new pricing from the description alone (`basis: scratch`). Like an editor message,
         the answer has at most one **proposal** (the whole document), which the editor shows as a diff to accept or
         reject; nothing is stored or published.
+
+        Every feature of the proposal goes in SPHERE's order (see `/orbit/editor/messages`), and from 8 features on the
+        ones alike share a tag; the tags the pricing already had stay as they were. A suggestion has at most 4 plans
+        until the user, asked by ORBIT in an earlier message of `history`, says they need more, and takes no plan away
+        from a pricing with more than 4 without asking. Every feature it adds is in some plan or add-on; if the model
+        leaves one out twice, the `reply` names it and asks where it goes, and the `feature-coverage` check warns.
 
         Suggestions follow the SaaS pricing design method of García-Fernández et al., "Towards Effective SaaS Pricing
         Design: A Case Study of CCSIM" (WESOACS 2024): features with the essential and key ones, 3 to 4 plans (or
@@ -9267,9 +9286,38 @@ components:
             type: string
         unreachableFeatures:
           type: array
-          description: Features no plan or add-on gives
+          description: |
+            Features no plan or add-on includes, private ones counted: off by default and never turned on. A usage limit
+            linked to a feature does not include it.
           items:
             type: string
+        tags:
+          type: array
+          description: The tags that group the features, in the order users see them, with how many features each has
+          items:
+            type: object
+            properties:
+              tag:
+                type: string
+              features:
+                type: integer
+        featureOrder:
+          type: array
+          nullable: true
+          description: |
+            Every feature in the recommended order, by tag (null for the ones without one, which go first): with a usage
+            limit, then booleans, then numbers and texts last, each from the most plans to the fewest. Null when the pricing
+            already follows it.
+          items:
+            type: object
+            properties:
+              tag:
+                type: string
+                nullable: true
+              features:
+                type: array
+                items:
+                  type: string
         configurationSpace:
           type: object
           description: Valid subscriptions (one plan, or none without plans, plus add-ons with their dependencies), counted exactly up to 16 add-ons and bounded by plans × 2^add-ons past it
@@ -9285,7 +9333,7 @@ components:
             properties:
               id:
                 type: string
-                enum: [plan-structure, common-features, tier-inclusion, tier-value, add-on-value, subscription-consistency, billing]
+                enum: [plan-structure, common-features, tier-inclusion, tier-value, add-on-value, subscription-consistency, billing, feature-coverage, feature-tags, feature-order]
               title:
                 type: string
                 example: Each plan keeps what the one below has

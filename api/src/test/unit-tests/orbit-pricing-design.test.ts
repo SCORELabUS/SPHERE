@@ -98,6 +98,10 @@ describe('ORBIT pricing design: writing a design as Pricing2Yaml', () => {
       ['add-on-value', 'pass'],
       ['subscription-consistency', 'pass'],
       ['billing', 'pass'],
+      ['feature-coverage', 'pass'],
+      // Four features: too few to need tags.
+      ['feature-tags', 'skip'],
+      ['feature-order', 'pass'],
     ]);
     expect(review.commonFeatures).toEqual(['simulation']);
     expect(review.keyFeatures).toEqual([
@@ -179,8 +183,55 @@ describe('ORBIT pricing design: writing a design as Pricing2Yaml', () => {
     expectError(withChange(design => delete design.plans[1].usageLimits.maxRuns), /plans\[1\]\.usageLimits has no value for "maxRuns"/);
     expectError(
       withChange(design => (design.plans = Array.from({ length: DESIGN_LIMITS.plans + 1 }, (_, index) => ({ name: `P${index}`, price: index })))),
-      /keep it to 6 at most/
+      /keep it to 10 at most/
     );
+  });
+
+  it('groups similar features under tags and writes them in order, whatever order the model gave', () => {
+    const yaml = build(
+      withChange(design => {
+        design.features = [
+          { name: 'sso', description: 'Single sign-on', tag: 'Security' },
+          { name: 'mobileSimulation', description: 'Simulate mobile apps', tag: 'Simulation' },
+          { name: 'emailSupport', description: 'Email support' },
+          { name: 'auditLog', description: 'Audit log', tag: ' security ' },
+          { name: 'cicdIntegration', description: 'Run from CI/CD', tag: 'Integrations' },
+          { name: 'logFiltering', description: 'Log filtering', tag: 'Simulation' },
+          { name: 'simulation', description: 'Simulate', tag: 'Simulation' },
+          { name: 'roles', description: 'Roles', tag: 'Security' },
+        ];
+        design.plans[0].features = ['emailSupport', 'simulation', 'roles'];
+        design.plans[1].features = ['logFiltering', 'emailSupport', 'simulation', 'roles', 'auditLog'];
+        design.plans[2].features = ['sso', 'logFiltering', 'emailSupport', 'simulation', 'roles', 'auditLog', 'cicdIntegration'];
+      })
+    );
+    const document = YAML.parse(yaml);
+    // Simulation goes first: it holds the feature with usage limits. A tag of one feature is dropped.
+    expect(document.tags).toEqual(['Simulation', 'Security']);
+    expect(Object.keys(document).indexOf('tags')).toBe(Object.keys(document).indexOf('features') - 1);
+    expect(Object.entries<any>(document.features).map(([name, feature]) => [name, feature.tag])).toEqual([
+      ['emailSupport', undefined],
+      ['cicdIntegration', undefined],
+      ['simulation', 'Simulation'],
+      ['logFiltering', 'Simulation'],
+      ['mobileSimulation', 'Simulation'],
+      ['roles', 'Security'],
+      ['auditLog', 'Security'],
+      ['sso', 'Security'],
+    ]);
+    expect(Object.keys(document.plans.PRO.features)).toEqual(['emailSupport', 'simulation', 'logFiltering', 'roles', 'auditLog']);
+
+    const review = reviewPricing(retrievePricingFromText(yaml));
+    expect(review.checks.filter(check => check.id.startsWith('feature-')).map(check => check.status)).toEqual(['pass', 'pass', 'pass']);
+    expect(review.tags).toEqual([{ tag: 'Simulation', features: 3 }, { tag: 'Security', features: 3 }]);
+    expect(review.featureOrder).toBeNull();
+    expect(reviewAsText(review)).toContain('Tags: Simulation (3), Security (3)');
+  });
+
+  it('leaves a pricing with few features without tags', () => {
+    const document = YAML.parse(build(withChange(design => design.features.forEach((feature: any) => (feature.tag = 'Simulation')))));
+    expect(document.tags).toBeUndefined();
+    expect(document.features.simulation.tag).toBeUndefined();
   });
 
   it('shortens long descriptions instead of failing', () => {
@@ -328,6 +379,62 @@ addOns:
       status: 'fail',
       findings: [{ severity: 'error', message: 'needsPro can never be bought: no plan offers it together with proOnly, which it depends on.' }],
     });
+  });
+
+  it('names the features no plan or add-on includes', () => {
+    const document = YAML.parse(build(CCSIM));
+    const feature = (defaultValue: unknown, valueType = 'BOOLEAN') => ({ valueType, defaultValue, type: 'DOMAIN' });
+    Object.assign(document.features, { search: feature(true), support: feature('Email', 'TEXT'), seats: feature(5, 'NUMERIC') });
+    expect(statusOf(review(YAML.stringify(document)), 'feature-coverage')).toMatchObject({ status: 'pass', findings: [] });
+
+    document.features.pdfExport = feature(false);
+    expect(statusOf(review(YAML.stringify(document)), 'feature-coverage')).toMatchObject({
+      title: 'Every feature is in a plan or an add-on',
+      status: 'warn',
+      findings: [{ severity: 'warning', message: 'No plan or add-on includes pdfExport, so no customer can have it.' }],
+    });
+
+    // A limit on it says how many, not who has it; text and numbers have their own ways of saying no.
+    document.usageLimits.maxRuns.linkedFeatures = ['simulation', 'pdfExport'];
+    Object.assign(document.features, { phone: feature('None', 'TEXT'), regions: feature(0, 'NUMERIC') });
+    const result = review(YAML.stringify(document));
+    expect(statusOf(result, 'feature-coverage').findings[0].message).toBe('No plan or add-on includes pdfExport, phone, regions, so no customer can have them.');
+    expect(result.unreachableFeatures).toEqual(['pdfExport', 'phone', 'regions']);
+    expect(reviewAsText(result).match(/pdfExport, phone, regions/g)).toHaveLength(1);
+  });
+
+  it('says which features are out of order, and gives the whole recommended order', () => {
+    const document = YAML.parse(build(CCSIM));
+    const { simulation, ...others } = document.features;
+    document.features = { ...others, simulation };
+    const result = review(YAML.stringify(document));
+    expect(statusOf(result, 'feature-order')).toMatchObject({
+      status: 'tip',
+      findings: [{ severity: 'suggestion', message: 'logFiltering (boolean, 2 plans) comes before simulation (usage limit, 3 plans).' }],
+    });
+    expect(result.featureOrder).toEqual([{ tag: null, features: ['simulation', 'logFiltering', 'cicdIntegration', 'mobileSimulation'] }]);
+    expect(statusOf(result, 'feature-tags').status).toBe('skip');
+  });
+
+  it('asks for tags when there are many features, and flags the ones that group nothing', () => {
+    const document = YAML.parse(build(CCSIM));
+    for (let index = 0; index < 6; index++) document.features[`extra${index}`] = { valueType: 'BOOLEAN', defaultValue: false, type: 'DOMAIN' };
+    expect(statusOf(review(YAML.stringify(document)), 'feature-tags')).toMatchObject({
+      status: 'tip',
+      findings: [{ message: expect.stringMatching(/^10 features and no tags/) }],
+    });
+
+    document.tags = ['Logs', 'Mobile', 'Empty'];
+    document.features.extra0.tag = 'Logs';
+    document.features.extra1.tag = 'Logs';
+    document.features.mobileSimulation.tag = 'Mobile';
+    const tagged = review(YAML.stringify(document));
+    expect(statusOf(tagged, 'feature-tags').findings.map(finding => finding.message)).toEqual([
+      'Only one feature has the tag Mobile: a tag is for features that go together.',
+      'No feature has the tag Empty.',
+    ]);
+    expect(tagged.tags).toEqual([{ tag: 'Logs', features: 2 }, { tag: 'Mobile', features: 1 }, { tag: 'Empty', features: 0 }]);
+    expect(statusOf(tagged, 'feature-order').findings[0].message).toMatch(/belongs to an earlier group/);
   });
 
   it('leaves minimum limits out of the comparisons', () => {
