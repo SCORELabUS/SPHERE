@@ -3,7 +3,7 @@ import IdentityAccountSection from '../components/IdentityAccountSection';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { AnimatePresence, motion } from 'framer-motion';
-import { FiUser, FiGlobe, FiLink2, FiBell, FiCreditCard, FiAlertTriangle, FiChevronDown, FiShield, FiZap } from 'react-icons/fi';
+import { FiUser, FiGlobe, FiLink2, FiBell, FiCreditCard, FiAlertTriangle, FiChevronDown, FiShield, FiZap, FiMic } from 'react-icons/fi';
 import { useSearchParams } from 'react-router-dom';
 import { type UserSettings } from '../api/userSettingsApi';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -16,6 +16,8 @@ import DangerZoneSection from '../components/DangerZoneSection';
 import UnsavedChangesDialog from '../components/UnsavedChangesDialog';
 import IntegrationsSection from '../components/IntegrationsSection';
 import BetaFeaturesSection from '../components/BetaFeaturesSection';
+import VoiceInputSection from '../components/VoiceInputSection';
+import { useBetaFeature } from '../../beta/hooks/useBetaFeatures';
 import ConnectedApplications from '../../oauth/components/ConnectedApplications';
 import { fadeInUp, transitionDefault } from '../../core/utils/motion-variants';
 
@@ -27,6 +29,7 @@ const ALL_SECTIONS = [
   { id: 'applications', label: 'Connected applications', icon: FiLink2 },
   { id: 'notifications', label: 'Notifications', icon: FiBell },
   { id: 'payments', label: 'Payments', icon: FiCreditCard },
+  { id: 'voice-input', label: 'Voice input', icon: FiMic },
   { id: 'beta', label: 'Beta features', icon: FiZap },
   { id: 'danger', label: 'Danger Zone', icon: FiAlertTriangle },
 ] as const;
@@ -51,8 +54,11 @@ export default function SettingsPage() {
   const [searchParams] = useSearchParams();
   const authConfig = useAuthConfig();
   const centralized = authConfig.provider === 'scoretech';
+  const voiceInputBeta = useBetaFeature('orbit-voice-input');
   const SECTIONS = ALL_SECTIONS.filter(
-    ({ id }) => !centralized || !['profile', 'social', 'integrations'].includes(id)
+    ({ id }) =>
+      (!centralized || !['profile', 'social', 'integrations'].includes(id)) &&
+      (id !== 'voice-input' || voiceInputBeta)
   );
   const { authUser, updateUser, updateUserSettings } = useAuth();
   const requestedSection = searchParams.get('section');
@@ -270,6 +276,7 @@ export default function SettingsPage() {
                   <NotificationsSection settings={settings} onUpdate={updateSettings} onDirtyChange={notificationsDirtyChange} />
                 )}
                 {activeSection === 'payments' && <PaymentsSection settings={settings} />}
+                {activeSection === 'voice-input' && <VoiceInputSection />}
                 {activeSection === 'beta' && <BetaFeaturesSection settings={settings} onUpdate={updateSettings} />}
                 {activeSection === 'danger' && <DangerZoneSection />}
               </motion.div>

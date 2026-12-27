@@ -10,6 +10,10 @@ const state = vi.hoisted(() => ({
   beta: true,
   // Suggest a pricing has its own beta entry: off unless a test turns it on.
   suggestions: false,
+  // So does voice input, on unless a test turns it off.
+  voice: true,
+  // Whether a dictation is writing into the message box.
+  dictating: false,
   orbit: {
     getStatus: (() => Promise.resolve({ available: true })) as () => Promise<{ available: boolean }>,
     sendEditorMessage: (() => Promise.resolve({ reply: '', proposal: null, notice: null })) as (input: unknown) => Promise<unknown>,
@@ -20,7 +24,8 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../../../auth/hooks/useAuth', () => ({ useAuth: () => ({ authUser: state.authUser }) }));
 vi.mock('../../../beta/hooks/useBetaFeatures', () => ({
-  useBetaFeature: (feature: string) => (feature === 'orbit-pricing-suggestions' ? state.suggestions : state.beta),
+  useBetaFeature: (feature: string) =>
+    feature === 'orbit-pricing-suggestions' ? state.suggestions : feature === 'orbit-voice-input' ? state.beta && state.voice : state.beta,
 }));
 vi.mock('../../../orbit/api/orbitApi', () => ({ useOrbitApi: () => state.orbit }));
 vi.mock('../../../core/hooks/useTheme', () => ({ useMode: () => ({ mode: 'light' }) }));
@@ -37,14 +42,52 @@ vi.mock('../../../core/components/harvey-chat/harvey-chat-message', () => ({
   ),
 }));
 vi.mock('../../../core/components/harvey-chat/harvey-chat-input', () => ({
-  default: (props: { value: string; onChange: (v: string) => void; onSend: (v: string) => void; disabled?: boolean; busy?: boolean }) => (
+  default: (props: {
+    value: string;
+    onChange: (v: string) => void;
+    onSend: (v: string) => void;
+    disabled?: boolean;
+    busy?: boolean;
+    readOnly?: boolean;
+    trailing?: React.ReactNode;
+    footer?: React.ReactNode;
+  }) => (
     <div data-composer>
-      <textarea value={props.value} disabled={props.disabled} onChange={event => props.onChange(event.target.value)} />
+      <textarea
+        value={props.value}
+        disabled={props.disabled}
+        readOnly={props.readOnly}
+        onChange={event => props.onChange(event.target.value)}
+      />
+      {props.trailing}
       <button type="button" className="cursor-pointer" disabled={props.disabled || props.busy} onClick={() => props.onSend(props.value)}>
         Send
       </button>
+      <div data-footer>{props.footer}</div>
     </div>
   ),
+}));
+
+// Dictation, which hears one sentence when the microphone is clicked; it is tested on its own in core.
+vi.mock('../../../core/hooks/useDictation', async () => {
+  const { appendTranscript } = await import('../../../core/utils/voice-input');
+  return {
+    useDictation: (options: { value: string; onChange: (value: string) => void; onDone?: () => void }) => ({
+      active: state.dictating,
+      voice: {
+        start: () => {
+          options.onChange(appendTranscript(options.value, 'añade un plan PRO a 19,99'));
+          options.onDone?.();
+        },
+      },
+    }),
+  };
+});
+vi.mock('../../../core/components/voice-input', () => ({
+  default: (props: { voice: { start: () => void }; disabled?: boolean }) => (
+    <button type="button" className="cursor-pointer" aria-label="Dictate a message" disabled={props.disabled} onClick={props.voice.start} />
+  ),
+  VoiceInputBar: (props: { badge?: React.ReactNode }) => <div data-voice-bar>{props.badge}</div>,
 }));
 
 // The components reach for window, which the node environment lacks.
@@ -52,6 +95,7 @@ vi.stubGlobal('window', new EventTarget());
 
 const { DiffEditor } = await import('@monaco-editor/react');
 const { EditorValueContext } = await import('../../contexts/editorValueContext');
+const { saveVoiceSettings } = await import('../../../core/utils/voice-settings');
 const { EditorOrbitButton, EditorOrbitPanel, EditorOrbitProvider, OrbitButtonSpace, OrbitProposalReview, alertsClearOfOrbit } = await import('./index');
 
 type Node = ReactTestRenderer['root'];
@@ -147,6 +191,9 @@ afterEach(() => {
   state.authUser = { isAuthenticated: true };
   state.beta = true;
   state.suggestions = false;
+  state.voice = true;
+  state.dictating = false;
+  saveVoiceSettings({ enabled: true });
   state.orbit.getStatus = () => Promise.resolve({ available: true });
 });
 
@@ -211,6 +258,51 @@ describe('ORBIT in the pricing editor', () => {
     expect(root.findAllByType(DiffEditor)).toHaveLength(0);
 
     for (const clickable of root.findAllByType('button')) expect(clickable.props.className).toContain('cursor-pointer');
+  });
+
+  it('writes what is dictated into the message box, to review and send by hand', async () => {
+    const sendEditorMessage = replyWith({ reply: 'Added PRO.', proposal: null, notice: null });
+    state.orbit.sendEditorMessage = sendEditorMessage;
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => {
+      root.findByType('textarea').props.onChange({ target: { value: 'Hola,' } });
+    });
+
+    const dictate = root.find(node => node.type === 'button' && node.props['aria-label'] === 'Dictate a message');
+    await act(async () => dictate.props.onClick());
+
+    expect(root.findByType('textarea').props.value).toBe('Hola, añade un plan PRO a 19,99');
+    expect(sendEditorMessage).not.toHaveBeenCalled();
+    await act(async () => {
+      await button(root, 'Send').props.onClick();
+    });
+    expect(sendEditorMessage).toHaveBeenCalledTimes(1);
+    expect(((sendEditorMessage.mock.calls[0] as unknown[])[0] as { message: string }).message).toBe('Hola, añade un plan PRO a 19,99');
+    // The dictation's bar sits inside the box, under the text.
+    const footer = root.find(node => node.props['data-footer'] !== undefined);
+    expect(footer.findAll(node => node.props['data-voice-bar'] !== undefined)).toHaveLength(1);
+  });
+
+  it('neither lets the box be edited nor sent while it is being dictated', async () => {
+    state.dictating = true;
+    const root = await renderEditor();
+    await openPanel(root);
+
+    expect(root.findByType('textarea').props.readOnly).toBe(true);
+    expect(button(root, 'Send').props.disabled).toBe(true);
+  });
+
+  it.each([
+    ['without its beta feature', () => (state.voice = false)],
+    ['when voice input is turned off in this browser', () => saveVoiceSettings({ enabled: false })],
+  ])('offers no microphone %s', async (_when, turnOff) => {
+    turnOff();
+    const root = await renderEditor();
+    await openPanel(root);
+
+    expect(root.findAll(node => node.type === 'button' && node.props['aria-label'] === 'Dictate a message')).toHaveLength(0);
+    expect(root.findAll(node => node.props['data-voice-bar'] !== undefined)).toHaveLength(0);
   });
 
   it('shows a proposal as a diff and only changes the editor when it is accepted', async () => {
