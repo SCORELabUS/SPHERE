@@ -34,3 +34,12 @@ test('the other kinds keep their links (CA-68)', () => {
   assert.equal(notificationLink({ kind: 'System', data: {} }), null);
   assert.equal(notificationLink({ kind: 'CollectionShared', data: { organizationId: 'org-1' } }), null);
 });
+
+test('a collection upload notification opens the collection, which reports the files left out', () => {
+  assert.equal(
+    notificationLink({ kind: 'CollectionImport', data: { organizationId: 'org-1', collectionSlug: 'my collection', importId: 'x' } }),
+    '/collections/org-1/my%20collection'
+  );
+  // A collection deleted before the end has no page to open.
+  assert.equal(notificationLink({ kind: 'CollectionImport', data: { organizationId: 'org-1', importId: 'x' } }), null);
+});

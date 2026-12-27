@@ -54,6 +54,8 @@ import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumen
 import PricingDatasheetService from '../services/PricingDatasheetService';
 import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
 import PricingFavoriteService from '../services/PricingFavoriteService';
+import CollectionImportRepository from '../repositories/mongoose/CollectionImportRepository';
+import CollectionImportService from '../services/CollectionImportService';
 
 dotenv.config();
 
@@ -91,6 +93,8 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
     pricingFavoriteRepository: asValue(new PricingFavoriteRepository()),
     pricingFavoriteService: asClass(PricingFavoriteService).singleton(),
+    collectionImportRepository: asValue(new CollectionImportRepository()),
+    collectionImportService: asClass(CollectionImportService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),

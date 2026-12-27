@@ -261,6 +261,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  // The caller's own collection uploads (ZIPs added in the background).
+  // CollectionImportService shows each user only theirs.
+  {
+    path: '/collection-imports',
+    methods: ['GET'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/collection-imports/*',
+    methods: ['GET'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
   // ============================================
   // Organizations and Groups Routes
   // ============================================

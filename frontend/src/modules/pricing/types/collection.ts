@@ -1,3 +1,5 @@
+import type { CollectionImporting } from '../../collection-import/types';
+
 export interface Collection {
   id: string;
   name: string;
@@ -18,6 +20,8 @@ export interface Collection {
   };
   analytics: CollectionAnalytics;
   numberOfPricings: number;
+  /** Only while the pricings of its ZIP are being added. */
+  importing?: CollectionImporting;
 }
 
 export interface CollectionAnalytics {
