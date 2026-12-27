@@ -1083,8 +1083,12 @@ class OrganizationService {
     return this.organizationInvitationRepository.findByOrganizationId(organizationId);
   }
 
-  async revokeInvitation(invitationId: string) {
-    const result = await this.organizationInvitationRepository.destroy(invitationId);
+  /**
+   * Revokes an invitation of the organization. An invitation of another organization
+   * answers like a missing one: permissions are checked on the organization in the URL.
+   */
+  async revokeInvitation(organizationId: string, invitationId: string) {
+    const result = await this.organizationInvitationRepository.destroyInOrganization(organizationId, invitationId);
     if (!result) {
       throw new Error('NOT FOUND: Invitation not found');
     }
