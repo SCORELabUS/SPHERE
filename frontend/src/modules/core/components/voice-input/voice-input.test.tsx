@@ -164,7 +164,7 @@ const settle = () =>
     for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-/** Waits past the live loop's next look for new audio (every 100 ms). */
+/** Waits past the live loop's next look for new audio (every 100 ms), which stopping waits for too. */
 const nextLook = () =>
   act(async () => {
     await new Promise(resolve => setTimeout(resolve, 150));
@@ -333,7 +333,7 @@ describe('Voice input', () => {
 
     // The last pass heard it all: stopping writes it at once, with no further pass.
     await click(mic(root));
-    await settle();
+    await nextLook();
     expect(model.transcriber.transcribe).toHaveBeenCalledTimes(2);
     expect(box(root).props.value).toBe('Hola. Añade un plan llamado profesional');
     expect(onDone).toHaveBeenCalledTimes(1);
@@ -354,7 +354,7 @@ describe('Voice input', () => {
     // Half a second more is not enough for another pass while recording, but it is read at the end.
     hear(speech(0.5));
     await click(mic(root));
-    await settle();
+    await nextLook();
 
     expect(model.transcriber.transcribe).toHaveBeenCalledTimes(2);
     expect(model.transcriber.transcribe.mock.calls[1][0]).toHaveLength(1.5 * RATE);
