@@ -1,5 +1,6 @@
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { PricingAnalysisRequest, PricingAnalysisResponse } from './pricing-analysis.worker';
 
@@ -23,9 +24,19 @@ function workerFile(): { file: string; execArgv?: string[] } {
   const extension = path.extname(here);
   const file = path.join(path.dirname(here), `pricing-analysis.worker${extension}`);
   if (extension !== '.ts') return { file };
-  // tsx passes its loader to the threads it starts; Vitest does not.
-  const hasLoader = process.execArgv.some(argument => argument.includes('tsx'));
-  return { file, execArgv: hasLoader ? undefined : [...process.execArgv, '--import', 'tsx'] };
+  return { file, execArgv: ['--import', tsxInThread()] };
+}
+
+/**
+ * A module that turns tsx on in the thread that imports it, for ES modules and for
+ * CommonJS (pricing4ts). Neither `--import tsx` nor the flags of the main thread are
+ * enough: before Node 24.11 tsx leaves threads out, counting on the main one's loader,
+ * and the worker would not find the TypeScript files it imports.
+ */
+function tsxInThread(): string {
+  const { resolve } = createRequire(import.meta.url);
+  const [esm, cjs] = ['tsx/esm/api', 'tsx/cjs'].map(id => JSON.stringify(pathToFileURL(resolve(id)).href));
+  return `data:text/javascript,${encodeURIComponent(`import tsx from ${esm}; tsx.register(); await import(${cjs});`)}`;
 }
 
 /**
