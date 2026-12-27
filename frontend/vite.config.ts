@@ -39,5 +39,8 @@ export default defineConfig({
       },
     },
   },
+  // The dev server does not look inside workers for libraries: without this it finds Whisper's at the
+  // first dictation, prepares it then and reloads the page, which drops the recording.
+  optimizeDeps: { include: ['@huggingface/transformers'] },
   publicDir: 'public',
 });

@@ -44,6 +44,12 @@ export const BETA_FEATURES = {
     description:
       'Describe your product and ORBIT suggests a pricing for it (plans, features, usage limits, add-ons and prices), or what to change in the one you are editing, following a published SaaS pricing design method. Also in the ORBIT chat.',
   },
+  'orbit-voice-input': {
+    area: 'ORBIT',
+    name: 'Voice input',
+    description:
+      'Dictate your messages to ORBIT with the microphone, in the chat and in the pricing editor. An AI model transcribes your voice in this browser, so the audio never leaves your device. SPHERE asks before downloading it (about 45 to 100 MB), and Settings → Voice input chooses it, deletes it or turns voice input off.',
+  },
   'ai-models': {
     area: 'ORBIT, HARVEY and A-MINT',
     name: 'AI models',

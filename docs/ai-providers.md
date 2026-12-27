@@ -80,7 +80,9 @@ Nothing of this is done yet.
 2. **The registry.** Products would declare their features (the entries of `aiFeatures`) when they
    are deployed instead of in SPHERE's code. Ids already carry the product, so they do not clash.
 3. **Settings.** The page only draws what `GET /users/me/settings/ai-models` answers. It would move
-   next to the account page of Identity, and SPHERE would link to it, as it does for the account.
+   next to the account page of Identity, and SPHERE would link to it, as it does for the account. Its
+   voice input block would stay in SPHERE: that model has no provider, and it and its settings live in
+   the browser, under SPHERE's address.
 4. **The data.** Copy the `userAiModels` documents under the new ids. Keys are sealed for a user and a
    provider (`ai-provider:<user>:<provider>`), so a script has to open and seal them again.
 5. **SPHERE as one more product.** HARVEY and A-MINT only change `SPHERE_LLM_GATEWAY_URL`. ORBIT, which

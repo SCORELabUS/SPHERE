@@ -10,7 +10,12 @@ vi.mock('../../auth/hooks/useAuth', () => ({
     fetchWithInterceptor: (url: string, init: RequestInit) => session.fetch(url, init),
   }),
 }));
-vi.mock('../../beta/hooks/useBetaFeatures', () => ({ useBetaFeature: () => true }));
+const beta = vi.hoisted(() => ({ voice: true }));
+vi.mock('../../beta/hooks/useBetaFeatures', () => ({
+  useBetaFeature: (feature: string) => feature !== 'orbit-voice-input' || beta.voice,
+}));
+// Its own tests are in VoiceInputSection.test.tsx: it reads what the browser stores.
+vi.mock('./VoiceInputSection', () => ({ default: () => <section data-voice-input>Voice input</section> }));
 
 const { AiModelsProvider } = await import('../../ai-models/contexts/aiModelsProvider');
 const { default: SphereSelect } = await import('../../core/components/SphereSelect');
@@ -35,6 +40,8 @@ describe('Settings → AI models', () => {
   let api: ReturnType<typeof fakeAiModelsApi>;
   let check: () => Response;
   let trial: unknown;
+  /** The settings cannot be read. */
+  let failing: boolean;
   let health: Record<string, () => Response>;
   const onDirty = vi.fn();
 
@@ -45,6 +52,8 @@ describe('Settings → AI models', () => {
     check = () => Response.json(CLAUDE_MODELS);
     trial = { ok: true, latencyMs: 85, tools: true, json: true };
     onDirty.mockClear();
+    beta.voice = true;
+    failing = false;
     resetHarveyHealthForTests();
   });
   afterEach(() => {
@@ -52,17 +61,18 @@ describe('Settings → AI models', () => {
     vi.unstubAllGlobals();
   });
 
-  async function render(initial: Parameters<typeof fakeAiModelsApi>[0] = {}) {
+  async function render(initial: Parameters<typeof fakeAiModelsApi>[0] = {}, props: { atVoiceInput?: boolean } = {}, scrolled = vi.fn()) {
     api = fakeAiModelsApi(initial, {
       '/ai-models/providers/check': () => check(),
       '/ai-models/assignments/test': () => Response.json(trial),
     });
-    session.fetch = api.fetch;
+    if (!failing) session.fetch = api.fetch;
     await act(async () => {
       view = create(
         <AiModelsProvider>
-          <AiModelsSection onDirtyChange={onDirty} />
-        </AiModelsProvider>
+          <AiModelsSection onDirtyChange={onDirty} {...props} />
+        </AiModelsProvider>,
+        { createNodeMock: element => ({ scrollIntoView: () => scrolled(element.props) }) }
       );
     });
   }
@@ -101,6 +111,41 @@ describe('Settings → AI models', () => {
     expect(page.match(/No set limit/g)).toHaveLength(2);
     // Nothing is asked of any provider until it is needed.
     expect(api.of('POST', '/ai-models/providers/check')).toHaveLength(0);
+  });
+
+  const voice = () => view.root.findAll(node => node.props['data-voice-input'] !== undefined);
+
+  it('ends with voice input, after the features and apart from their providers', async () => {
+    await render();
+    const page = text(view.root);
+    expect(voice()).toHaveLength(1);
+    expect(page.indexOf('Voice input')).toBeGreaterThan(page.indexOf('What each feature uses'));
+    expect(page.endsWith('Voice input')).toBe(true);
+  });
+
+  it('keeps voice input when the providers cannot be loaded, and leaves it out without its beta', async () => {
+    failing = true;
+    session.fetch = async () => Response.json({ error: 'Down' }, { status: 500 });
+    await render();
+    expect(view.root.findAll(node => node.props.role === 'alert')).toHaveLength(1);
+    expect(voice()).toHaveLength(1);
+    act(() => view.unmount());
+
+    failing = false;
+    beta.voice = false;
+    await render();
+    expect(voice()).toHaveLength(0);
+  });
+
+  it('opens at voice input only when a link about it asks for it', async () => {
+    const scrolled = vi.fn();
+    await render({}, {}, scrolled);
+    expect(scrolled).not.toHaveBeenCalled();
+    act(() => view.unmount());
+
+    await render({}, { atVoiceInput: true }, scrolled);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled.mock.calls[0][0].className).toContain('scroll-mt');
   });
 
   it('connects a provider with its key alone, and never shows the key', async () => {

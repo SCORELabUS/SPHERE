@@ -36,6 +36,9 @@ const ALL_SECTIONS = [
 
 type SectionId = (typeof ALL_SECTIONS)[number]['id'];
 
+/** `?section=voice-input` opens AI models at its voice input block. */
+const VOICE_INPUT = 'voice-input';
+
 function buildUserSettings(authUser: any): UserSettings | null {
   if (!authUser?.user) return null;
   const u = authUser.user;
@@ -61,7 +64,8 @@ export default function SettingsPage() {
       (id !== 'ai-models' || aiModelsBeta)
   );
   const { authUser, updateUser, updateUserSettings } = useAuth();
-  const requestedSection = searchParams.get('section');
+  const atVoiceInput = searchParams.get('section') === VOICE_INPUT;
+  const requestedSection = atVoiceInput ? 'ai-models' : searchParams.get('section');
   const initialSection = SECTIONS.some(section => section.id === requestedSection)
     ? requestedSection as SectionId
     : 'account';
@@ -276,7 +280,7 @@ export default function SettingsPage() {
                 {activeSection === 'notifications' && (
                   <NotificationsSection settings={settings} onUpdate={updateSettings} onDirtyChange={notificationsDirtyChange} />
                 )}
-                {activeSection === 'ai-models' && <AiModelsSection onDirtyChange={aiModelsDirtyChange} />}
+                {activeSection === 'ai-models' && <AiModelsSection onDirtyChange={aiModelsDirtyChange} atVoiceInput={atVoiceInput} />}
                 {activeSection === 'payments' && <PaymentsSection settings={settings} />}
                 {activeSection === 'beta' && <BetaFeaturesSection settings={settings} onUpdate={updateSettings} />}
                 {activeSection === 'danger' && <DangerZoneSection />}

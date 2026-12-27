@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FiAlertTriangle, FiLoader, FiPlus } from 'react-icons/fi';
 import BetaBadge from '../../beta/components/beta-badge';
+import { useBetaFeature } from '../../beta/hooks/useBetaFeatures';
 import { useAiModels } from '../../ai-models/hooks/useAiModels';
 import { useProviderCatalogs } from '../../ai-models/hooks/useProviderCatalogs';
 import type { AiSettings } from '../../ai-models/utils/ai-models';
@@ -8,9 +9,12 @@ import { useUserModelSupport } from '../../harvey/hooks/useUserModelSupport';
 import AiFeatureRow from './AiFeatureRow';
 import AiProviderCard from './AiProviderCard';
 import AiProviderForm from './AiProviderForm';
+import VoiceInputSection from './VoiceInputSection';
 
 interface Props {
   onDirtyChange?: (dirty: boolean) => void;
+  /** Opens at the voice input block, where the links about the speech model go. */
+  atVoiceInput?: boolean;
 }
 
 const nothing = () => undefined;
@@ -20,15 +24,25 @@ const PROVIDER_FORM = 'provider-form';
  * Settings → AI models (beta feature `ai-models`): the providers the user connects with
  * their keys and, for each of SPHERE's features that run on a model, whether it uses
  * SPHERE's or one of theirs. The features come from the API: a new one needs nothing here.
+ * Voice input closes the page: its model runs in the browser, so it is there even when the
+ * providers cannot be loaded.
  */
-export default function AiModelsSection({ onDirtyChange = nothing }: Props) {
+export default function AiModelsSection({ onDirtyChange = nothing, atVoiceInput = false }: Props) {
   const { settings, loadError, apply } = useAiModels();
+  const voiceInput = useBetaFeature('orbit-voice-input');
   const catalogs = useProviderCatalogs();
   const support = useUserModelSupport(settings?.features.map(feature => feature.id) ?? []);
   /** The provider being edited, `new` for one being added. */
   const [form, setForm] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const providersRef = useRef<HTMLDivElement>(null);
+  const voiceRef = useRef<HTMLDivElement>(null);
+
+  // Once what goes above it is on the page, or it would be pushed out of sight.
+  const settled = Boolean(settings || loadError);
+  useEffect(() => {
+    if (atVoiceInput && settled) voiceRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [atVoiceInput, settled]);
 
   // With a long list, or from a feature below, the form opens out of sight.
   useEffect(() => {
@@ -69,7 +83,7 @@ export default function AiModelsSection({ onDirtyChange = nothing }: Props) {
           AI models <BetaBadge />
         </h2>
         <p className="mt-0.5 text-sm text-tp-steel">
-          The language model behind each of SPHERE’s AI features: SPHERE’s own, or one of the providers you connect
+          The AI models behind SPHERE’s features: SPHERE’s own, or one from the providers you connect
         </p>
       </div>
 
@@ -184,6 +198,13 @@ export default function AiModelsSection({ onDirtyChange = nothing }: Props) {
             </li>
           </ul>
         </>
+      )}
+
+      {voiceInput && (
+        // Below the page's sticky header when it is scrolled to.
+        <div ref={voiceRef} className="scroll-mt-24">
+          <VoiceInputSection />
+        </div>
       )}
     </div>
   );

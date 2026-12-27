@@ -6,7 +6,11 @@ import { useFeatureModel } from '../../../ai-models/hooks/useAiModels';
 import { ORBIT_FEATURE } from '../../../ai-models/utils/ai-models';
 import HarveyChatInput from '../../../core/components/harvey-chat/harvey-chat-input';
 import HarveyChatMessage from '../../../core/components/harvey-chat/harvey-chat-message';
+import VoiceInputButton, { VoiceInputBar } from '../../../core/components/voice-input';
+import { useDictation } from '../../../core/hooks/useDictation';
+import { useVoiceSettings } from '../../../core/hooks/useVoiceSettings';
 import BetaBadge from '../../../beta/components/beta-badge';
+import { useBetaFeature } from '../../../beta/hooks/useBetaFeatures';
 import OrbitAvatar from '../../../orbit/components/orbit-avatar';
 import OrbitLogo from '../../../orbit/components/orbit-logo';
 import { ORBIT_MARKDOWN_CLASSES } from '../../../orbit/utils/markdown';
@@ -39,6 +43,8 @@ const PROBLEM_STARTERS = [
  */
 export default function EditorOrbitPanel() {
   const orbit = useEditorOrbit();
+  const voiceBeta = useBetaFeature('orbit-voice-input');
+  const voice = useVoiceSettings().enabled && voiceBeta;
   const { inUse: ownModel } = useFeatureModel(ORBIT_FEATURE);
   // What was asked last, to ask it again of another model.
   const lastRequestRef = useRef<{ text: string } | { suggestion: EditorSuggestionInput } | null>(null);
@@ -62,6 +68,18 @@ export default function EditorOrbitPanel() {
   useEffect(() => {
     threadEndRef.current?.scrollIntoView?.({ block: 'end' });
   }, [orbit.messages.length, orbit.sending]);
+
+  // What is dictated goes after what is typed, to review and send by hand.
+  const dictation = useDictation({
+    value: draft,
+    onChange: setDraft,
+    onDone: () => {
+      const textarea = composerRef.current?.querySelector('textarea');
+      textarea?.focus();
+      setTimeout(() => textarea?.setSelectionRange(textarea.value.length, textarea.value.length), 0);
+    },
+    enabled: voice,
+  });
 
   if (!orbit.enabled || !mounted) return null;
 
@@ -226,11 +244,15 @@ export default function EditorOrbitPanel() {
           onChange={setDraft}
           onSend={text => void send(text)}
           disabled={orbit.blockedReason !== null}
-          busy={orbit.sending}
+          // While dictating, the box shows what is heard: it is not edited or sent until the text is in.
+          busy={orbit.sending || dictation.active}
+          readOnly={dictation.active}
           showHint={false}
           below={<AiModelPicker feature={ORBIT_FEATURE} disabled={orbit.sending} className="mt-1" />}
           placeholder={orbit.sending ? 'ORBIT is answering. You can type your next message…' : 'Ask ORBIT to change or explain this pricing…'}
           disabledPlaceholder={orbit.availability === 'unavailable' ? 'ORBIT is not available right now' : 'ORBIT cannot read this pricing yet'}
+          trailing={voice ? <VoiceInputButton voice={dictation.voice} disabled={orbit.blockedReason !== null} /> : null}
+          footer={voice ? <VoiceInputBar voice={dictation.voice} badge={<BetaBadge />} /> : null}
         />
         <p className="-mt-1.5 px-3.5 pb-2.5 text-[10px] leading-snug text-tp-muted">
           ORBIT only proposes: nothing changes until you accept.{' '}
