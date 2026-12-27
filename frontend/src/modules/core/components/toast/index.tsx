@@ -49,6 +49,13 @@ const kindConfig: Record<string, { icon: string; bgClass: string; borderClass: s
     textClass: 'text-tp-primary',
     iconClass: 'text-tp-primary',
   },
+  CollectionImport: {
+    icon: 'mdi:file-upload-outline',
+    bgClass: 'bg-tp-severity-success-bg',
+    borderClass: 'border-tp-severity-success-border',
+    textClass: 'text-tp-severity-success',
+    iconClass: 'text-tp-severity-success',
+  },
 };
 
 const defaultConfig = {

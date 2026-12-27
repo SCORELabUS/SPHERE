@@ -31,6 +31,19 @@ const pricingCollectionSchema = new Schema(
       evolutionOfFeatures: { type: ParameterEvolutionSchema, required: false },
       evolutionOfConfigurationSpaceSize: { type: ParameterEvolutionSchema, required: false },
     },
+    // Present only while the pricings of an uploaded ZIP are being added
+    // (CollectionImportService), so listings can show the collection as processing.
+    importing: {
+      type: new Schema(
+        {
+          importId: { type: Schema.Types.ObjectId, ref: 'CollectionImport', required: true },
+          processed: { type: Number, default: 0 },
+          total: { type: Number, default: 0 },
+        },
+        { _id: false }
+      ),
+      required: false,
+    },
   },
   {
     toObject: {

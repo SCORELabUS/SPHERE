@@ -56,6 +56,8 @@ import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteR
 import PricingFavoriteService from '../services/PricingFavoriteService';
 import UserAiModelsRepository from '../repositories/mongoose/UserAiModelsRepository';
 import { createAiProviderService } from './aiProviders';
+import CollectionImportRepository from '../repositories/mongoose/CollectionImportRepository';
+import CollectionImportService from '../services/CollectionImportService';
 
 dotenv.config();
 
@@ -95,6 +97,8 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingFavoriteService: asClass(PricingFavoriteService).singleton(),
     userAiModelsRepository: asValue(new UserAiModelsRepository()),
     aiProviderService: asFunction(createAiProviderService).singleton(),
+    collectionImportRepository: asValue(new CollectionImportRepository()),
+    collectionImportService: asClass(CollectionImportService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),

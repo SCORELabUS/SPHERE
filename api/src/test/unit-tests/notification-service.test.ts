@@ -156,14 +156,14 @@ describe('Notification kinds', () => {
   const notificationOf = (kind: string) =>
     new NotificationMongoose({ _userId: '507f1f77bcf86cd799439011', kind, title: 'Title', message: 'Message' });
 
-  it('stores pull request notifications next to the earlier kinds, and nothing else', () => {
-    for (const kind of [...EARLIER_KINDS, 'PricingPullRequest']) {
+  it('stores pull request and collection upload notifications next to the earlier kinds, and nothing else', () => {
+    for (const kind of [...EARLIER_KINDS, 'PricingPullRequest', 'CollectionImport']) {
       expect(notificationOf(kind).validateSync()).toBeUndefined();
     }
     expect(notificationOf('PullRequest').validateSync()?.errors.kind).toBeDefined();
   });
 
-  it('turns pull request notifications on by default and leaves the earlier defaults alone', () => {
+  it('turns pull request and collection upload notifications on by default and leaves the earlier defaults alone', () => {
     const prefs = new UserMongoose({ username: 'someone' }).toJSON({ flattenMaps: true }).settings?.notificationPrefs;
 
     expect(JSON.parse(JSON.stringify(prefs))).toEqual({
@@ -172,6 +172,7 @@ describe('Notification kinds', () => {
       CollectionShared: { email: true, inbox: true },
       PricingUpdated: { email: true, inbox: true },
       PricingPullRequest: { email: true, inbox: true },
+      CollectionImport: { email: true, inbox: true },
     });
   });
 

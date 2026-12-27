@@ -43,6 +43,8 @@ export interface Check extends CheckDefinition {
   detail?: string;
   message?: string;
   items?: CheckItem[];
+  /** How far a long check has gone (e.g. the pricings SPHERE added so far). */
+  progress?: { done: number; total: number };
 }
 
 export const ENFORCEABILITY_CHECK: CheckDefinition = { id: 'enforceability', label: 'Enforceability', group: 'file' };
@@ -315,7 +317,8 @@ export interface BulkPricingError {
 /** SPHERE's checks of a collection ZIP, read from its answer. */
 export function collectionZipSphereResults(
   failure: UploadFailure | null,
-  pricingsWithErrors: BulkPricingError[] = []
+  pricingsWithErrors: BulkPricingError[] = [],
+  stopped?: string
 ): CheckResult[] {
   const results = sphereResults(
     COLLECTION_ZIP_SPHERE_CHECKS.map(check => check.id),
@@ -327,16 +330,23 @@ export function collectionZipSphereResults(
   );
   if (failure) return results;
   const pricings = results.find(result => result.id === 'pricings')!;
+  const items = pricingsWithErrors.map(pricing => ({
+    name: pricing.name,
+    // Older APIs sent the error object, which reaches the browser as `{}`.
+    message: typeof pricing.error === 'string' && pricing.error ? pricing.error : undefined,
+  }));
+  if (stopped) {
+    pricings.status = 'failed';
+    pricings.message = `The upload stopped: ${cleanSphereMessage(stopped)}`;
+    pricings.items = items;
+    return results;
+  }
   if (pricingsWithErrors.length === 0) {
     pricings.detail = 'Every pricing was added';
     return results;
   }
   pricings.status = 'warning';
   pricings.message = `${pricingsWithErrors.length} ${pricingsWithErrors.length === 1 ? 'pricing' : 'pricings'} of the ZIP could not be added.`;
-  pricings.items = pricingsWithErrors.map(pricing => ({
-    name: pricing.name,
-    // Older APIs sent the error object, which reaches the browser as `{}`.
-    message: typeof pricing.error === 'string' && pricing.error ? pricing.error : undefined,
-  }));
+  pricings.items = items;
   return results;
 }

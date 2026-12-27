@@ -18,6 +18,11 @@ export function notificationLink(notification: Pick<Notification, 'kind' | 'data
       const query = new URLSearchParams({ tab: 'pull-requests', pr: data.pullRequestId });
       return `/p/${encodeURIComponent(data.pricingId)}?${query.toString()}`;
     }
+    case 'CollectionImport': {
+      // The collection's page reports which files could not be added.
+      if (typeof data.organizationId !== 'string' || typeof data.collectionSlug !== 'string') return null;
+      return `/collections/${encodeURIComponent(data.organizationId)}/${encodeURIComponent(data.collectionSlug)}`;
+    }
     default:
       return null;
   }

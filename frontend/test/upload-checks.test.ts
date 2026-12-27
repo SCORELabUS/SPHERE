@@ -350,6 +350,119 @@ test('a ZIP with pricings that could not be added asks; keeping it ends passed, 
   }
 });
 
+/** An upload SPHERE goes on with in the background, settled by the test. */
+function backgroundUpload<T>() {
+  let settle: (value: T) => void = () => undefined;
+  const done = new Promise<T>(resolve => {
+    settle = resolve;
+  });
+  const cancelled: string[] = [];
+  return { done, settle: (value: T) => settle(value), cancel: () => cancelled.push('cancel'), cancelled };
+}
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('a ZIP added in the background shows its progress, may be left meanwhile, and reports its end', async () => {
+  const { box, run } = harness();
+  run.start({ title: 'Creating a collection', checks: COLLECTION_ZIP_CHECKS });
+  const upload = backgroundUpload<{ pricingsWithErrors?: { name: string; error: string }[] }>();
+  let report: (processed: number, total: number) => void = () => undefined;
+  const running = runCollectionZipUpload(run, {
+    file: { name: 'pricings.zip', size: 1000 },
+    upload: async () => ({ importing: true }),
+    follow: (_value, progress) => {
+      report = progress;
+      return { done: upload.done, cancel: upload.cancel };
+    },
+    background: { label: 'Keep browsing', note: 'SPHERE is adding the pricings.' },
+    discard: async () => {},
+    done: { label: 'Go to my collections' },
+  });
+  await tick();
+  // The collection exists; only its pricings are still on their way.
+  assert.equal(box.state?.phase, 'running');
+  assert.equal(checkStatus(box.state, 'collection'), 'passed');
+  assert.equal(checkStatus(box.state, 'pricings'), 'running');
+  assert.equal(box.state?.background?.label, 'Keep browsing');
+  report(31, 167);
+  assert.deepEqual(box.state?.checks.find(check => check.id === 'pricings')?.progress, { done: 31, total: 167 });
+
+  upload.settle({ pricingsWithErrors: [] });
+  const outcome = await running;
+  assert.equal(outcome.ok && outcome.kept, true);
+  assert.equal(box.state?.phase, 'passed');
+  assert.equal(box.state?.background, undefined);
+  assert.equal(checkStatus(box.state, 'pricings'), 'passed');
+  assert.equal(box.state?.checks.find(check => check.id === 'pricings')?.progress, undefined);
+});
+
+test('leaving a ZIP added in the background stops following it and never asks', async () => {
+  const { box, run } = harness();
+  run.start({ title: 'Creating a collection', checks: COLLECTION_ZIP_CHECKS });
+  const upload = backgroundUpload<{ pricingsWithErrors?: { name: string; error: string }[] }>();
+  const running = runCollectionZipUpload(run, {
+    file: { name: 'pricings.zip', size: 1000 },
+    upload: async () => ({}),
+    follow: () => ({ done: upload.done, cancel: upload.cancel }),
+    background: { label: 'Keep browsing', note: 'SPHERE is adding the pricings.' },
+    discard: async () => {},
+    done: { label: 'Go to my collections' },
+  });
+  await tick();
+  run.detach();
+  const outcome = await running;
+  assert.deepEqual(outcome, { ok: true, value: {}, kept: true, inBackground: true });
+  assert.deepEqual(upload.cancelled, ['cancel']);
+  // The upload ends later: the checklist the user left is not asked anything.
+  upload.settle({ pricingsWithErrors: [{ name: 'a/b.yml', error: 'bad' }] });
+  await tick();
+  assert.equal(box.state?.phase, 'running');
+  assert.equal(box.state?.question, undefined);
+});
+
+test('a ZIP whose background upload stopped fails the pricings with why, listing the files left out', async () => {
+  const { box, run } = harness();
+  run.start({ title: 'Creating a collection', checks: COLLECTION_ZIP_CHECKS });
+  const outcome = await runCollectionZipUpload(run, {
+    file: { name: 'pricings.zip', size: 1000 },
+    upload: async () => ({}),
+    follow: () => ({
+      done: Promise.resolve({
+        stopped: 'You can no longer edit this collection.',
+        pricingsWithErrors: [{ name: 'b/2.yml', error: 'Not added: the upload stopped before this file.' }],
+      }),
+      cancel: () => undefined,
+    }),
+    discard: async () => {
+      throw new Error('never asked');
+    },
+    done: { label: 'Go to my collections' },
+  });
+  assert.equal(outcome.ok, true);
+  assert.equal(box.state?.phase, 'failed');
+  const pricings = box.state?.checks.find(check => check.id === 'pricings');
+  assert.equal(pricings?.status, 'failed');
+  assert.equal(pricings?.message, 'The upload stopped: You can no longer edit this collection.');
+  assert.deepEqual(pricings?.items?.map(item => item.name), ['b/2.yml']);
+  assert.equal(box.state?.done?.label, 'Go to my collections');
+});
+
+test('an answer with nothing to follow (an API that waited) is reported as before', async () => {
+  const { box, run } = harness();
+  run.start({ title: 'Creating a collection', checks: COLLECTION_ZIP_CHECKS });
+  const outcome = await runCollectionZipUpload(run, {
+    file: { name: 'pricings.zip', size: 1000 },
+    upload: async () => ({ pricingsWithErrors: [] }),
+    follow: () => null,
+    background: { label: 'Keep browsing', note: '' },
+    discard: async () => {},
+    done: { label: 'Go to my collections' },
+  });
+  assert.equal(outcome.ok && !('inBackground' in outcome && outcome.inBackground), true);
+  assert.equal(box.state?.phase, 'passed');
+  assert.ok(!box.history.some(state => state.background));
+});
+
 test('a ZIP that is too big is never sent', async () => {
   const { box, run } = harness();
   run.start({ title: 'Creating a collection', checks: COLLECTION_ZIP_CHECKS });

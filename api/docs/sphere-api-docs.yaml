@@ -1484,6 +1484,7 @@ paths:
                 CollectionShared: { email: false, inbox: true }
                 PricingUpdated: { email: false, inbox: false }
                 PricingPullRequest: { email: true, inbox: true }
+                CollectionImport: { email: true, inbox: true }
       responses:
         '200':
           description: Notification preferences updated successfully
@@ -5911,6 +5912,92 @@ paths:
         '404':
           description: Pricing not found, or not visible to the caller
 
+  /collection-imports:
+    get:
+      summary: List the authenticated user's collection uploads
+      description: |
+        The collection uploads (ZIPs whose pricings are added in the background, see
+        `POST /collections/{organizationId}/bulk`) the caller started, the newest first, at
+        most 20. Only their own: nobody else's are listed. An API key only lists the uploads of
+        organizations it reaches. Finished uploads are kept for
+        `COLLECTION_IMPORT_RETENTION_DAYS` (30) days.
+
+        **Authentication**: Required
+      tags:
+        - Collections
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: active
+          in: query
+          required: false
+          description: '`true` lists only the uploads still waiting or being processed.'
+          schema:
+            type: boolean
+            default: false
+        - name: collectionId
+          in: query
+          required: false
+          description: Only the uploads of this collection.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The caller's collection uploads
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imports]
+                properties:
+                  imports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CollectionImport'
+        '401':
+          description: Missing or invalid token
+
+  /collection-imports/{importId}:
+    get:
+      summary: Get one of the authenticated user's collection uploads
+      description: |
+        Where a collection upload stands: its status, how many of its pricing files have been
+        handled, and the files that could not be added, with why. Anyone else's upload answers
+        `404`, like a missing one.
+
+        **Authentication**: Required
+      tags:
+        - Collections
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: importId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The upload
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectionImport'
+        '401':
+          description: Missing or invalid token
+        '404':
+          description: No upload of the caller has this id
+
   /pricing-favorites:
     get:
       summary: List the authenticated user's favorite pricings
@@ -6914,15 +7001,40 @@ paths:
 
   /collections/{organizationId}/bulk:
     post:
-      summary: Creates a collection from a list of pricings.
+      summary: Creates a collection from a ZIP of pricings.
       description: |
-        Creates a new collection for a given user from a list of existing pricings.
+        Creates a collection in the organization from a ZIP of YAML pricings (and, in beta,
+        Markdown consumption terms).
+
+        The request checks the permission, the limits and the ZIP, extracts it and creates the
+        collection; its pricings are then read, analysed and added in the background, one file
+        after another, in a thread of the API (a collection upload, `GET /collection-imports/{importId}`).
+        Errors of the request itself (permission, name, ZIP, limits) answer at once.
+
+        - With `Prefer: respond-async` the answer is `202` as soon as the collection exists, with
+          the upload (`import`) and the collection, `Location` pointing to the upload and
+          `Preference-Applied: respond-async`. The collection carries `importing` (its progress)
+          until every file is handled, and the uploader gets a `CollectionImport` notification at
+          the end (inbox and email, as their preferences say).
+        - Without it, the request waits until the pricings are added and answers `201` with
+          `pricingsWithErrors`, as it always did.
+
+        A file that cannot be added (invalid, its analysis fails or takes longer than
+        `COLLECTION_IMPORT_FILE_TIMEOUT_SECONDS` (120), or another file of the ZIP has the same
+        name and version) is reported in `pricingsWithErrors` and the others are still added. If
+        the API restarts meanwhile, the upload goes on with the files it had not handled yet.
 
         **Authentication**: User API Key
 
-        **Permission**: 
-        - USER: can create collections for their own account.
-        - ADMIN: can create collections for any user.
+        **Permission**: CREATE on collections of the organization (OWNER and ADMIN have it; a
+        MEMBER needs it granted, and is then granted GET, PUT, DELETE and CREATE on the new
+        collection). The uploader must still be able to edit (PUT) the collection while its
+        pricings are added, or the upload stops.
+
+        **Limits**: at most `COLLECTION_IMPORT_MAX_ACTIVE_PER_USER` (2) unfinished uploads per
+        user and `COLLECTION_IMPORT_MAX_QUEUED` (20) in the whole server (`429`), at most
+        `COLLECTION_IMPORT_MAX_FILES` (500) pricing files and `COLLECTION_IMPORT_MAX_EXTRACTED_MB`
+        (50) MB of them once extracted (`422`), and a ZIP of up to 2 MB.
 
       tags:
         - Collections
@@ -6930,11 +7042,18 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Username'
+        - name: Prefer
+          in: header
+          required: false
+          description: '`respond-async` answers `202` at once instead of waiting for the pricings (RFC 7240).'
+          schema:
+            type: string
+            example: respond-async
       requestBody:
         $ref: '#/components/requestBodies/CollectionBulkCreate'
       responses:
         '201':
-          description: Collection Created
+          description: Collection created and its pricings added (the request did not ask to respond asynchronously).
           content:
             application/json:
               schema:
@@ -6944,26 +7063,48 @@ paths:
                     $ref: '#/components/schemas/PricingCollection'
                   pricingsWithErrors:
                     type: array
-                    description: The YAML files of the ZIP that could not be added, with why.
+                    description: The files of the ZIP that could not be added, with why.
                     items:
-                      type: object
-                      properties:
-                        name:
-                          type: string
-                          description: The file, as `<folder>/<file>` inside the ZIP.
-                        error:
-                          type: string
-                          description: Why it could not be added (the parser's or SPHERE's message).
+                      $ref: '#/components/schemas/CollectionImportError'
+        '202':
+          description: Collection created; its pricings are being added in the background.
+          headers:
+            Location:
+              description: The upload, `/api/v1/collection-imports/{importId}`.
+              schema:
+                type: string
+            Preference-Applied:
+              schema:
+                type: string
+                enum: [respond-async]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [import, collection]
+                properties:
+                  import:
+                    $ref: '#/components/schemas/CollectionImport'
+                  collection:
+                    $ref: '#/components/schemas/PricingCollection'
+        '401':
+          description: Missing or invalid token
         '403':
           description: Insufficient permissions
         '404':
-          description: User not found
+          description: Organization not found
         '409':
           description: The organization already has a collection with this name.
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          description: The user, or the server, has too many unfinished collection uploads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
-          description: Unexpected error
+          description: Unexpected error (when waiting, also an upload that stopped, with why)
           content:
             application/json:
               schema:
@@ -11988,7 +12129,87 @@ components:
               $ref: '#/components/schemas/ParameterEvolution'
             evolutionOfConfigurationSpaceSize:
               $ref: '#/components/schemas/ParameterEvolution'
+        importing:
+          type: object
+          description: Only while the pricings of an uploaded ZIP are being added (`CollectionImport`).
+          properties:
+            importId:
+              type: string
+            processed:
+              type: integer
+            total:
+              type: integer
     
+    CollectionImportError:
+      type: object
+      required: [name, error]
+      properties:
+        name:
+          type: string
+          description: The file, as `<folder>/<file>` inside the ZIP.
+          example: invalid/invalid.yml
+        error:
+          type: string
+          description: Why it could not be added (the parser's or SPHERE's message).
+
+    CollectionImport:
+      type: object
+      description: |
+        A collection uploaded as a ZIP whose pricings are added in the background. `pending`
+        waits its turn (uploads are processed one at a time in the server by default,
+        `COLLECTION_IMPORT_CONCURRENCY`), `processing` adds them one file after another, `done`
+        handled every file (some may be in `pricingsWithErrors`), and `failed` stopped before
+        the end (the collection was deleted, the uploader can no longer edit it, or the API was
+        restarted more than `COLLECTION_IMPORT_MAX_ATTEMPTS` (3) times during it), with `error`.
+      required: [id, status, organizationId, collection, total, processed, added, pricingsWithErrors, error, createdAt, startedAt, finishedAt]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [pending, processing, done, failed]
+        organizationId:
+          type: string
+        collection:
+          type: object
+          nullable: true
+          description: The collection, with its current name and slug; null once deleted.
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            slug:
+              type: string
+        total:
+          type: integer
+          description: Pricing files in the ZIP.
+        processed:
+          type: integer
+          description: Pricing files handled so far (added or not).
+        added:
+          type: integer
+          description: Pricing files added to the collection.
+        pricingsWithErrors:
+          type: array
+          items:
+            $ref: '#/components/schemas/CollectionImportError'
+        error:
+          type: string
+          nullable: true
+          description: Why the upload stopped, when it failed.
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+
     PricingCollectionWithPricings:
       type: object
       properties:
@@ -12408,7 +12629,7 @@ components:
           example: "68050bd09890322c57842f80"
         kind:
           type: string
-          enum: [OrganizationInvitation, System, CollectionShared, PricingUpdated, PricingPullRequest]
+          enum: [OrganizationInvitation, System, CollectionShared, PricingUpdated, PricingPullRequest, CollectionImport]
           description: The type of notification
           example: "OrganizationInvitation"
         title:

@@ -18,6 +18,11 @@ const NOTIFICATION_KINDS = [
     label: 'Pull Requests',
     description: 'When someone proposes changes to a pricing you maintain, or merges or closes your pull request',
   },
+  {
+    key: 'CollectionImport',
+    label: 'Collection Uploads',
+    description: 'When SPHERE finishes adding the pricings of a collection you uploaded as a ZIP',
+  },
 ] as const;
 
 const CHANNELS = [

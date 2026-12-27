@@ -12,6 +12,8 @@ import { ToastProvider } from './modules/core/contexts/toastContext';
 import { useToast } from './modules/core/contexts/useToast';
 import AssistantLauncher from './modules/core/components/assistant-launcher';
 import { FavoritesProvider } from './modules/pricing/contexts/favoritesProvider';
+import { CollectionImportsProvider } from './modules/collection-import/contexts/collectionImportsProvider';
+import CollectionImportIndicator from './modules/collection-import/components/collection-import-indicator';
 import { AiModelsProvider } from './modules/ai-models/contexts/aiModelsProvider';
 
 function OrganizationProvider({ children }: { children: React.ReactNode }) {
@@ -49,14 +51,17 @@ export default function App() {
         <OrganizationProvider>
           <NotificationsProvider>
             <FavoritesProvider>
-              <AiModelsProvider>
-                <ToastProvider>
-                  <NotificationsSSEProvider>
-                    <Router />
-                    <AssistantLauncher />
-                  </NotificationsSSEProvider>
-                </ToastProvider>
-              </AiModelsProvider>
+              <CollectionImportsProvider>
+                <AiModelsProvider>
+                  <ToastProvider>
+                    <NotificationsSSEProvider>
+                      <Router />
+                      <AssistantLauncher />
+                      <CollectionImportIndicator />
+                    </NotificationsSSEProvider>
+                  </ToastProvider>
+                </AiModelsProvider>
+              </CollectionImportsProvider>
             </FavoritesProvider>
           </NotificationsProvider>
         </OrganizationProvider>

@@ -15,7 +15,9 @@ export interface RetrievedCollection {
         avatar: string
     },
     pricings: any,
-    analytics: PricingCollectionAnalytics
+    analytics: PricingCollectionAnalytics,
+    /** Only while the pricings of an uploaded ZIP are being added. */
+    importing?: { importId: string, processed: number, total: number }
 }
 
 interface Organization {
