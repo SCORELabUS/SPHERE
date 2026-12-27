@@ -26,6 +26,7 @@ import {
 import { canManage, OrbitActor, resolveOrgRole, slugForOrganization } from './orbitAccess';
 import { findPermissionRecord } from './OrbitPlanService';
 import { requesterOf } from './orbitPricingTools';
+import { applyAiModel } from './orbitAiModels';
 
 export type OrbitProgressEvent =
   | { type: 'started'; planId: string; total: number }
@@ -553,6 +554,8 @@ class PlanRun {
         if (Object.keys(socialLinks).length) await this.userSettingsService.updateSocialLinks(this.actor.id, socialLinks);
         return { changed: operation.changes.map(change => change.label) };
       }
+
+      case 'set_ai_model': return applyAiModel(this.actor, operation);
 
       // Deletions: the pricing services check the DELETE permission themselves.
       case 'delete_pricing_versions': {

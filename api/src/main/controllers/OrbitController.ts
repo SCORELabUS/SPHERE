@@ -5,9 +5,27 @@ import OrbitMcpService from '../services/orbit/OrbitMcpService';
 import OrbitEditorService from '../services/orbit/OrbitEditorService';
 import { OrbitActor } from '../services/orbit/orbitAccess';
 import { handleError } from '../utils/users/helpers';
+import { AiModelError } from '../services/ai-providers/openai-compatible';
 
 function actorOf(req: any): OrbitActor {
   return { id: req.user.id, username: req.user.username, role: req.user.role, betaFeatures: hasBetaFeatures(req.user) };
+}
+
+/**
+ * How an error is answered. A failure of the user's own AI model carries a code, so the
+ * chat offers to change the model there and then.
+ */
+function errorAnswer(err: any): { status: number; body: { error: string; code?: string; reason?: string } } {
+  if (err instanceof AiModelError) {
+    return { status: 424, body: { error: err.message, code: 'AI_MODEL_FAILED', reason: err.reason } };
+  }
+  const { status, message } = handleError(err);
+  return { status, body: { error: message } };
+}
+
+function sendError(res: any, err: unknown) {
+  const { status, body } = errorAnswer(err);
+  res.status(status).send(body);
 }
 
 // The chat gives a stream up as lost after 45 seconds of silence.
@@ -61,12 +79,13 @@ function openEventStream(req: any, res: any) {
       stopHeartbeat();
       if (!res.writableEnded) res.end();
     },
-    fail: (status: number, message: string) => {
+    fail: (err: unknown) => {
       stopHeartbeat();
       if (!started) {
-        res.status(status).send({ error: message });
+        sendError(res, err);
       } else if (!res.writableEnded) {
-        send({ type: 'error', error: message, status } as any);
+        const { status, body } = errorAnswer(err);
+        send({ type: 'error', ...body, status } as any);
         res.end();
       }
     },
@@ -93,15 +112,18 @@ class OrbitController {
   }
 
   async status(req: any, res: any) {
-    res.json(this.orbitService.status());
+    try {
+      res.json(await this.orbitService.status(actorOf(req)));
+    } catch (err: any) {
+      sendError(res, err);
+    }
   }
 
   async listConversations(req: any, res: any) {
     try {
       res.json(await this.orbitService.listConversations(actorOf(req)));
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -109,8 +131,7 @@ class OrbitController {
     try {
       res.status(201).json(await this.orbitService.createConversation(actorOf(req)));
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -118,8 +139,7 @@ class OrbitController {
     try {
       res.json(await this.orbitService.getConversation(actorOf(req), req.params.conversationId));
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -128,8 +148,7 @@ class OrbitController {
       await this.orbitService.deleteConversation(actorOf(req), req.params.conversationId);
       res.status(204).send();
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -146,8 +165,7 @@ class OrbitController {
         const result = await this.orbitService.sendMessage(actorOf(req), req.params.conversationId, input);
         res.status(201).json(result);
       } catch (err: any) {
-        const { status, message } = handleError(err);
-        res.status(status).send({ error: message });
+        sendError(res, err);
       }
       return;
     }
@@ -158,8 +176,7 @@ class OrbitController {
       stream.send({ type: 'done', ...result });
       stream.end();
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      stream.fail(status, message);
+      stream.fail(err);
     }
   }
 
@@ -184,8 +201,7 @@ class OrbitController {
         })
       );
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -212,8 +228,7 @@ class OrbitController {
         })
       );
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -221,8 +236,7 @@ class OrbitController {
     try {
       res.json(await this.orbitService.getPlan(actorOf(req), req.params.planId));
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 
@@ -237,8 +251,7 @@ class OrbitController {
       await this.orbitService.confirmPlan(actorOf(req), req.params.planId, stream.send, req.body?.confirmation);
       stream.end();
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      stream.fail(status, message);
+      stream.fail(err);
     }
   }
 
@@ -246,8 +259,7 @@ class OrbitController {
     try {
       res.json(await this.orbitService.cancelPlan(actorOf(req), req.params.planId));
     } catch (err: any) {
-      const { status, message } = handleError(err);
-      res.status(status).send({ error: message });
+      sendError(res, err);
     }
   }
 

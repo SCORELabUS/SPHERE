@@ -1,6 +1,8 @@
 import { useBetaFeature } from '../../beta/hooks/useBetaFeatures';
 import { forwardRef, useCallback, useImperativeHandle, useRef, useState, type ChangeEvent } from 'react';
 import { MdAttachFile, MdClose, MdInsertDriveFile } from 'react-icons/md';
+import AiModelPicker from '../../ai-models/components/ai-model-picker';
+import { ORBIT_FEATURE } from '../../ai-models/utils/ai-models';
 import HarveyChatInput from '../../core/components/harvey-chat/harvey-chat-input';
 import type { OrbitChat, OrbitPendingAttachment } from '../hooks/useOrbitChat';
 
@@ -94,6 +96,7 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
         disabled={disabled}
         busy={chat.isSending}
         showHint={false}
+        below={<AiModelPicker feature={ORBIT_FEATURE} disabled={chat.isSending} className="mt-1" />}
         allowEmpty={attachment !== null}
         placeholder={
           attachment

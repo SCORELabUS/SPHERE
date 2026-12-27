@@ -1,6 +1,6 @@
 import PermanentLinkService from '../services/PermanentLinkService';
 // deno-lint-ignore-file no-explicit-any
-import { createContainer, asValue, asClass, AwilixContainer } from "awilix";
+import { createContainer, asValue, asClass, asFunction, AwilixContainer } from "awilix";
 import dotenv from "dotenv";
 import process from "node:process";
 
@@ -54,6 +54,8 @@ import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumen
 import PricingDatasheetService from '../services/PricingDatasheetService';
 import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
 import PricingFavoriteService from '../services/PricingFavoriteService';
+import UserAiModelsRepository from '../repositories/mongoose/UserAiModelsRepository';
+import { createAiProviderService } from './aiProviders';
 
 dotenv.config();
 
@@ -91,6 +93,8 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
     pricingFavoriteRepository: asValue(new PricingFavoriteRepository()),
     pricingFavoriteService: asClass(PricingFavoriteService).singleton(),
+    userAiModelsRepository: asValue(new UserAiModelsRepository()),
+    aiProviderService: asFunction(createAiProviderService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),

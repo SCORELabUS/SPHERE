@@ -16,6 +16,8 @@ interface Props {
   leading?: ReactNode;
   /** Rendered above the text box, such as the chip of an attached file. */
   header?: ReactNode;
+  /** Rendered under the text box, such as the model that answers. */
+  below?: ReactNode;
   /** Shows the Enter / Shift+Enter hint under the box. */
   showHint?: boolean;
 }
@@ -36,6 +38,7 @@ export default function HarveyChatInput({
   allowEmpty = false,
   leading,
   header,
+  below,
   showHint = true,
 }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -135,6 +138,8 @@ export default function HarveyChatInput({
           </svg>
         </motion.button>
       </div>
+
+      {below}
 
       {showHint && (
         <p className="mt-1.5 text-center text-[10px] text-tp-muted">

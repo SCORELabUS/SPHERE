@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { retrievePricingFromText } from 'pricing4ts/server';
 import container from '../../config/container';
-import OrbitLlmClient, { LlmChatResponse, LlmMessage } from './OrbitLlmClient';
+import type OrbitLlmClient from './OrbitLlmClient';
+import type { LlmChatResponse, LlmMessage } from './OrbitLlmClient';
 import type OrbitService from './OrbitService';
 import { OrbitActor } from './orbitAccess';
 import { buildPricingYaml, DESIGN_SHAPE } from './orbitPricingDesign';
@@ -127,10 +128,6 @@ const STRATEGY_WORDS: Record<PricingStrategy, string> = {
 };
 
 class OrbitEditorService {
-  private get llm(): OrbitLlmClient {
-    return container.resolve('orbitLlmClient');
-  }
-
   private get orbitService(): OrbitService {
     return container.resolve('orbitService');
   }
@@ -235,14 +232,15 @@ class OrbitEditorService {
     read: (response: LlmChatResponse) => Outcome,
     options: CallOptions
   ): Promise<Outcome> {
-    if (!this.llm.isConfigured()) {
+    const { llm, own } = await this.orbitService.modelFor(actor);
+    if (!llm.isConfigured()) {
       throw new Error('ORBIT UNAVAILABLE: ORBIT is not configured on this server');
     }
-    const refundMessage = this.orbitService.consumeMessage(actor);
+    const refundMessage = this.orbitService.consumeMessage(actor, own);
 
     let first: LlmChatResponse;
     try {
-      first = await this.ask(actor, messages, options);
+      first = await this.ask(llm, actor, messages, options);
     } catch (err) {
       // Nothing came of the message, so it does not count.
       refundMessage();
@@ -254,6 +252,7 @@ class OrbitEditorService {
     if (firstProblem) {
       try {
         const second = await this.ask(
+          llm,
           actor,
           [
             ...messages,
@@ -266,16 +265,16 @@ class OrbitEditorService {
           options
         );
         const retried = read(second);
-        outcome = retried.retry ? { ...retried, notice: couldNotApply(retried.retry) } : retried;
+        outcome = retried.retry ? { ...retried, notice: couldNotApply(retried.retry, own) } : retried;
       } catch {
-        outcome = { ...outcome, notice: couldNotApply(firstProblem) };
+        outcome = { ...outcome, notice: couldNotApply(firstProblem, own) };
       }
     }
     return outcome;
   }
 
-  private ask(actor: OrbitActor, messages: LlmMessage[], options: CallOptions): Promise<LlmChatResponse> {
-    return this.llm.chat({
+  private ask(llm: OrbitLlmClient, actor: OrbitActor, messages: LlmMessage[], options: CallOptions): Promise<LlmChatResponse> {
+    return llm.chat({
       messages,
       json: true,
       reasoningEffort: options.reasoningEffort,
@@ -400,8 +399,9 @@ function interpretDesign(response: LlmChatResponse, current: string): Outcome {
   return { reply, proposal: { yaml: next, changes: count }, notice: null, retry: null };
 }
 
-function couldNotApply(reason: string): string {
-  return `ORBIT could not turn its answer into a valid change, so nothing is proposed (${reason.replace(/^it /, '').replace(/\.$/, '')}).`;
+function couldNotApply(reason: string, ownModel: boolean): string {
+  const notice = `ORBIT could not turn its answer into a valid change, so nothing is proposed (${reason.replace(/^it /, '').replace(/\.$/, '')}).`;
+  return ownModel ? `${notice} The model you chose may not follow the JSON format ORBIT needs: try again or change the model.` : notice;
 }
 
 /** The first JSON object in the model's text; some models wrap it in a code fence. */

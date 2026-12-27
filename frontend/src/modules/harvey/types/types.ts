@@ -9,6 +9,8 @@ export interface ChatMessage {
     plan?: Record<string, unknown>;
     result?: Record<string, unknown>;
   };
+  /** Set on the error of a question one of the user's own models did not answer, to ask it again. */
+  unanswered?: { question: string; messageId: string; feature: string };
 }
 
 export type Kinds = 'url' | 'yaml';

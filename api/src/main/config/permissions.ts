@@ -194,6 +194,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  // Other services' calls to users' own AI models: public because AiProviderService checks
+  // the session token itself. The settings live under /users/me/settings/** above.
+  {
+    path: '/ai-gateway/*/*/session',
+    methods: ['GET'],
+    isPublic: true,
+  },
+  {
+    path: '/ai-gateway/*/*/chat/completions',
+    methods: ['POST'],
+    isPublic: true,
+  },
+
   // The user's own favorite pricings. PricingFavoriteService applies the pricing's
   // visibility rule; this only requires login.
   {

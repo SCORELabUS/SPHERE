@@ -1,5 +1,6 @@
 import { EnvHttpProxyAgent, fetch as fetchThroughProxy } from 'undici';
 import { OrbitToolCall } from '../../types/models/Orbit';
+import { newLearnedLimits, type LearnedLimits } from '../ai-providers/openai-compatible';
 
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -20,6 +21,8 @@ export interface LlmTool {
 export interface LlmChatRequest {
   messages: LlmMessage[];
   tools?: LlmTool[];
+  /** `none` shows the tools but keeps the model from calling them; `auto` by default. */
+  toolChoice?: 'auto' | 'none';
   /** Ask for a single JSON object back instead of free text. */
   json?: boolean;
   /** Told how long the client waits when the provider asks it to slow down. */
@@ -68,6 +71,17 @@ function usageOf(payload: any): LlmUsage | null {
     cachedTokens: Number(usage.prompt_tokens_details?.cached_tokens) || 0,
     completionTokens: Number(usage.completion_tokens) || 0,
     reasoningTokens: Number(usage.completion_tokens_details?.reasoning_tokens) || 0,
+  };
+}
+
+function answerOf(payload: any): LlmChatResponse {
+  const choice = payload?.choices?.[0] ?? {};
+  const message = choice.message ?? {};
+  return {
+    content: typeof message.content === 'string' ? message.content : null,
+    toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+    finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
+    usage: usageOf(payload),
   };
 }
 
@@ -124,10 +138,9 @@ function isStreamingRefusal(err: any): boolean {
  * chat completions API. Kept behind this class so tests can swap it out.
  */
 class OrbitLlmClient {
-  private streamingRefused = false;
-  private refusedFields = new Set<OptionalField>();
+  protected learned: LearnedLimits = newLearnedLimits();
 
-  private get apiKey(): string {
+  protected get apiKey(): string {
     return (
       process.env.ORBIT_OPENAI_API_KEY ||
       process.env.HARVEY_API_KEY ||
@@ -136,11 +149,11 @@ class OrbitLlmClient {
     );
   }
 
-  private get model(): string {
+  protected get model(): string {
     return process.env.ORBIT_OPENAI_MODEL || DEFAULT_MODEL;
   }
 
-  private get baseUrl(): string {
+  protected get baseUrl(): string {
     return (process.env.ORBIT_OPENAI_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
   }
 
@@ -163,18 +176,31 @@ class OrbitLlmClient {
     }
     const { response, done } = sent;
     try {
-      const payload: any = await response.json().catch(() => ({}));
-      const choice = payload?.choices?.[0] ?? {};
-      const message = choice.message ?? {};
-      return {
-        content: typeof message.content === 'string' ? message.content : null,
-        toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
-        finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
-        usage: usageOf(payload),
-      };
+      return answerOf(await this.readWhole(response));
     } finally {
       done();
     }
+  }
+
+  /** The body of an answer that comes whole. */
+  protected async readWhole(response: Response): Promise<any> {
+    return response.json().catch(() => ({}));
+  }
+
+  /** The error for a stream that said nothing at all, or null when that is just an empty answer. */
+  protected emptyStream(): Error | null {
+    return null;
+  }
+
+  /**
+   * Remembers what a refusal says the provider does not take, so it is left out from
+   * then on; false when there is nothing to change and the refusal stands.
+   */
+  protected learnFrom(err: unknown, _request: LlmChatRequest): boolean {
+    const field = refusedField(err);
+    if (!field || this.learned.refusedFields.has(field)) return false;
+    this.learned.refusedFields.add(field);
+    return true;
   }
 
   /**
@@ -186,9 +212,7 @@ class OrbitLlmClient {
       try {
         return await this.send(request, stream);
       } catch (err) {
-        const field = refusedField(err);
-        if (!field || this.refusedFields.has(field)) throw err;
-        this.refusedFields.add(field);
+        if (!this.learnFrom(err, request)) throw err;
       }
     }
   }
@@ -199,13 +223,13 @@ class OrbitLlmClient {
    * arrive in fragments too and are put back together here.
    */
   async chatStream(request: LlmChatRequest, onDelta: (text: string) => void): Promise<LlmChatResponse> {
-    if (!this.streamingRefused) {
+    if (!this.learned.streamingRefused) {
       try {
         return await this.readStream(await this.sendTrimmingFields(request, true), onDelta);
       } catch (err) {
         if (!isStreamingRefusal(err)) throw err;
         // Asked once; from then on every answer is requested whole.
-        this.streamingRefused = true;
+        this.learned.streamingRefused = true;
       }
     }
     const response = await this.chat(request);
@@ -218,9 +242,16 @@ class OrbitLlmClient {
     onDelta: (text: string) => void
   ): Promise<LlmChatResponse> {
     let content = '';
+    let chunks = 0;
     const toolCalls: OrbitToolCall[] = [];
 
     try {
+      // Some servers answer whole even when asked to stream.
+      if (response.headers.get('content-type')?.includes('application/json')) {
+        const answer = answerOf(await this.readWhole(response));
+        if (answer.content) onDelta(answer.content);
+        return answer;
+      }
       const reader = response.body?.getReader();
       if (!reader) throw new Error('ORBIT UNAVAILABLE: The language model sent an empty stream');
       const decoder = new TextDecoder();
@@ -246,9 +277,8 @@ class OrbitLlmClient {
           } catch {
             continue;
           }
-          if (chunk?.error) {
-            throw new Error(`ORBIT UNAVAILABLE: The language model returned an error (${chunk.error.message ?? 'stream error'})`);
-          }
+          if (chunk?.error) throw this.streamedError(chunk);
+          chunks++;
           const delta = chunk?.choices?.[0]?.delta ?? {};
           if (typeof delta.content === 'string' && delta.content) {
             content += delta.content;
@@ -260,19 +290,84 @@ class OrbitLlmClient {
             if (fragment.id) call.id = fragment.id;
             if (fragment.function?.name) call.function.name += fragment.function.name;
             if (fragment.function?.arguments) call.function.arguments += fragment.function.arguments;
+            // Gemini signs its calls here and wants the signature back with them.
+            if (fragment.extra_content) call.extra_content = fragment.extra_content;
           }
         }
       }
-    } catch (err: any) {
-      const message = String(err?.message ?? err);
-      if (message.startsWith('ORBIT UNAVAILABLE')) throw err;
-      const reason = err?.name === 'AbortError' ? 'the request timed out' : message;
-      throw new Error(`ORBIT UNAVAILABLE: The answer of the language model was cut off (${reason})`);
+      const nothing = chunks === 0 ? this.emptyStream() : null;
+      if (nothing) throw nothing;
+    } catch (err) {
+      throw this.cutOff(err);
     } finally {
       done();
     }
 
     return { content: content || null, toolCalls: toolCalls.filter(call => call && call.function.name) };
+  }
+
+  /** The error for a failure the provider reports in the middle of a streamed answer. */
+  protected streamedError(chunk: any): Error {
+    return new Error(`ORBIT UNAVAILABLE: The language model returned an error (${chunk.error.message ?? 'stream error'})`);
+  }
+
+  /** The error for an answer that stopped arriving. */
+  protected cutOff(err: any): Error {
+    const message = String(err?.message ?? err);
+    if (message.startsWith('ORBIT UNAVAILABLE')) return err;
+    const reason = err?.name === 'AbortError' ? 'the request timed out' : message;
+    return new Error(`ORBIT UNAVAILABLE: The answer of the language model was cut off (${reason})`);
+  }
+
+  /** The error for a request that got no answer. */
+  protected unreachable(err: any): Error {
+    const reason = err?.name === 'AbortError' ? 'the request timed out' : String(err?.message ?? err);
+    return new Error(`ORBIT UNAVAILABLE: Could not reach the language model (${reason})`);
+  }
+
+  /** The error for a request the provider turned down; `wait` is how long it asks to wait. */
+  protected refusal(status: number, payload: any, detail: string, wait: number | null, _request: LlmChatRequest): Error {
+    if (status === 429) {
+      const when = wait !== null ? ` Try again in about ${Math.ceil(wait)} seconds.` : ' Try again in a moment.';
+      return new Error(`ORBIT UNAVAILABLE: The AI provider is receiving too many requests right now.${when}`);
+    }
+    return Object.assign(new Error(`ORBIT UNAVAILABLE: The language model returned an error (${detail})`), {
+      providerStatus: status,
+      providerDetail: detail,
+      providerParam: payload?.error?.param ?? null,
+      failedGeneration: typeof payload?.error?.failed_generation === 'string' ? payload.error.failed_generation : null,
+    });
+  }
+
+  /** Whether waiting as long as a 429 asks is worth it. */
+  protected waitHelps(_payload: any): boolean {
+    return true;
+  }
+
+  protected get timeoutMs(): number {
+    return REQUEST_TIMEOUT_MS;
+  }
+
+  /** The last change to the request, for providers that want it a little different. */
+  protected adapt(body: Record<string, any>): Record<string, any> {
+    return body;
+  }
+
+  /** Makes the HTTP request. */
+  protected async post(url: string, body: string, signal: AbortSignal): Promise<Response> {
+    const init = {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body,
+      signal,
+    };
+    const agent = proxyAgent();
+    return agent
+      ? ((await fetchThroughProxy(url, { ...init, dispatcher: agent })) as unknown as Response)
+      : fetch(url, init);
   }
 
   private async send(request: LlmChatRequest, stream: boolean, attempt = 0): Promise<{ response: Response; done: () => void }> {
@@ -288,9 +383,9 @@ class OrbitLlmClient {
     if (stream) body.stream = true;
     if (request.tools?.length) {
       body.tools = request.tools;
-      body.tool_choice = 'auto';
+      body.tool_choice = request.toolChoice ?? 'auto';
     }
-    if (request.json) {
+    if (request.json && !this.learned.refusedFields.has('response_format')) {
       body.response_format = { type: 'json_object' };
     }
     const optional: Record<OptionalField, unknown> = {
@@ -300,34 +395,20 @@ class OrbitLlmClient {
       prompt_cache_key: request.cacheKey || undefined,
     };
     for (const field of OPTIONAL_FIELDS) {
-      if (optional[field] !== undefined && !this.refusedFields.has(field)) body[field] = optional[field];
+      if (optional[field] !== undefined && !this.learned.refusedFields.has(field)) body[field] = optional[field];
     }
 
     // The timeout covers the whole exchange, streamed body included.
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     const done = () => clearTimeout(timeout);
 
     let response: Response;
     try {
-      const url = `${this.baseUrl}/chat/completions`;
-      const init = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      };
-      const agent = proxyAgent();
-      response = agent
-        ? ((await fetchThroughProxy(url, { ...init, dispatcher: agent })) as unknown as Response)
-        : await fetch(url, init);
-    } catch (err: any) {
+      response = await this.post(`${this.baseUrl}/chat/completions`, JSON.stringify(this.adapt(body)), controller.signal);
+    } catch (err) {
       done();
-      const reason = err?.name === 'AbortError' ? 'the request timed out' : String(err?.message ?? err);
-      throw new Error(`ORBIT UNAVAILABLE: Could not reach the language model (${reason})`);
+      throw this.unreachable(err);
     }
 
     if (!response.ok) {
@@ -335,22 +416,13 @@ class OrbitLlmClient {
       done();
       const detail = String(payload?.error?.message ?? `HTTP ${response.status}`);
 
-      if (response.status === 429) {
-        const wait = retryAfterSeconds(response, detail);
-        if (wait !== null && wait <= MAX_RATE_LIMIT_WAIT_SECONDS && attempt < MAX_RATE_LIMIT_RETRIES) {
-          request.onRateLimit?.(Math.ceil(wait));
-          await sleep(Math.ceil(wait * 1000) + 250);
-          return this.send(request, stream, attempt + 1);
-        }
-        const when = wait !== null ? ` Try again in about ${Math.ceil(wait)} seconds.` : ' Try again in a moment.';
-        throw new Error(`ORBIT UNAVAILABLE: The AI provider is receiving too many requests right now.${when}`);
+      const wait = response.status === 429 ? retryAfterSeconds(response, detail) : null;
+      if (wait !== null && wait <= MAX_RATE_LIMIT_WAIT_SECONDS && attempt < MAX_RATE_LIMIT_RETRIES && this.waitHelps(payload)) {
+        request.onRateLimit?.(Math.ceil(wait));
+        await sleep(Math.ceil(wait * 1000) + 250);
+        return this.send(request, stream, attempt + 1);
       }
-      throw Object.assign(new Error(`ORBIT UNAVAILABLE: The language model returned an error (${detail})`), {
-        providerStatus: response.status,
-        providerDetail: detail,
-        providerParam: payload?.error?.param ?? null,
-        failedGeneration: typeof payload?.error?.failed_generation === 'string' ? payload.error.failed_generation : null,
-      });
+      throw this.refusal(response.status, payload, detail, wait, request);
     }
     return { response, done };
   }

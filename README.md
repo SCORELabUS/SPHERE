@@ -98,6 +98,10 @@ docker compose -f docker-compose.yml -f docker-compose.ai.yml up -d
 
 The same key enables ORBIT's chat. On your own instance, set `OPENAI_API_KEY` in `docker/self-hosted/.env` and run `docker compose --profile ai up -d`. Without a key, the services start, HARVEY answers `503` and ORBIT reports that it is unavailable.
 
+### Users' own AI models (beta)
+
+With beta features on, each user can connect OpenAI-compatible providers they trust (OpenAI, Claude, Gemini, Groq, OpenRouter, Mistral, DeepSeek or their own) in Settings → AI models, with their own API keys, and choose the provider, model and reasoning of each AI feature: ORBIT, HARVEY and A-MINT, which reads the pricing pages given to HARVEY by URL. Any of them can stay with the instance's model, the default, and the ORBIT and HARVEY chats switch theirs too. Keys are stored encrypted in SPHERE and never reach the browser, HARVEY or A-MINT: SPHERE calls the provider, and refuses private and internal addresses. It needs `LLM_PROVIDER_ENCRYPTION_KEY` (at least 32 characters, e.g. `openssl rand -base64 48`) in the API's environment and, for HARVEY and A-MINT, releases of the three AI services that support it (HARVEY's `/health` and `/health/a-mint` list `user-llm-provider`); until then, their rows in Settings say so and stay with the instance's model. `LLM_PROVIDER_ALLOWED_HOSTS` lets users reach a model on the server's own network, such as `ollama:11434`. How it is built, and how it could serve other products: [docs/ai-providers.md](docs/ai-providers.md).
+
 ### What works without them
 
 | Feature | Without the AI services or an OpenAI key |

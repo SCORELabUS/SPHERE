@@ -7,6 +7,7 @@ import { up as initializeAnonymousLinks } from '../../../migrations/mongo/202611
 import { up as initializeMarkdownDocuments } from '../../../migrations/mongo/20261130120000-create-markdown-documents';
 import { up as initializeArtifacts } from "../../../migrations/mongo/20261215120000-create-artifacts";
 import { up as initializePricingFavorites } from '../../../migrations/mongo/20261216120000-create-pricing-favorites';
+import { up as initializeUserAiModels } from '../../../migrations/mongo/20261221120000-create-user-ai-models';
 import { up as stampPricingAddedAt } from '../../../migrations/mongo/20261106120000-pricing-added-at';
 import { up as initializeOrganizationVisibility } from '../../../migrations/mongo/20261120120000-organization-visibility';
 import { Seeder } from 'mongo-seeding';
@@ -48,6 +49,8 @@ export const seedDatabase = async () => {
     await initializeArtifacts(mongoose.connection);
     // Nor are favorite pricings: only their empty indexed collection.
     await initializePricingFavorites(mongoose.connection);
+    // Nor are the AI models users bring: only their empty indexed collection.
+    await initializeUserAiModels(mongoose.connection);
     await assignPricingIdentities(mongoose.connection);
     await stampPricingAddedAt(mongoose.connection);
     await initializeOrganizationVisibility(mongoose.connection);

@@ -44,6 +44,12 @@ export const BETA_FEATURES = {
     description:
       'Describe your product and ORBIT suggests a pricing for it (plans, features, usage limits, add-ons and prices), or what to change in the one you are editing, following a published SaaS pricing design method. Also in the ORBIT chat.',
   },
+  'ai-models': {
+    area: 'ORBIT, HARVEY and A-MINT',
+    name: 'AI models',
+    description:
+      'Connect providers you trust through any OpenAI-compatible API (OpenAI, Claude, Gemini, Groq, OpenRouter...) with your own API keys in Settings → AI models, and choose which of their models, and how much reasoning, ORBIT, HARVEY and A-MINT use.',
+  },
 } satisfies Record<string, BetaFeature>;
 
 export type BetaFeatureKey = keyof typeof BETA_FEATURES;

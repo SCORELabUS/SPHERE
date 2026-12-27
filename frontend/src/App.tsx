@@ -12,6 +12,7 @@ import { ToastProvider } from './modules/core/contexts/toastContext';
 import { useToast } from './modules/core/contexts/useToast';
 import AssistantLauncher from './modules/core/components/assistant-launcher';
 import { FavoritesProvider } from './modules/pricing/contexts/favoritesProvider';
+import { AiModelsProvider } from './modules/ai-models/contexts/aiModelsProvider';
 
 function OrganizationProvider({ children }: { children: React.ReactNode }) {
   const { organizations, isLoading, page, totalPages, setPage, refresh } = useOrganizationManager();
@@ -48,12 +49,14 @@ export default function App() {
         <OrganizationProvider>
           <NotificationsProvider>
             <FavoritesProvider>
-              <ToastProvider>
-                <NotificationsSSEProvider>
-                  <Router />
-                  <AssistantLauncher />
-                </NotificationsSSEProvider>
-              </ToastProvider>
+              <AiModelsProvider>
+                <ToastProvider>
+                  <NotificationsSSEProvider>
+                    <Router />
+                    <AssistantLauncher />
+                  </NotificationsSSEProvider>
+                </ToastProvider>
+              </AiModelsProvider>
             </FavoritesProvider>
           </NotificationsProvider>
         </OrganizationProvider>

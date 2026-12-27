@@ -11,6 +11,7 @@ import { generateUserTokenDTO, generateJwtToken, hashPassword } from '../utils/u
 import OrganizationService from './OrganizationService';
 import EmailVerificationService from './EmailVerificationService';
 import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
+import UserAiModelsRepository from '../repositories/mongoose/UserAiModelsRepository';
 
 class UserService {
   private userRepository: UserRepository;
@@ -19,6 +20,7 @@ class UserService {
   private entityPermissionRepository: EntityPermissionRepository;
   private notificationRepository: NotificationRepository;
   private pricingFavoriteRepository: PricingFavoriteRepository;
+  private userAiModelsRepository: UserAiModelsRepository;
   private emailVerificationService: EmailVerificationService;
 
   constructor() {
@@ -28,6 +30,7 @@ class UserService {
     this.entityPermissionRepository = container.resolve('entityPermissionRepository');
     this.notificationRepository = container.resolve('notificationRepository');
     this.pricingFavoriteRepository = container.resolve('pricingFavoriteRepository');
+    this.userAiModelsRepository = container.resolve('userAiModelsRepository');
     this.emailVerificationService = container.resolve('emailVerificationService');
   }
 
@@ -316,6 +319,7 @@ class UserService {
     await this.entityPermissionRepository.destroyByUserId(userId);
     await this.notificationRepository.destroyByUserId(userId);
     await this.pricingFavoriteRepository.destroyByUserId(userId);
+    await this.userAiModelsRepository.destroyByUserId(userId);
 
     const result = await this.userRepository.destroy(targetUsername);
     if (!result) {

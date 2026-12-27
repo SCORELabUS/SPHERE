@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion } from 'framer-motion';
@@ -6,9 +7,11 @@ import { messageVariants, transitionDefault } from '../../core/utils/motion-vari
 
 interface Props {
   message: ChatMessage;
+  /** Rendered below the message. */
+  children?: ReactNode;
 }
 
-export default function ChatMessage({ message }: Props) {
+export default function ChatMessage({ message, children }: Props) {
   const isUser = message.role === 'user';
 
   return (
@@ -80,6 +83,7 @@ export default function ChatMessage({ message }: Props) {
               </div>
             </details>
           )}
+          {children}
         </div>
       </div>
     </motion.div>

@@ -27,6 +27,7 @@ import OrbitService, {
 } from './OrbitService';
 import OrbitToolRunner, { describePlan, ORBIT_TOOLS } from './OrbitTools';
 import { PRICING_DESIGN_TOOL_NAME, withDesignTool } from './orbitDesignTools';
+import { AI_MODELS_INSTRUCTIONS, withAiModels } from './orbitAiModels';
 
 type Scope = ApiKey['scopes'][number]['scope'];
 
@@ -242,12 +243,12 @@ class OrbitMcpService {
 
   /** `contextOf` gives each request's context; the instructions, sent once on initialize, follow the first one. */
   private createServer(contextOf: () => McpContext, initial: McpContext): Server {
-    const instructions = initial.actor.betaFeatures ? `${INSTRUCTIONS}${PRICING_DESIGN_INSTRUCTIONS}` : INSTRUCTIONS;
+    const instructions = initial.actor.betaFeatures ? `${INSTRUCTIONS}${PRICING_DESIGN_INSTRUCTIONS}\n${AI_MODELS_INSTRUCTIONS}` : INSTRUCTIONS;
     const server = new Server({ name: 'sphere-orbit', version: '1.0.0' }, { capabilities: { tools: {} }, instructions });
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [
-        ...withDesignTool(ORBIT_TOOLS, contextOf().actor).filter(tool => !CHAT_ONLY_TOOLS.has(tool.function.name)).map(tool => ({
+        ...withAiModels(withDesignTool(ORBIT_TOOLS, contextOf().actor), contextOf().actor).filter(tool => !CHAT_ONLY_TOOLS.has(tool.function.name)).map(tool => ({
           name: tool.function.name,
           description:
             tool.function.name === 'propose_plan'

@@ -20,6 +20,8 @@ export interface EditorOrbitContextValue {
   messages: EditorOrbitMessage[];
   sending: boolean;
   error: string | null;
+  /** Why another AI model is worth offering for the request that failed: the user's own did not answer, or SPHERE's reached its hourly limit. */
+  modelProblem: 'model' | 'limit' | null;
   dismissError: () => void;
   /** Why a message cannot be sent right now, or null when it can. */
   blockedReason: string | null;
@@ -51,6 +53,7 @@ export const EditorOrbitContext = createContext<EditorOrbitContextValue>({
   messages: [],
   sending: false,
   error: null,
+  modelProblem: null,
   dismissError: noop,
   blockedReason: null,
   send: () => Promise.resolve(false),

@@ -6,7 +6,8 @@ import HarveyChatPanel from './harvey-chat-panel';
 import HarveyIcon from './harvey-icon';
 import { announcePanelOpen, closeWhenOtherPanelOpens } from '../../utils/assistant-panels';
 import { useAssistantLauncher } from '../../hooks/useAssistantLauncher';
-import { chatWithAgent, createContextBodyPayload } from '../../../harvey/utils';
+import { createContextBodyPayload } from '../../../harvey/utils';
+import { OwnModelError, useHarveyModel } from '../../../harvey/hooks/useHarveyModel';
 import type { ChatMessage, ChatRequest } from '../../../harvey/types/types';
 
 export interface SuggestedQuestion {
@@ -47,6 +48,7 @@ export default function HarveyChat({
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const hasOpened = useRef(false);
+  const { ask } = useHarveyModel();
 
   const pricingName = useMemo(
     () => (yamlContent ? extractPricingName(yamlContent) : null),
@@ -67,7 +69,7 @@ export default function HarveyChat({
   }, [isOpen, pricingName, pricingVersion]);
 
   const handleSend = useCallback(
-    async (text: string) => {
+    async (text: string, again = false) => {
       const trimmed = text.trim();
       if (!trimmed || isLoading) return;
 
@@ -78,7 +80,7 @@ export default function HarveyChat({
         createdAt: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, userMsg]);
-      setInputValue('');
+      if (!again) setInputValue('');
       setIsLoading(true);
 
       try {
@@ -86,7 +88,7 @@ export default function HarveyChat({
           question: trimmed,
           ...createContextBodyPayload([], yamlContent ? [yamlContent] : []),
         };
-        const data = await chatWithAgent(requestBody);
+        const data = await ask(requestBody);
 
         const assistantMsg: ChatMessage = {
           id: nextId(),
@@ -103,15 +105,30 @@ export default function HarveyChat({
         const errorMsg: ChatMessage = {
           id: nextId(),
           role: 'assistant',
-          content: `Sorry, I encountered an error: ${(error as Error).message}. Please try again.`,
+          content:
+            error instanceof OwnModelError
+              ? error.message
+              : `Sorry, I encountered an error: ${(error as Error).message}. Please try again.`,
           createdAt: new Date().toISOString(),
+          ...(error instanceof OwnModelError ? { unanswered: { question: trimmed, messageId: userMsg.id, feature: error.feature } } : {}),
         };
         setMessages((prev) => [...prev, errorMsg]);
       } finally {
         setIsLoading(false);
       }
     },
-    [isLoading, yamlContent],
+    [isLoading, yamlContent, ask],
+  );
+
+  /** Asks again what a model did not answer, in place of the attempt that failed. */
+  const handleAskAgain = useCallback(
+    (failed: ChatMessage) => {
+      if (!failed.unanswered) return;
+      const { question, messageId } = failed.unanswered;
+      setMessages(prev => prev.filter(message => message.id !== messageId && message.id !== failed.id));
+      void handleSend(question, true);
+    },
+    [handleSend],
   );
 
   const handleSuggestionClick = useCallback(
@@ -151,7 +168,8 @@ export default function HarveyChat({
             messages={messages}
             inputValue={inputValue}
             onInputChange={setInputValue}
-            onSend={handleSend}
+            onSend={text => void handleSend(text)}
+            onAskAgain={handleAskAgain}
             onSuggestionClick={handleSuggestionClick}
             onClose={handleToggle}
             pricingName={pricingName ?? undefined}
