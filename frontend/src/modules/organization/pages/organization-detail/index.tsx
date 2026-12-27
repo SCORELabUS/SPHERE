@@ -481,6 +481,11 @@ export default function OrganizationDetailPage() {
     }
   }, [org, listInvitations]);
 
+  /** Invitations only work while their creator manages the organization, so they follow its members. */
+  const handleMembersChanged = useCallback(async () => {
+    await Promise.all([refreshMembers(), refreshInvitations()]);
+  }, [refreshMembers, refreshInvitations]);
+
   /* ─── Paginated fetches ─── */
   const debouncedPricingSearch = useDebouncedValue(pricingSearch, 500);
   const debouncedCollectionSearch = useDebouncedValue(collectionSearch, 500);
@@ -924,7 +929,7 @@ export default function OrganizationDetailPage() {
               canManage={canManage}
               currentUserId={tabsUserId}
               managerRole={viewRole}
-              onRefresh={refreshMembers}
+              onRefresh={handleMembersChanged}
               onOwnershipTransferred={handleOrgChanged}
               onAddMember={() => setAddMemberModalOpen(true)}
               onLeave={handleOrganizationExited}
@@ -1091,13 +1096,14 @@ export default function OrganizationDetailPage() {
           <AddMemberModal
             orgId={org.id}
             onClose={() => setAddMemberModalOpen(false)}
-            onAdded={refreshMembers}
+            onAdded={handleMembersChanged}
           />
         )}
         {inviteModalOpen && org && (
           <InviteModal
             orgId={org.id}
             invitations={invitations}
+            viewerRole={myRole}
             onClose={() => setInviteModalOpen(false)}
             onRefresh={refreshInvitations}
           />

@@ -6,6 +6,8 @@ import { useRouter } from '../../../core/hooks/useRouter';
 import { useAuth } from '../../../auth/hooks/useAuth';
 import OrgJoinSkeleton from '../../../core/components/skeletons/org-join-skeleton';
 import OrgAvatar from '../../../core/components/org-avatar';
+import { InvitationRoleBadge } from '../../components/invitation-role';
+import { invitationRoleOf, joinRoleSentence } from '../../utils/invitation-role';
 
 export default function OrganizationJoinPage() {
   const { code } = useParams<{ code: string }>();
@@ -64,7 +66,8 @@ export default function OrganizationJoinPage() {
           </span>
           <h1 className="text-2xl font-bold text-sphere-grey-800">You joined!</h1>
           <p className="text-sm text-sphere-grey-600">
-            You are now a member of <strong>{org.displayName}</strong>.
+            You are now {invitationRoleOf(invitation) === 'ADMIN' ? 'an admin' : 'a member'} of{' '}
+            <strong>{org.displayName}</strong>.
           </p>
           <button
             type="button"
@@ -112,10 +115,11 @@ export default function OrganizationJoinPage() {
         {org.description && <p className="text-sm text-sphere-grey-600">{org.description}</p>}
 
         <div className="mt-2 w-full rounded-lg border border-sphere-grey-200 bg-sphere-grey-50 px-5 py-4 text-left text-sm">
-          <p className="mb-1 font-semibold text-sphere-grey-700">You have been invited to join this organization.</p>
-          <p className="text-sphere-grey-500">
-            You will join as a <strong>member</strong>. Admins can change your role later.
+          <p className="mb-1 flex items-center justify-between gap-2 font-semibold text-sphere-grey-700">
+            You have been invited to join this organization.
+            <InvitationRoleBadge role={invitationRoleOf(invitation)} />
           </p>
+          <p className="text-sphere-grey-500">{joinRoleSentence(invitationRoleOf(invitation))}</p>
           {invitation?.expiresAt && (
             <p className="mt-1 text-xs text-sphere-grey-400">
               Invitation expires on {new Date(invitation.expiresAt).toLocaleDateString()}.

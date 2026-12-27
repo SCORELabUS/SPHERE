@@ -5,6 +5,21 @@ import { transitionDefault } from '../../../../core/utils/motion-variants';
 import customAlert from '../../../../core/utils/custom-alert';
 import customConfirm from '../../../../core/utils/custom-confirm';
 import { OrganizationInvitation, useOrganizationsApi } from '../../../api/organizationsApi';
+import { InvitationRoleBadge } from '../../../components/invitation-role';
+import {
+  INVITATION_STATUS_HINTS,
+  INVITATION_STATUS_LABELS,
+  InvitationStatus,
+  invitationRoleOf,
+  invitationStatus,
+} from '../../../utils/invitation-role';
+
+const STATUS_STYLES: Record<InvitationStatus, string> = {
+  active: 'bg-emerald-50 text-emerald-600',
+  expired: 'bg-red-50 text-red-500',
+  'used-up': 'bg-tp-surface text-tp-steel',
+  suspended: 'border border-tp-severity-warning-border bg-tp-severity-warning-bg text-tp-ink-tint',
+};
 
 interface Props {
   orgId: string;
@@ -61,7 +76,7 @@ export default function InvitationsTab({ orgId, invitations, canManage, onRefres
           )}
 
           {invitations.map((inv) => {
-            const isActive = !inv.expiresAt || new Date(inv.expiresAt) > new Date();
+            const status = invitationStatus(inv);
             return (
               <div
                 key={inv.id}
@@ -70,12 +85,16 @@ export default function InvitationsTab({ orgId, invitations, canManage, onRefres
                 <code className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs text-tp-slate">
                   {inv.code}
                 </code>
+                <InvitationRoleBadge role={invitationRoleOf(inv)} />
                 <span className="whitespace-nowrap text-[11px] text-tp-ink">
                   {inv.useCount} use{inv.useCount !== 1 ? 's' : ''}
                   {inv.maxUses ? ` / ${inv.maxUses}` : ''}
                 </span>
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${isActive ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-500'}`}>
-                  {isActive ? 'Active' : 'Expired'}
+                <span
+                  title={INVITATION_STATUS_HINTS[status] ?? undefined}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[status]}`}
+                >
+                  {INVITATION_STATUS_LABELS[status]}
                 </span>
                 {canManage && (
                   <>
@@ -94,11 +113,15 @@ export default function InvitationsTab({ orgId, invitations, canManage, onRefres
                           .then(() => revokeInvitation(orgId, inv.id).then(() => onRefresh()).catch((err: Error) => customAlert(err.message, 'error')))
                           .catch(() => {});
                       }}
+                      title="Revoke invitation"
                       className="cursor-pointer text-tp-hairline-strong transition-colors hover:text-red-500"
                     >
                       <Iconify icon="mdi:trash-can-outline" width={16} />
                     </button>
                   </>
+                )}
+                {status === 'suspended' && (
+                  <p className="-mt-2 basis-full text-[11px] text-tp-steel">{INVITATION_STATUS_HINTS.suspended}</p>
                 )}
               </div>
             );

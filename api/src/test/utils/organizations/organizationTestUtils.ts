@@ -175,36 +175,49 @@ export const createTestInvitation = async (
   options: Partial<{
     expiresInDays: number;
     maxUses: number | null;
+    role: 'MEMBER' | 'ADMIN';
+    /** Stored as invitations were before they carried a role: without the field. */
+    legacy: boolean;
   }> = {}
 ): Promise<TestInvitationData> => {
   const code = randomSuffix() + randomSuffix();
   const expiresInDays = options.expiresInDays ?? 7;
   const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
 
-  const invitation = new OrganizationInvitationMongoose({
-    _organizationId: organizationId,
+  const document = {
+    _organizationId: new mongoose.Types.ObjectId(organizationId),
     code,
-    createdBy: creatorUserId,
+    createdBy: new mongoose.Types.ObjectId(creatorUserId),
+    ...(options.legacy ? {} : { role: options.role ?? 'MEMBER' }),
     expiresAt: expiresAt,
     maxUses: options.maxUses ?? null,
     useCount: 0,
-  });
+  };
 
-  const saved = await invitation.save();
+  // A legacy invitation goes straight to the collection, so the schema's default role is not written.
+  let id: mongoose.Types.ObjectId | undefined;
+  let createdAt = new Date();
+  if (options.legacy) {
+    id = (await OrganizationInvitationMongoose.collection.insertOne({ ...document, createdAt, updatedAt: createdAt })).insertedId;
+  } else {
+    const saved: any = await new OrganizationInvitationMongoose(document).save();
+    id = saved?._id;
+    createdAt = saved?.createdAt ?? createdAt;
+  }
 
-  if (!saved) {
+  if (!id) {
     throw new Error('Failed to create organization invitation');
   }
 
-  testContainer.resolve('invitationsToDelete').add(saved._id.toString());
+  testContainer.resolve('invitationsToDelete').add(id.toString());
 
   return {
-    id: saved._id.toString(),
+    id: id.toString(),
     code: code,
     expiresAt: expiresAt ?? undefined,
     maxUses: options.maxUses ?? undefined,
     useCount: 0,
-    createdAt: (saved as any).createdAt,
+    createdAt,
   };
 };
 

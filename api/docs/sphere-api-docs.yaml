@@ -2817,9 +2817,17 @@ paths:
         3. The invitation must not have reached its maximum number of uses (`useCount < maxUses`
            or `maxUses` is `null`)
         4. The associated organization must still exist
+        5. The invitation, whatever its `role`, must not be suspended: whoever created it must
+           still be able to create it, as an `OWNER` or `ADMIN` of the organization (directly or
+           inherited from an ancestor) or a global ADMIN. It stops working when its creator is
+           demoted to `MEMBER`, leaves or is removed, or deletes their account, and works again
+           if they get the role back
 
         If any of these checks fail, a **404** is returned with an appropriate error message
-        (e.g. "Invitation expired", "Invitation has reached the maximum number of uses").
+        (e.g. "Invitation expired", "Invitation has reached the maximum number of uses",
+        "Invitation is no longer valid").
+
+        The invitation's `role` is the role the user would join with.
 
       tags:
         - Organizations
@@ -2838,8 +2846,9 @@ paths:
           description: Authentication required — no valid token or API key provided
         '404':
           description: |
-            Invitation not found, expired, has reached max uses, or the associated
-            organization no longer exists
+            Invitation not found, expired, has reached max uses, suspended (its
+            creator no longer manages the organization), or the associated organization no
+            longer exists
         default:
           description: Unexpected error
           content:
@@ -2852,8 +2861,9 @@ paths:
       summary: Join an organization via invitation
       description: |
         Accepts an invitation code and adds the authenticated user to the corresponding
-        organization. The user always joins with the **MEMBER** role (hardcoded, not
-        configurable via this endpoint).
+        organization with the invitation's `role`: `MEMBER` or `ADMIN`, chosen when the
+        invitation was created. Invitations created before invitations carried a role give
+        `MEMBER`.
 
         **Authentication**: User token
 
@@ -2861,17 +2871,21 @@ paths:
         Any authenticated user (ADMIN or USER) can join via an invitation code.
 
         **Process** (in order):
-        1. Validates the invitation code (existence, expiry, max uses — same as the preview endpoint)
+        1. Validates the invitation code (existence, expiry, max uses, not suspended — same as the preview endpoint)
         2. Checks that the user is not already a member of the organization
-        3. Creates an `OrganizationMembership` with role `MEMBER` and `joinedAt` set to the current timestamp
+        3. Creates an `OrganizationMembership` with the invitation's role and `joinedAt` set to the
+           current timestamp. An `ADMIN` also becomes `ADMIN` of every sub-organization, as when
+           an admin is added through `POST /orgs/{organizationId}/members`
         4. Atomically increments the invitation's `useCount` by 1
         5. Returns the organization object
 
         **Constraints**:
         - User must not already be a member of the organization (returns **422** if they are)
-        - Invitation must be valid (not expired, not at max uses, organization must exist)
-        - The role assigned is always `MEMBER` — to change the role, an OWNER or ADMIN
+        - Invitation must be valid (not expired, not at max uses, not suspended, organization must exist)
+        - The role assigned is the invitation's — to change it later, an OWNER or ADMIN
           must use `PUT /orgs/{organizationId}/members/{userId}`
+        - The membership does not depend on the invitation afterwards: suspending or revoking it,
+          or removing its creator, changes neither the place nor the role of whoever joined
 
       tags:
         - Organizations
@@ -2890,8 +2904,9 @@ paths:
           description: Authentication required — no valid token or API key provided
         '404':
           description: |
-            Invitation not found, expired, has reached max uses, or the associated
-            organization no longer exists
+            Invitation not found, expired, has reached max uses, suspended (its
+            creator no longer manages the organization), or the associated organization no
+            longer exists
         '422':
           description: User is already a member of this organization
           content:
@@ -3729,7 +3744,7 @@ paths:
       description: |
         Adds a user to the organization with a specified role. This is the administrative
         way to add members (as opposed to `POST /orgs/join/{code}` which is self-service
-        via invitation codes and always assigns the `MEMBER` role).
+        via invitation codes and assigns the role the invitation was created with).
 
         **Authentication**: User token
 
@@ -3747,8 +3762,8 @@ paths:
         - A unique compound index on `{ userId, organizationId }` also prevents duplicates
           at the database level.
 
-        **Note**: Unlike `POST /orgs/join/{code}`, this endpoint allows assigning any role
-        (not just `MEMBER`), making it suitable for administrative member management.
+        **Note**: Unlike `POST /orgs/join/{code}`, this endpoint picks the member, making it
+        suitable for administrative member management.
 
       tags:
         - Organizations
@@ -4037,12 +4052,23 @@ paths:
         - `id`: The invitation's unique identifier
         - `code`: The shareable invitation code (10-character hex string)
         - `createdBy`: The user ID of who created the invitation
+        - `role`: The role whoever accepts it joins with (`MEMBER` or `ADMIN`; `MEMBER` for
+          invitations created before invitations carried a role)
+        - `suspended`: `true` for an invitation, whatever its role, whose creator is no longer an
+          `OWNER` or `ADMIN` of the organization (nor a global ADMIN), because they were demoted,
+          left, were removed or deleted their account. It cannot be accepted until they get the
+          role back, and can be revoked like any other
         - `expiresAt`: Expiration timestamp (`null` if no expiration)
         - `maxUses`: Maximum allowed uses (`null` if unlimited)
         - `useCount`: How many times the invitation has been used
         - `createdAt` / `updatedAt`: Audit timestamps
 
         Returns an empty array if no invitations exist for the organization.
+
+        `ADMIN` invitations are only listed to whoever may create them (an `OWNER` or `ADMIN`
+        of the organization, a global ADMIN, or an API key whose scope leaves that role):
+        their code makes anyone holding it an admin. Anyone else who reads the list gets the
+        `MEMBER` invitations only.
 
       tags:
         - Organizations
@@ -4092,9 +4118,15 @@ paths:
           The expiration is calculated from the current timestamp. Must be a positive integer.
         - `maxUses` (integer, default: `null`): Maximum number of times this invitation can
           be accepted. `null` or omitted means unlimited uses.
+        - `role` (`MEMBER` or `ADMIN`, default: `MEMBER`): The role whoever accepts the
+          invitation joins with. `OWNER` is refused with **422**: an organization has a single
+          owner, handed over with `PUT /orgs/{organizationId}/owner`. Nobody invites above their
+          own role: an `OWNER` or `ADMIN` (or a global ADMIN) may create both; an API key acts
+          with the role its scope leaves (a `MANAGEMENT` key at most as `ADMIN`).
 
         **Response**: Returns the created invitation object including the generated `code`
-        field. Share this code with users who should join the organization.
+        field. Share this code with users who should join the organization. An `ADMIN`
+        invitation makes anyone holding the code an admin, so keep its `maxUses` low.
 
         **Note**: The invitation code is generated using `crypto.randomBytes(5).toString('hex')`
         and has a unique index in the database. While collisions are extremely unlikely, the
@@ -4115,6 +4147,7 @@ paths:
             example:
               expiresInDays: 7
               maxUses: 10
+              role: MEMBER
       responses:
         '201':
           description: Invitation created successfully — returns the invitation object with the generated `code`
@@ -4131,7 +4164,9 @@ paths:
         '404':
           description: Organization not found — no organization exists with the given ID
         '422':
-          description: Validation failed — e.g. invalid `expiresInDays` or `maxUses` values
+          description: |
+            Validation failed — e.g. invalid `expiresInDays` or `maxUses` values, or a `role`
+            other than `MEMBER` or `ADMIN` (`OWNER` included)
           content:
             application/json:
               schema:
@@ -7322,6 +7357,9 @@ paths:
         Internally generates an invitation link with `maxUses` set to the number of invited users.
         Each invited user receives a notification with the invitation link.
 
+        `role` (`MEMBER` or `ADMIN`, default `MEMBER`) is the role they join with, under the
+        same rules as `POST /orgs/{organizationId}/invitations`: `OWNER` is refused with **422**.
+
         **Authentication**: User token
 
         **Permission**: Only OWNER or ADMIN of the organization.
@@ -7345,6 +7383,8 @@ paths:
                     type: string
                   description: Array of user IDs to invite
                   minItems: 1
+                role:
+                  $ref: '#/components/schemas/InvitationRole'
               required:
                 - userIds
       responses:
@@ -7366,6 +7406,12 @@ paths:
           description: Insufficient permissions (requires OWNER or ADMIN)
         '404':
           description: Organization not found
+        '422':
+          description: The `role` is not `MEMBER` or `ADMIN`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           description: Unexpected error
           content:
@@ -11499,10 +11545,11 @@ components:
       description: |
         Represents an invitation to join an organization. Invitations are created by
         OWNER or ADMIN members and generate a unique code that can be shared with users.
-        Users join via `POST /orgs/join/{code}` and are always assigned the `MEMBER` role.
+        Users join via `POST /orgs/join/{code}` with the invitation's `role`.
       required:
         - id
         - code
+        - role
         - useCount
         - createdAt
       properties:
@@ -11517,6 +11564,17 @@ components:
             `crypto.randomBytes(5).toString('hex')`. This is the code users provide
             to join the organization.
           example: "a1b2c3d4e5"
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        suspended:
+          type: boolean
+          description: |
+            Only in `GET /orgs/{organizationId}/invitations` (and `false` in creation answers):
+            `true` for an invitation, whatever its role, whose creator is no longer an `OWNER` or
+            `ADMIN` of the organization, nor a global ADMIN. It cannot be accepted while
+            suspended, and works again if they get the role back. Whoever joined with it before
+            keeps their place and role.
+          example: false
         expiresAt:
           type: string
           format: date-time
@@ -11541,6 +11599,15 @@ components:
           example: 3
         createdAt:
           $ref: '#/components/schemas/Date'
+
+    InvitationRole:
+      type: string
+      enum: [MEMBER, ADMIN]
+      default: MEMBER
+      description: |
+        The role whoever accepts an invitation joins with. Never `OWNER`: an organization has a
+        single owner. Invitations created before invitations carried a role give `MEMBER`.
+      example: MEMBER
 
     OrganizationInvitationPreview:
       type: object
@@ -12321,6 +12388,8 @@ components:
                   longer be used.
                 minimum: 1
                 example: 10
+              role:
+                $ref: '#/components/schemas/InvitationRole'
 
     SetPermissionRequest:
       description: Request to set entity permissions for a user

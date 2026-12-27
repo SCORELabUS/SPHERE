@@ -20,8 +20,15 @@ export interface PlanTreeNode {
   description: string | null;
   edits: Array<{ displayName?: string; description?: string | null; status: OrbitStepStatus; error: string | null }>;
   members: Array<{ username: string; role: 'ADMIN' | 'MEMBER'; status: OrbitStepStatus }>;
-  invited: Array<{ username: string; status: OrbitStepStatus }>;
-  links: Array<{ expiresInDays: number; maxUses: number | null; code: string | null; status: OrbitStepStatus; error: string | null }>;
+  invited: Array<{ username: string; role: 'ADMIN' | 'MEMBER'; status: OrbitStepStatus }>;
+  links: Array<{
+    expiresInDays: number;
+    maxUses: number | null;
+    role: 'ADMIN' | 'MEMBER';
+    code: string | null;
+    status: OrbitStepStatus;
+    error: string | null;
+  }>;
   changes: PlanChange[];
   /** Status of the steps that add members or invite people here, when one failed or was skipped. */
   problems: string[];
@@ -124,13 +131,14 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
         break;
       case 'invite_users':
         target.invited.push(
-          ...operation.users.map(user => ({ username: user.username, status: step.status }))
+          ...operation.users.map(user => ({ username: user.username, role: operation.role ?? 'MEMBER', status: step.status }))
         );
         break;
       case 'create_invitation_link':
         target.links.push({
           expiresInDays: operation.expiresInDays,
           maxUses: operation.maxUses,
+          role: operation.role ?? 'MEMBER',
           code: (step.result?.code as string | undefined) ?? null,
           status: step.status,
           error: step.error ?? null,

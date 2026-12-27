@@ -89,12 +89,16 @@ export type OrbitOperation =
       type: 'invite_users';
       organization: OrbitOrgReference;
       users: OrbitPlanInvitee[];
+      /** Plans made before invitations carried a role have none: they give MEMBER. */
+      role?: OrbitAssignableRole;
     }
   | {
       type: 'create_invitation_link';
       organization: OrbitOrgReference;
       expiresInDays: number;
       maxUses: number | null;
+      /** Plans made before invitation links carried a role have none: they give MEMBER. */
+      role?: OrbitAssignableRole;
     }
   | {
       type: 'change_member_roles';
@@ -331,12 +335,14 @@ export interface OrbitPlanDraft {
     organizationId?: string | null;
     organizationRef?: string | null;
     users: string[];
+    role?: string | null;
   }>;
   invitationLinks?: Array<{
     organizationId?: string | null;
     organizationRef?: string | null;
     expiresInDays?: number | null;
     maxUses?: number | null;
+    role?: string | null;
   }>;
   roleChanges?: Array<{ organizationId: string; user: string; role: string }>;
   removals?: Array<{ organizationId: string; user: string }>;
