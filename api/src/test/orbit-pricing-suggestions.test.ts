@@ -54,6 +54,30 @@ plans:
         value: true
 `;
 
+/** Its features swapped, so out of order, one in no plan, and five plans. */
+const CROWDED = `${PRICING.replace('plans:\n', '  grooming:\n    valueType: BOOLEAN\n    defaultValue: false\n    type: DOMAIN\nplans:\n').replace(/( {2}pets:\n(?: {4}.*\n)+)( {2}calendar:\n(?: {4}.*\n)+)/, '$2$1')}${['TEAM', 'BUSINESS', 'SCALE']
+  .map((name, index) => `  ${name}:\n    price: ${20 + index * 10}\n    features: null\n`)
+  .join('')}`;
+
+/** What the review of CROWDED says of its plans and features, in the chat and through MCP alike. */
+const expectCrowded = (result: any) => {
+  expect(result.method).toMatch(/More than 4 plans is bad practice.*asking the user expressly/);
+  expect(result.method).toMatch(/Features with a usage limit go first, then the boolean ones/);
+  expect(result.method).toMatch(/Each one goes in at least one plan or add-on.*only point them out and offer to place them/);
+  expect(result.review.checks).toEqual(
+    expect.arrayContaining([
+      { title: 'Every feature is in a plan or an add-on', status: 'warn', findings: ['No plan or add-on includes grooming, so no customer can have it.'] },
+      { title: '3 to 4 plans, or add-ons only', status: 'warn', findings: [expect.stringMatching(/^5 plans may overwhelm customers/)] },
+      {
+        title: 'Features in order: usage limits, booleans, numbers and texts',
+        status: 'tip',
+        findings: ['calendar (boolean, 1 plan) comes before pets (boolean, 5 plans).'],
+      },
+    ])
+  );
+  expect(result.review.featureOrder).toEqual([{ tag: null, features: ['pets', 'calendar', 'grooming'] }]);
+};
+
 /** CCSIM's pricing as the paper designed it, as ORBIT's model would describe it. */
 const CCSIM_DESIGN = {
   saasName: 'CCSIM',
@@ -209,7 +233,12 @@ describe('ORBIT pricing suggestions (beta) API integration', () => {
       expect(after.plans.map((plan: any) => plan.name)).toEqual(['BASIC', 'PRO', 'ENTERPRISE']);
       expect(after.commonFeatures).toEqual(expect.arrayContaining(['iotSimulation', 'emailSupport']));
       expect(after.keyFeatures).toEqual(expect.arrayContaining([{ feature: 'cicdIntegration', from: 'PRO' }]));
-      expect(after.checks.every((check: any) => check.status === 'pass')).toBe(true);
+      expect(after.checks.map((check: any) => check.status)).toEqual(Array(10).fill('pass').with(8, 'tip'));
+      // Eight features and the model gave no tags; the order is SPHERE's, whatever the model's was.
+      expect(after.checks[8]).toMatchObject({ id: 'feature-tags', findings: [{ message: expect.stringMatching(/^8 features and no tags/) }] });
+      expect(after.featureOrder).toBeNull();
+      expect(Object.keys(pricing.features)[0]).toBe('iotSimulation');
+      expect(Object.keys(pricing.features).slice(-2)).toEqual(['advancedLogFiltering', 'mobileSimulation']);
       expect(after.configurationSpace).toEqual({ size: 12, exact: true });
 
       // One call, with the method in the fixed prompt and the form after it.
@@ -250,6 +279,33 @@ describe('ORBIT pricing suggestions (beta) API integration', () => {
       expect(fake.calls[1].messages.at(-1)?.content).toMatch(/"phoneSupport", which is not one of the features/);
       expect(response.body.reply).toBe('Fixed');
       expect(response.body.proposal).not.toBeNull();
+    });
+
+    it('never suggests from scratch a feature in no plan or add-on without asking where it goes', async () => {
+      const { user } = await newUser();
+      const exportsOf = (names: string[]) => names.map(name => ({ name, description: name }));
+      const lost = { ...CCSIM_DESIGN, features: [...CCSIM_DESIGN.features, ...exportsOf(['pdfExport', 'excelExport'])] };
+      const placed = { ...lost, plans: CCSIM_DESIGN.plans.map((plan, index) => (index ? { ...plan, features: [...plan.features, 'pdfExport', 'excelExport'] } : plan)) };
+      const fake = installFakeLlm([json({ reply: 'Three plans.', design: lost }), json({ reply: 'Exports from PRO on.', design: placed })]);
+      const fixed = await suggest(user.token, { basis: 'scratch', description: 'A simulator with PDF and Excel exports' });
+      expect(fake.calls[1].messages.at(-1)?.content).toMatch(/leaves `pdfExport` and `excelExport` in no plan and no add-on.*with every plan above them, or in an add-on's features/);
+      const coverage = (response: any) => response.body.review.after.checks.find((check: any) => check.id === 'feature-coverage');
+      expect(fixed.body.reply).toBe('Exports from PRO on.');
+      expect(coverage(fixed).status).toBe('pass');
+
+      // It insists: SPHERE puts them nowhere on its own, and asks.
+      installFakeLlm([json({ reply: 'Three plans.', design: lost }), json({ reply: 'Three plans.', design: lost })]);
+      const kept = await suggest(user.token, { basis: 'scratch', description: 'A simulator with PDF and Excel exports' });
+      expect(kept.body.notice).toBeNull();
+      expect(kept.body.reply).toBe(
+        'Three plans.\n\nNo plan or add-on includes `pdfExport` and `excelExport` yet, so no customer can have them. In which plan or add-on should they go?'
+      );
+      expect(coverage(kept)).toMatchObject({ status: 'warn', findings: [{ message: expect.stringContaining('pdfExport, excelExport') }] });
+
+      // Its own question is kept as it wrote it.
+      const own = 'Three plans. In which plan do pdfExport and excelExport go?';
+      installFakeLlm([json({ reply: 'Three plans.', design: lost }), json({ reply: own, design: lost })]);
+      expect((await suggest(user.token, { basis: 'scratch', description: 'A simulator' })).body.reply).toBe(own);
     });
 
     it('tells the model where its JSON broke when it asks again', async () => {
@@ -309,6 +365,68 @@ describe('ORBIT pricing suggestions (beta) API integration', () => {
       expect(call.messages[1].content).toContain('2 plans: 3 to 4 give a balanced range');
       expect(textOf(call)).toContain('A pet clinic app');
       expect(response.body.proposal.yaml).toContain('PLATINUM:');
+    });
+
+    it('orders every feature of the pricing in the editor and groups the ones alike, keeping comments and the user\'s tags', async () => {
+      const { user } = await newUser();
+      const extra = (name: string, tag = '') => `  ${name}:\n    description: ${name}${tag}\n    valueType: BOOLEAN\n    defaultValue: false\n    type: DOMAIN\n`;
+      const yaml = PRICING.replace('features:\n  pets:', 'tags: [Care]\nfeatures:\n  pets:').replace(
+        '\nplans:\n',
+        `\n  # Asked for by clinics\n${extra('vaccines', '\n    tag: Care')}${['sso', 'auditLog', 'roles', 'reports', 'exports'].map(name => extra(name)).join('')}usageLimits:\n  maxExports:\n    valueType: NUMERIC\n    defaultValue: 5\n    unit: export\n    type: NON_RENEWABLE\n    trackable: true\n    linkedFeatures: [exports]\nplans:\n`
+      );
+      const fake = installFakeLlm([
+        json({ reply: 'Grouped.', patch: [{ op: 'replace', path: '/features/vaccines/tag', value: 'Health' }], tags: { Security: ['sso', 'auditLog', 'roles'], Data: ['reports'] } }),
+        json({ reply: 'Nothing to change but the order.', patch: [] }),
+      ]);
+      const response = await suggest(user.token, { basis: 'document', yaml, description: 'A pet clinic app' });
+      expect(response.status).toBe(200);
+      const after: any = retrievePricingFromText(response.body.proposal.yaml);
+      expect(Object.keys(after.features)).toEqual(['exports', 'pets', 'calendar', 'reports', 'vaccines', 'sso', 'auditLog', 'roles']);
+      // Data groups a single feature, and the user's own Care stays.
+      expect(after.tags).toEqual(['Care', 'Security']);
+      expect(after.features.vaccines.tag).toBe('Care');
+      expect(response.body.proposal.yaml).toContain('  # Asked for by clinics\n  vaccines:\n');
+      expect(response.body.proposal.yaml).toContain('tags:\n  - Care\n  - Security\n');
+      const status = (review: any, id: string) => review.checks.find((check: any) => check.id === id).status;
+      expect(status(response.body.review.before, 'feature-order')).toBe('tip');
+      expect(response.body.review.before.featureOrder[0].features[0]).toBe('exports');
+      expect(status(response.body.review.after, 'feature-order')).toBe('pass');
+      expect(status(response.body.review.after, 'feature-tags')).toBe('tip');
+      expect(fake.calls[0].messages[0].content).toContain('SPHERE puts them all in its order for you');
+
+      // The order alone is a suggestion too.
+      const only = await suggest(user.token, { basis: 'document', yaml, description: 'A pet clinic app' });
+      expect(only.body.proposal.changes).toBe(1);
+    });
+
+    it('asks before suggesting more than 4 plans, or fewer than a pricing with more has', async () => {
+      const { user } = await newUser();
+      const plan = (name: string, price: number) => ({ ...CCSIM_DESIGN.plans[2], name, price });
+      const six = { ...CCSIM_DESIGN, plans: [...CCSIM_DESIGN.plans, plan('SCALE', 600), plan('GLOBAL', 700), plan('ULTRA', 800)] };
+      const history = [
+        { role: 'user', content: 'Suggest six plans' },
+        { role: 'assistant', content: 'Here are three. Do you really need more than 4 plans?' },
+        { role: 'user', content: 'Yes, six' },
+      ];
+      const fake = installFakeLlm([
+        json({ reply: 'Six.', design: six }),
+        json({ reply: 'Three. Do you really need more than 4 plans?', design: CCSIM_DESIGN }),
+        json({ reply: 'Six.', design: six, plansConfirmed: true }),
+      ]);
+      const first = await suggest(user.token, { basis: 'scratch', description: 'A simulator with six plans' });
+      expect(fake.calls[1].messages.at(-1)?.content).toMatch(/leaves 6 plans/);
+      expect(first.body.review.after.plans).toHaveLength(3);
+      const confirmed = await suggest(user.token, { basis: 'scratch', description: 'A simulator with six plans', history });
+      expect(fake.calls).toHaveLength(3);
+      expect(confirmed.body.review.after.plans).toHaveLength(6);
+
+      // Its own six plans stay unless the user says otherwise.
+      const remove = json({ reply: 'Four plans are enough.', patch: [{ op: 'remove', path: '/plans/ULTRA' }] });
+      const asked = installFakeLlm([remove, remove]);
+      const kept = await suggest(user.token, { basis: 'document', yaml: confirmed.body.proposal.yaml, description: 'A simulator' });
+      expect(asked.calls[1].messages.at(-1)?.content).toMatch(/removes plans from a pricing that has 6/);
+      expect(kept.body).toMatchObject({ proposal: null, notice: null });
+      expect(kept.body.reply).toMatch(/has 6 plans.*Do you want fewer plans\?/);
     });
 
     it('counts toward the hourly allowance shared with the chat, and gives back a suggestion that failed', async () => {
@@ -397,6 +515,7 @@ describe('ORBIT pricing suggestions (beta) API integration', () => {
         },
         toolCall('review_pricing_design', { organizationId: otherOrganization, pricing: serviceName }),
         toolCall('review_pricing_design', { yaml: 'plans: [' }),
+        toolCall('review_pricing_design', { yaml: CROWDED }),
         answer('Done.'),
       ]);
       const conversationId = await startConversation(user.token);
@@ -405,8 +524,10 @@ describe('ORBIT pricing suggestions (beta) API integration', () => {
         attachment: { filename: 'draft.yml', content: PRICING },
       });
       expect(response.status).toBe(201);
-      const [attached, hidden, broken] = toolResultsIn(fake.calls[3]);
+      const [attached, hidden, broken, crowded] = toolResultsIn(fake.calls[4]);
+      expectCrowded(crowded);
       expect(attached.ok).toBe(true);
+      expect(attached.review.featureOrder).toBeUndefined();
       expect(attached.review.plans.map((plan: any) => plan.name)).toEqual(['BASIC', 'GOLD']);
       expect(hidden).toMatchObject({ ok: false });
       expect(hidden.error).toMatch(/NOT FOUND/);
@@ -477,6 +598,7 @@ describe('ORBIT pricing suggestions (beta) API integration', () => {
       expect(reviewed.review.configurationSpace.exact).toBe(true);
       expect(reviewed.review.checks.find((check: any) => check.title === 'Monthly and discounted annual billing').status).toBe('tip');
       expect((await callTool(key, 'review_pricing_design', {})).method).toContain('SaaS prification');
+      expectCrowded(await callTool(key, 'review_pricing_design', { yaml: CROWDED }));
       // A VIEW key reads pricings of its organization like any read tool.
       const { serviceName } = await createPricingForOrganization({ organizationId });
       expect((await callTool(key, 'review_pricing_design', { organizationId, pricing: serviceName })).pricing.name).toBe(serviceName);

@@ -503,6 +503,7 @@ describe('Suggest a pricing in the editor', () => {
 
     // The checks of the proposal, worst first, with what changed since the pricing in the editor.
     const card = root.find(node => node.props['data-orbit-review'] !== undefined);
+    expect(card.props.open).toBe(false);
     expect(textOf(card)).toContain('2 tips');
     expect(textOf(card)).toContain('2 plans · 0 add-ons · 2 possible subscriptions');
     expect(card.findAll(node => node.props['data-check'] !== undefined).map(node => [node.props['data-check'], node.props['data-status']])).toEqual([
@@ -518,6 +519,63 @@ describe('Suggest a pricing in the editor', () => {
     expect(editor.value).toBe(WITH_PRO);
 
     for (const clickable of root.findAllByType('button')) expect(clickable.props.className).toContain('cursor-pointer');
+  });
+
+  it('shows the checks of the tags and the order of the features, and how many tags there are', async () => {
+    state.suggestions = true;
+    const grouped = {
+      ...review({ 'plan-structure': 'warn', 'feature-tags': 'pass', 'feature-order': 'pass' }, { 'plan-structure': '6 plans may overwhelm customers.' }),
+      tags: [
+        { tag: 'Data', features: 3 },
+        { tag: 'Security', features: 2 },
+      ],
+      featureOrder: null,
+    };
+    const before = review(
+      { 'plan-structure': 'warn', 'feature-tags': 'tip', 'feature-order': 'tip' },
+      { 'feature-order': 'sso (boolean, 1 plan) comes before notes (usage limit, 2 plans).' }
+    );
+    state.orbit.suggestEditorPricing = vi.fn(async () => suggestion({ review: { before, after: grouped } }));
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => welcomeSuggest(root)[0].props.onClick());
+    await fillSuggestion(root, { description: 'A clinic app.' });
+    await submitSuggestion(root);
+
+    const card = root.find(node => node.props['data-orbit-review'] !== undefined);
+    expect(textOf(card)).toContain('2 plans · 0 add-ons · 2 tags · 2 possible subscriptions');
+    const check = (id: string) => card.find(node => node.props['data-check'] === id);
+    expect(check('feature-order').props['data-status']).toBe('pass');
+    expect(textOf(check('feature-order'))).toContain('(was: tip)');
+    expect(textOf(check('feature-tags'))).toContain('(was: tip)');
+    expect(textOf(check('plan-structure'))).toContain('6 plans may overwhelm customers.');
+  });
+
+  it('opens the checks when the proposal has features no customer can have, and names them', async () => {
+    state.suggestions = true;
+    const missing = 'No plan or add-on includes pdfExport, excelExport, so no customer can have them.';
+    state.orbit.suggestEditorPricing = vi.fn(async () =>
+      suggestion({ review: { before: null, after: review({ 'feature-coverage': 'warn', billing: 'pass' }, { 'feature-coverage': missing }) } })
+    );
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => welcomeSuggest(root)[0].props.onClick());
+    await fillSuggestion(root, { description: 'A clinic app.' });
+    await submitSuggestion(root);
+
+    const card = root.find(node => node.props['data-orbit-review'] !== undefined);
+    expect(card.props.open).toBe(true);
+    expect(textOf(card)).toContain('1 warning');
+    expect(textOf(card.find(node => node.props['data-check'] === 'feature-coverage'))).toContain(missing);
+  });
+
+  it('offers to group and order the features, in words the user can change before sending them', async () => {
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => buttons(root, 'Order the features')[0].props.onClick());
+    expect(root.findAll(node => node.type === 'textarea').map(node => node.props.value)).toContain(
+      'Group the features that go together with tags and put them all in the recommended order.'
+    );
   });
 
   it('starts from scratch when the editor is empty, and keeps the form when the request fails', async () => {

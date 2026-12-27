@@ -2,6 +2,8 @@ import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pricing } from 'pricing4ts';
+import { orderFeaturesByGroup } from '../../services/pricing2yaml/mutations';
+import type { PricingDraft } from '../../services/pricing2yaml/types';
 import { PricingRenderer } from '.';
 
 // Motion only animates: its elements are drawn as the plain elements they stand for.
@@ -45,9 +47,9 @@ describe('PricingRenderer', () => {
   let view: ReactTestRenderer | undefined;
   afterEach(() => act(() => view?.unmount()));
 
-  const render = (fit?: 'viewport' | 'container') => {
+  const render = (fit?: 'viewport' | 'container', drawn = pricing) => {
     act(() => {
-      view = create(<PricingRenderer pricing={pricing} errors={[]} fit={fit} />);
+      view = create(<PricingRenderer pricing={drawn} errors={[]} fit={fit} />);
     });
     return view!.root;
   };
@@ -77,5 +79,27 @@ describe('PricingRenderer', () => {
       item => typeof item.props.className === 'string' && /(^|\s)(sm|md|lg):/.test(item.props.className)
     );
     expect(byWindow.filter(item => !inTable(item)).map(item => item.props.className)).toEqual([]);
+  });
+
+  // ORBIT orders the features counting on this (orbitFeatureOrder.ts in the API), so the page shows what it wrote.
+  it('draws the features without a tag first, then each tag in the order of the list, all in the order of the map', () => {
+    const feature = (name: string, tag?: string) => ({ name, valueType: 'BOOLEAN', defaultValue: false, type: 'DOMAIN', ...(tag ? { tag } : {}) });
+    const names = ['simulation', 'support', 'reports', 'exports', 'sso', 'audit'];
+    const features = Object.fromEntries(
+      [feature('simulation'), feature('support'), feature('reports', 'Data'), feature('exports', 'Data'), feature('sso', 'Access'), feature('audit', 'Access')].map(
+        item => [item.name, item]
+      )
+    );
+    const tagged = { ...pricing, tags: ['Data', 'Access'], features } as unknown as Pricing;
+    const root = render('viewport', tagged);
+    const table = () => root.find(item => typeof item.props.className === 'string' && item.props.className.includes('overflow-x-auto md:block'));
+    const toggles = () => table().findAllByType('button');
+    expect(toggles().map(button => button.findAllByType('span')[0].children[0])).toEqual(['Data', 'Access']);
+    // The first tag is open from the start.
+    act(() => toggles()[1].props.onClick());
+    const rows = table().findAll(item => item.type === 'th' && item.props.scope === 'row');
+    expect(rows.map(row => String(row.children[0]).toLowerCase())).toEqual(names);
+    // The visual editor lists them the same way.
+    expect(orderFeaturesByGroup(tagged as unknown as PricingDraft)).toEqual(names);
   });
 });

@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { retrievePricingFromText } from 'pricing4ts/server';
 import { shutdownApp, TestApp } from './utils/testApp';
 import { BASE_PATH } from './utils/config/variables';
 import testContainer from './utils/config/testContainer';
@@ -336,12 +337,273 @@ describe('ORBIT in the pricing editor (beta) API integration', () => {
       expect(response.body.proposal.yaml.indexOf('  GOLD:')).toBeLessThan(response.body.proposal.yaml.indexOf('  BASIC:'));
     });
 
+    it('places a new feature by usage limits and plans, without reordering the others, and says when they are out of order', async () => {
+      const user = await newUser();
+      // calendar (one plan) before pets (every plan): not the recommended order.
+      const pets = PRICING.slice(PRICING.indexOf('  pets:\n'), PRICING.indexOf('  calendar:\n'));
+      const swapped = PRICING.replace(pets, '').replace('plans:\n', `${pets}plans:\n`);
+      const feature = { description: 'Vaccines', valueType: 'BOOLEAN', defaultValue: true, type: 'DOMAIN' };
+      const patch = [{ op: 'add', path: '/features/vaccines', value: feature }];
+      const fake = installFakeLlm([json({ reply: 'Added.', patch }), json({ reply: 'Added.', patch })]);
+
+      const ordered = await send(user.token, { yaml: PRICING, message: 'Add vaccines to every plan' });
+      expect(ordered.status).toBe(200);
+      const lines = '  vaccines:\n    description: Vaccines\n    valueType: BOOLEAN\n    defaultValue: true\n    type: DOMAIN\n';
+      expect(ordered.body.proposal.yaml).toBe(PRICING.replace('  calendar:\n    desc', `${lines}  calendar:\n    desc`));
+      expect(fake.calls[0].messages[1].content).not.toContain("SPHERE's notes");
+
+      const kept = await send(user.token, { yaml: swapped, message: 'Add vaccines to every plan' });
+      expect(kept.body.proposal.yaml).toBe(swapped.replace('plans:\n', `${lines}plans:\n`));
+      expect(fake.calls[1].messages[1].content).toMatch(/SPHERE's notes: The features are not in the recommended order\. .*offering to put them all in order/);
+    });
+
+    it('groups and orders every feature when asked, keeping comments and the rest of the text', async () => {
+      const user = await newUser();
+      const commented = PRICING.replace(
+        '  pets:\n',
+        '  reminders:\n    valueType: BOOLEAN\n    defaultValue: false\n    type: DOMAIN\n  # Every plan has it\n  pets:\n'
+      ).replace('  calendar:\n    desc', '  # Paid\n  calendar:\n    desc');
+      const fake = installFakeLlm([
+        json({ reply: 'Grouped.', patch: [], tags: { Planning: ['pets', 'visits'] }, order: { features: 'recommended' } }),
+        json({ reply: 'Grouped.', patch: [], tags: { Planning: ['pets', 'reminders'] }, order: { features: 'recommended' } }),
+      ]);
+      const response = await send(user.token, { yaml: commented, message: 'Group the features' });
+      expect(response.status).toBe(200);
+      expect(fake.calls[1].messages.at(-1)?.content).toMatch(/names "visits", which is not in features/);
+      const { yaml, changes } = response.body.proposal;
+      expect(changes).toBe(2);
+      // Without a tag first, as the pricing page shows them.
+      expect(yaml).toContain('# Kept as the user wrote it\nfeatures:\n  # Paid\n  calendar:\n');
+      expect(yaml).toContain('tags:\n  - Planning\n');
+      expect(yaml).toContain('  # Every plan has it\n  pets:\n    description: Pets\n    tag: Planning\n');
+      expect(yaml).toContain('    price: 0.0\n');
+    });
+
+    it('does not give a tag to a feature alone when it groups them', async () => {
+      const user = await newUser();
+      const lonely = { reply: 'Ordered by tags.', patch: [], tags: { Animals: ['pets'], Dates: ['calendar'] }, order: { features: 'recommended' } };
+      const single = json({ reply: 'Tagged.', patch: [], tags: { Animals: ['pets'] } });
+      const fake = installFakeLlm([json(lonely), json(lonely), single]);
+      const ordered = await send(user.token, { yaml: PRICING, message: 'Order the features' });
+      expect(fake.calls[1].messages.at(-1)?.content).toMatch(/gives "Animals", "Dates" to a single feature, which groups nothing/);
+      // Without them, PRICING is already in order.
+      expect(ordered.body.proposal).toBeNull();
+      // Asked for by name, it is the user's choice.
+      const tagged = await send(user.token, { yaml: PRICING, message: 'Give pets the tag Animals' });
+      expect(fake.calls).toHaveLength(3);
+      expect(tagged.body.proposal.yaml).toContain('    tag: Animals\n');
+    });
+
+    it('never reorders the features in a small change unless the model says the user asked for it', async () => {
+      const user = await newUser();
+      const pets = PRICING.slice(PRICING.indexOf('  pets:\n'), PRICING.indexOf('  calendar:\n'));
+      const swapped = PRICING.replace(pets, '').replace('plans:\n', `${pets}plans:\n`);
+      const patch = [{ op: 'replace', path: '/plans/GOLD/price', value: 12 }];
+      const eager = { reply: 'GOLD costs 12.', patch, order: { features: 'recommended' } };
+      const fake = installFakeLlm([json(eager), json(eager)]);
+
+      const kept = await send(user.token, { yaml: swapped, message: 'GOLD at 12' });
+      expect(fake.calls[1].messages.at(-1)?.content).toMatch(/rearranges features that were already there.*"orderRequested": true/);
+      // The second answer insists: only its small change is proposed.
+      expect(kept.body).toEqual({ reply: 'GOLD costs 12.', notice: null, proposal: { yaml: swapped.replace('price: 10.0', 'price: 12'), changes: 1 } });
+
+      // Nor does it regroup them: only the new feature takes its tag.
+      const vaccines = { description: 'Vaccines', valueType: 'BOOLEAN', defaultValue: true, type: 'DOMAIN' };
+      const grouping = json({ reply: 'Added.', patch: [{ op: 'add', path: '/features/vaccines', value: vaccines }], tags: { Care: ['vaccines', 'pets'], Dates: ['calendar'] } });
+      installFakeLlm([grouping, grouping]);
+      const tagged = await send(user.token, { yaml: swapped, message: 'Add vaccines' });
+      expect(tagged.body.proposal.yaml.match(/tag: \w+/g)).toEqual(['tag: Care']);
+
+      // The flag counts inside "order" too, where some models write it, and there it can also say no.
+      const nested = (orderRequested: boolean) => json({ ...eager, order: { features: 'recommended', orderRequested } });
+      installFakeLlm([nested(true)]);
+      const inside = await send(user.token, { yaml: swapped, message: 'GOLD at 12, and order the features' });
+      expect(inside.body.proposal.yaml).toBe(PRICING.replace('price: 10.0', 'price: 12'));
+      installFakeLlm([nested(false), nested(false)]);
+      const denied = await send(user.token, { yaml: swapped, message: 'GOLD at 12' });
+      expect(denied.body.proposal.yaml).toBe(swapped.replace('price: 10.0', 'price: 12'));
+
+      installFakeLlm([json({ ...eager, orderRequested: true })]);
+      const both = await send(user.token, { yaml: swapped, message: 'GOLD at 12, and order the features' });
+      expect(both.body.proposal.yaml).toBe(PRICING.replace('price: 10.0', 'price: 12'));
+    });
+
+    it('declares the tag of a new feature, which pricing4ts would refuse otherwise', async () => {
+      const user = await newUser();
+      const fake = installFakeLlm([
+        json({ reply: 'Added.', patch: [{ op: 'add', path: '/features/sso', value: { valueType: 'BOOLEAN', defaultValue: true, type: 'DOMAIN', tag: 'Security' } }] }),
+      ]);
+      const response = await send(user.token, { yaml: PRICING, message: 'Add SSO under Security' });
+      expect(fake.calls).toHaveLength(1);
+      expect(response.body.notice).toBeNull();
+      expect(response.body.proposal.yaml).toContain('tags:\n  - Security\n');
+    });
+
+    describe('features in no plan or add-on', () => {
+      const add = (name: string) => ({ op: 'add', path: `/features/${name}`, value: { description: name, valueType: 'BOOLEAN', defaultValue: false, type: 'DOMAIN' } });
+      const give = (name: string) => ({ op: 'add', path: `/plans/GOLD/features/${name}`, value: { value: true } });
+
+      it('does not leave a new one there without saying so: the model places it, or asks where it goes', async () => {
+        const user = await newUser();
+        const alone = json({ reply: 'Added sso.', patch: [add('sso')] });
+        const placed = installFakeLlm([alone, json({ reply: 'Added sso to GOLD.', patch: [add('sso'), give('sso')] })]);
+        const first = await send(user.token, { yaml: PRICING, message: 'Add SSO to GOLD' });
+        expect(placed.calls[1].messages.at(-1)?.content).toMatch(/leaves `sso` in no plan and no add-on, so no customer could have it\. If the user said where, put each there/);
+        expect(first.body).toMatchObject({ reply: 'Added sso to GOLD.', notice: null });
+        expect((retrievePricingFromText(first.body.proposal.yaml) as any).plans.GOLD.features.sso.value).toBe(true);
+
+        // Naming it and asking is enough, in the words of a reply.
+        const asks = installFakeLlm([json({ reply: 'He añadido SSO. ¿En qué plan va?', patch: [add('sso')] })]);
+        const asked = await send(user.token, { yaml: PRICING, message: 'Añade SSO' });
+        expect(asks.calls).toHaveLength(1);
+        expect(asked.body.reply).toBe('He añadido SSO. ¿En qué plan va?');
+
+        installFakeLlm([json({ reply: '¿En qué plan va **exportaciónAPDF**?', patch: [add('exportacionAPDF')] })]);
+        const accented = await send(user.token, { yaml: PRICING, message: 'Añade exportación a PDF' });
+        expect(accented.body.reply).toBe('¿En qué plan va **exportaciónAPDF**?');
+
+        // A question about something else does not hide it.
+        const other = json({ reply: 'Added sso. Do you want me to order the features?', patch: [add('sso')] });
+        installFakeLlm([other, other]);
+        const hidden = await send(user.token, { yaml: PRICING, message: 'Add SSO' });
+        expect(hidden.body.reply).toMatch(/order the features\?\n\nNo plan or add-on includes `sso` yet/);
+
+        // The only retry says everything there is to correct.
+        const both = json({ reply: 'Added.', patch: [add('sso')], order: { features: ['calendar', 'pets', 'sso'] } });
+        const told = installFakeLlm([both, both]);
+        await send(user.token, { yaml: PRICING, message: 'Add SSO' });
+        expect(told.calls[1].messages.at(-1)?.content).toMatch(/rearranges features.* Also, it leaves `sso` in no plan and no add-on/);
+
+        // It insists: the change is proposed as it made it, and SPHERE asks.
+        const insists = installFakeLlm([alone, alone]);
+        const kept = await send(user.token, { yaml: PRICING, message: 'Add SSO' });
+        expect(insists.calls).toHaveLength(2);
+        expect(kept.body.reply).toBe('Added sso.\n\nNo plan or add-on includes `sso` yet, so no customer can have it. In which plan or add-on should it go?');
+        expect(kept.body.notice).toBeNull();
+        const pricing: any = retrievePricingFromText(kept.body.proposal.yaml);
+        expect(pricing.features.sso.defaultValue).toBe(false);
+        expect(pricing.plans.GOLD.features.sso?.value).not.toBe(true);
+      });
+
+      it('keeps the proposal when the second answer has none, or never comes', async () => {
+        const user = await newUser();
+        const alone = json({ reply: 'Added sso.', patch: [add('sso')] });
+        const seconds = [
+          json({ reply: 'Which plan?', patch: [] }),
+          answer('not json'),
+          () => {
+            throw new Error('ORBIT UNAVAILABLE: The language model returned an error (boom)');
+          },
+        ];
+        for (const second of seconds) {
+          installFakeLlm([alone, second]);
+          const response = await send(user.token, { yaml: PRICING, message: 'Add SSO' });
+          expect(response.status).toBe(200);
+          expect(response.body.proposal.yaml).toContain('  sso:\n');
+          expect(response.body.reply).toMatch(/In which plan or add-on should it go\?$/);
+        }
+      });
+
+      it('says so when a change takes one out of the last plan that had it', async () => {
+        const user = await newUser();
+        const remove = json({ reply: 'Removed GOLD.', patch: [{ op: 'remove', path: '/plans/GOLD' }] });
+        installFakeLlm([remove, remove]);
+        const response = await send(user.token, { yaml: PRICING, message: 'Remove GOLD' });
+        expect(response.body.proposal.yaml).not.toContain('GOLD');
+        expect(response.body.reply).toMatch(/^Removed GOLD\.\n\nNo plan or add-on includes `calendar` yet/);
+      });
+
+      it('leaves the ones the pricing already had as they are, and offers to place them once in the conversation', async () => {
+        const user = await newUser();
+        const lost = PRICING.replace('plans:\n', '  grooming:\n    valueType: BOOLEAN\n    defaultValue: false\n    type: DOMAIN\nplans:\n');
+        const cheaper = json({ reply: 'GOLD costs 12.', patch: [{ op: 'replace', path: '/plans/GOLD/price', value: 12 }] });
+        const placed = json({ reply: 'In GOLD.', patch: [give('grooming')] });
+        const fake = installFakeLlm([cheaper, cheaper, placed, json({ reply: 'GOLD costs 10 €.', patch: [] })]);
+        const response = await send(user.token, { yaml: lost, message: 'GOLD at 12' });
+        expect(fake.calls).toHaveLength(1);
+        expect(response.body.reply).toBe(
+          'GOLD costs 12.\n\nNo plan or add-on included `grooming` before this change, and I left it so: no customer can have it. Do you want me to put it in a plan or an add-on?'
+        );
+        expect(fake.calls[0].messages[1].content).toMatch(/SPHERE's notes: .*No plan or add-on includes `grooming`, so no customer can have it\. Unless the user asks, do not place it/);
+        expect(response.body.proposal.yaml).toBe(lost.replace('price: 10.0', 'price: 12'));
+
+        const history = [
+          { role: 'user', content: 'GOLD at 12' },
+          { role: 'assistant', content: response.body.reply },
+        ];
+        const again = await send(user.token, { yaml: lost, message: 'GOLD at 12', history });
+        expect(again.body.reply).toBe('GOLD costs 12.');
+        const asked = await send(user.token, { yaml: lost, message: 'Yes, in GOLD', history });
+        expect(asked.body.reply).toBe('In GOLD.');
+        // Nor in the way of an answer that changes nothing.
+        const question = await send(user.token, { yaml: lost, message: 'How much is GOLD?' });
+        expect(question.body).toEqual({ reply: 'GOLD costs 10 €.', proposal: null, notice: null });
+      });
+    });
+
     it('answers without a proposal when the patch changes nothing', async () => {
       const user = await newUser();
       installFakeLlm([json({ reply: 'GOLD costs 10 €.', patch: [{ op: 'replace', path: '/plans/GOLD/price', value: 10 }] })]);
       const response = await send(user.token, { yaml: PRICING, message: 'How much is GOLD?' });
       expect(response.status).toBe(200);
       expect(response.body).toEqual({ reply: 'GOLD costs 10 €.', proposal: null, notice: null });
+    });
+  });
+
+  describe('more than 4 plans', () => {
+    const plansOf = (yaml: string) => [...yaml.slice(yaml.indexOf('\nplans:\n')).matchAll(/^ {2}([A-Z0-9]+):$/gm)].map(match => match[1]);
+    const addPlans = (...names: string[]) => names.map((name, index) => ({ op: 'add', path: `/plans/${name}`, value: { price: 20 + index * 10, features: null } }));
+    const history = [
+      { role: 'user', content: 'Make it 6 plans' },
+      { role: 'assistant', content: `Added two plans. ${'More about them. '.repeat(100)}Do you really need more than 4 plans?` },
+    ];
+
+    it('are not made until ORBIT has asked and the user said yes', async () => {
+      const user = await newUser();
+      const six = addPlans('TEAM', 'BUSINESS', 'SCALE', 'ENTERPRISE');
+      const fake = installFakeLlm([
+        json({ reply: 'Six plans.', patch: six, plansConfirmed: true }),
+        json({ reply: 'Four plans for now. Do you really need more than 4?', patch: addPlans('TEAM', 'BUSINESS') }),
+        json({ reply: 'Six plans.', patch: six, plansConfirmed: true }),
+      ]);
+      const first = await send(user.token, { yaml: PRICING, message: 'Make it 6 plans' });
+      expect(first.status).toBe(200);
+      expect(fake.calls).toHaveLength(2);
+      expect(fake.calls[0].messages[0].content).toMatch(/ends with that question in their language: do you really need more than 4 plans\?/);
+      expect(fake.calls[1].messages.at(-1)?.content).toMatch(/leaves 6 plans.*has not been asked yet/);
+      expect(first.body.reply).toMatch(/more than 4\?$/);
+      expect(plansOf(first.body.proposal.yaml)).toEqual(['BASIC', 'GOLD', 'TEAM', 'BUSINESS']);
+
+      // The question, at the end of a long reply, reaches the model with the user's yes.
+      const second = await send(user.token, { yaml: PRICING, message: 'Yes, I do', history });
+      expect(fake.calls).toHaveLength(3);
+      expect(fake.calls[2].messages.at(-2)?.content).toMatch(/^Added two plans\..* … .*Do you really need more than 4 plans\?$/);
+      expect(plansOf(second.body.proposal.yaml)).toHaveLength(6);
+    });
+
+    it('makes SPHERE ask when the model does not, in a reply the conversation keeps', async () => {
+      const user = await newUser();
+      const five = json({ reply: 'Five plans.', patch: addPlans('TEAM', 'BUSINESS', 'SCALE') });
+      installFakeLlm([five, five, five, five]);
+      const response = await send(user.token, { yaml: PRICING, message: 'Make it 5 plans' });
+      expect(response.body).toEqual({ reply: expect.stringMatching(/5 plans.*Do you really need more than 4 plans\?/), proposal: null, notice: null });
+      // Having asked is not enough: the model must say the user agreed.
+      const unsure = await send(user.token, { yaml: PRICING, message: 'What do you think?', history });
+      expect(unsure.body.proposal).toBeNull();
+    });
+
+    it('that a pricing already has stay, and can be changed or removed when the user asks', async () => {
+      const user = await newUser();
+      const many = `${PRICING}${['TEAM', 'BUSINESS', 'SCALE'].map((name, index) => `  ${name}:\n    price: ${20 + index * 10}\n    features: null\n`).join('')}`;
+      const fake = installFakeLlm([
+        json({ reply: 'TEAM costs 25 now.', patch: [{ op: 'replace', path: '/plans/TEAM/price', value: 25 }] }),
+        json({ reply: 'SCALE is gone.', patch: [{ op: 'remove', path: '/plans/SCALE' }] }),
+      ]);
+      const changed = await send(user.token, { yaml: many, message: 'TEAM at 25' });
+      expect(changed.body.proposal.yaml).toBe(many.replace('price: 20\n', 'price: 25\n'));
+      expect(fake.calls[0].messages[1].content).toMatch(/SPHERE's notes: The pricing has 5 plans, more than the 3 or 4 recommended\. .*asking whether the user wants fewer/);
+      const removed = await send(user.token, { yaml: many, message: 'Remove SCALE' });
+      expect(plansOf(removed.body.proposal.yaml)).toEqual(['BASIC', 'GOLD', 'TEAM', 'BUSINESS']);
     });
   });
 

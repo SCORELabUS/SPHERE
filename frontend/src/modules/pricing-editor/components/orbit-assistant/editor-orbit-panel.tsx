@@ -23,6 +23,7 @@ const STARTERS = [
   { label: 'Add a plan', text: 'Add a plan called ' },
   { label: 'Add a feature', text: 'Add a feature called ' },
   { label: 'Add an add-on', text: 'Add an add-on called ' },
+  { label: 'Order the features', text: 'Group the features that go together with tags and put them all in the recommended order.' },
   { label: 'Explain this pricing', text: 'Explain this pricing in a few sentences.' },
 ];
 

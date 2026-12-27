@@ -34,9 +34,12 @@ export default function OrbitPricingReviewCard({ review }: Props) {
   const space = review.after.configurationSpace;
   const plans = review.after.plans.length;
   const addOns = review.after.addOns.length;
+  const tags = review.after.tags?.length ?? 0;
+  // Features nobody could buy are worth seeing without opening the card.
+  const missesFeatures = rows.some(row => row.id === 'feature-coverage' && row.status !== 'pass');
 
   return (
-    <details data-orbit-review className="group mt-2 w-full min-w-[15rem] rounded-xl border border-tp-hairline bg-tp-canvas text-[12px] text-tp-ink shadow-sm">
+    <details data-orbit-review open={missesFeatures} className="group mt-2 w-full min-w-[15rem] rounded-xl border border-tp-hairline bg-tp-canvas text-[12px] text-tp-ink shadow-sm">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 [&::-webkit-details-marker]:hidden">
         <span className="font-semibold">Method checks</span>
         <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-[11px]">
@@ -54,7 +57,9 @@ export default function OrbitPricingReviewCard({ review }: Props) {
       </summary>
       <div className="border-t border-tp-hairline px-3 py-2">
         <p className="text-[11px] text-tp-steel">
-          {plans} {plans === 1 ? 'plan' : 'plans'} · {addOns} {addOns === 1 ? 'add-on' : 'add-ons'} · {space.exact ? '' : 'up to '}
+          {plans} {plans === 1 ? 'plan' : 'plans'} · {addOns} {addOns === 1 ? 'add-on' : 'add-ons'} ·{' '}
+          {tags > 0 ? `${tags} ${tags === 1 ? 'tag' : 'tags'} · ` : ''}
+          {space.exact ? '' : 'up to '}
           {space.size} possible {space.size === 1 ? 'subscription' : 'subscriptions'}
         </p>
         <ul className="mt-1.5 flex flex-col gap-1.5">
