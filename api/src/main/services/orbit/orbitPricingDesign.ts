@@ -1,5 +1,6 @@
 import YAML from 'yaml';
 import { PatchError } from './orbitEditorPatch';
+import { orderFeatures, settleSuggestedTags } from './orbitFeatureOrder';
 
 /**
  * A pricing designed from scratch, as ORBIT's model describes it: a compact
@@ -9,7 +10,7 @@ import { PatchError } from './orbitEditorPatch';
  * a plan only lists what differs from the default are always right. Pure: no I/O.
  */
 
-export const DESIGN_LIMITS = { features: 40, usageLimits: 20, plans: 6, addOns: 12, nameLength: 60, descriptionLength: 300 };
+export const DESIGN_LIMITS = { features: 40, usageLimits: 20, plans: 10, addOns: 12, nameLength: 60, descriptionLength: 300 };
 // pricing4ts refuses shorter names of the SaaS, features, usage limits, plans and add-ons.
 const MIN_NAME_LENGTH = 3;
 
@@ -24,7 +25,7 @@ const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** The shape the model fills in, as its prompt shows it. */
 export const DESIGN_SHAPE = `{"saasName": string, "currency": "EUR" | "USD" | ..., "annualDiscount"?: number (e.g. 0.15 for 15% off when billed yearly),
- "features": [{"name": camelCase, "description": string, "type"?: "DOMAIN" | "INTEGRATION" | "SUPPORT" | "MANAGEMENT" | "AUTOMATION" | "GUARANTEE" | "INFORMATION", "integrationType"?: "API" | "EXTENSION" | "IDENTITY_PROVIDER" | "WEB_SAAS" | "MARKETPLACE" | "EXTERNAL_DEVICE", "automationType"?: "BOT" | "FILTERING" | "TRACKING" | "TASK_AUTOMATION"}],
+ "features": [{"name": camelCase, "description": string, "tag"?: string, "type"?: "DOMAIN" | "INTEGRATION" | "SUPPORT" | "MANAGEMENT" | "AUTOMATION" | "GUARANTEE" | "INFORMATION", "integrationType"?: "API" | "EXTENSION" | "IDENTITY_PROVIDER" | "WEB_SAAS" | "MARKETPLACE" | "EXTERNAL_DEVICE", "automationType"?: "BOT" | "FILTERING" | "TRACKING" | "TASK_AUTOMATION"}],
  "usageLimits": [{"name": camelCase, "description": string, "unit": string, "perMonth"?: boolean, "linkedFeature": feature name}],
  "plans": [{"name": UPPERCASE, "description": string, "price": number, "unit": "user/month" | "month" | ..., "features": [every feature name it includes], "usageLimits": {limit name: number | null (unlimited)}}],
  "addOns": [{"name": camelCase, "description": string, "price": number, "unit": string, "availableFor"?: [plan names], "dependsOn"?: [add-on names], "features"?: [feature names], "usageLimitsExtensions"?: {limit name: number}}]}
@@ -33,6 +34,7 @@ Every name has 3 to 60 characters.`;
 interface DesignFeature {
   name: string;
   description: string;
+  tag: string;
   type: string;
   integrationType?: string;
   automationType?: string;
@@ -83,6 +85,7 @@ export function buildPricingYaml(raw: unknown, today: string): string {
     return {
       name: name(item.name, `${where}.name`),
       description: text(item.description, `${where}.description`, DESIGN_LIMITS.descriptionLength),
+      tag: text(item.tag, `${where}.tag`, DESIGN_LIMITS.nameLength),
       type,
       ...(type === 'INTEGRATION' ? { integrationType: oneOf(item.integrationType, INTEGRATION_TYPES, 'API') } : {}),
       ...(type === 'AUTOMATION' ? { automationType: oneOf(item.automationType, AUTOMATION_TYPES, 'TASK_AUTOMATION') } : {}),
@@ -191,6 +194,7 @@ export function buildPricingYaml(raw: unknown, today: string): string {
       feature.name,
       {
         description: feature.description,
+        ...(feature.tag ? { tag: feature.tag } : {}),
         valueType: 'BOOLEAN',
         defaultValue: false,
         type: feature.type,
@@ -255,7 +259,17 @@ export function buildPricingYaml(raw: unknown, today: string): string {
       ])
     );
   }
-  return YAML.stringify(document, { lineWidth: 0 });
+  return YAML.stringify(arrange(document), { lineWidth: 0 });
+}
+
+/** The features by tag and in the recommended order, whatever order the model gave them, and each plan's as they are listed above it. */
+function arrange(document: Record<string, unknown>): unknown {
+  const arranged = orderFeatures(settleSuggestedTags(null, document)) as Record<string, any>;
+  const order = Object.keys(arranged.features);
+  for (const plan of Object.values<any>(arranged.plans ?? {})) {
+    if (plan.features) plan.features = Object.fromEntries(order.filter(feature => feature in plan.features).map(feature => [feature, plan.features[feature]]));
+  }
+  return arranged;
 }
 
 function list(raw: unknown, where: string, max: number): Array<Record<string, unknown>> {

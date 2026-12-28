@@ -25,7 +25,7 @@ export const PRICING_DESIGN_TOOL: LlmTool = {
   function: {
     name: PRICING_DESIGN_TOOL_NAME,
     description:
-      'The method to suggest SaaS pricings with (features, usage limits, plans, add-ons, prices) and, given a pricing, how it fares against it: plans by tier, common and key features, checks and configuration space. ' +
+      'The method to suggest SaaS pricings with (features, usage limits, plans, add-ons, prices) and, given a pricing, how it fares against it: plans by tier, common and key features, checks (number of plans, tags and order of the features among them), the features in the recommended order when they are not in it, and configuration space. ' +
       'Name one in SPHERE (organizationId and pricing, optionally version), an attached YAML (attachmentId) or pass its text (yaml). With none, it returns only the method, to design a pricing from a description.',
     parameters: {
       type: 'object',
@@ -115,8 +115,11 @@ async function readTarget(args: any, actor: OrbitActor, conversation: LeanOrbitC
 
 /** What the model needs of a review: skipped checks and empty lists left out. */
 function forModel(review: PricingReview) {
+  const { tags, featureOrder, ...rest } = review;
   return {
-    ...review,
+    ...rest,
+    ...(tags.length ? { tags } : {}),
+    ...(featureOrder ? { featureOrder } : {}),
     checks: review.checks
       .filter(check => check.status !== 'skip')
       .map(check => ({ title: check.title, status: check.status, ...(check.findings.length ? { findings: check.findings.map(finding => finding.message) } : {}) })),

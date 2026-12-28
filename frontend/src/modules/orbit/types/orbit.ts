@@ -311,6 +311,10 @@ export interface OrbitPricingReview {
   keyFeatures: Array<{ feature: string; from: string }>;
   growingLimits: string[];
   unreachableFeatures: string[];
+  /** The groups of features, in the order users see them (left out by an API older than the web app). */
+  tags?: Array<{ tag: string; features: number }>;
+  /** Every feature in the recommended order, by tag; null when they already follow it. */
+  featureOrder?: Array<{ tag: string | null; features: string[] }> | null;
   configurationSpace: { size: number; exact: boolean };
   checks: OrbitReviewCheck[];
 }

@@ -1,4 +1,16 @@
 import type { Pricing } from 'pricing4ts';
+import {
+  describeFeature,
+  FeatureGroup,
+  featureOrderProblem,
+  MANY_FEATURES,
+  MIN_FEATURES_PER_TAG,
+  offered,
+  orphanFeatures,
+  recommendedFeatureGroups,
+  tagsInOrder,
+  valueOf,
+} from './orbitFeatureOrder';
 
 /**
  * Checks a pricing against the SaaS pricing design method ("SaaS prification")
@@ -14,13 +26,14 @@ import type { Pricing } from 'pricing4ts';
 
 /** The method the suggestions follow, as the model is told it. Kept short: it goes in prompts. */
 export const PRIFICATION_METHOD = `SaaS pricing design method ("SaaS prification", García-Fernández et al., WESOACS 2024):
-1. Features: list everything the product offers, and the dependencies between features. Essential features are the core that every plan keeps, now and later; not every product has them. Never add a feature the product lacks.
+1. Features: list everything the product offers, and the dependencies between features. Each one goes in at least one plan or add-on, or is on by default: extending a usage limit does not give the feature. If you cannot tell where one goes, name it and ask the user; in a pricing that already has features nobody can get, only point them out and offer to place them. Essential features are the core that every plan keeps, now and later; not every product has them. Never add a feature the product lacks.
 2. Key features have high perceived value and make some customers upgrade (e.g. advanced log filtering, CI/CD integration). Common features are in every plan; a usage limit on a common feature (projects, seats, runs per month, storage) turns it into a key feature, because customers upgrade as their usage grows.
-3. Structure: if customer segments share no common feature, build the pricing on add-ons only (or split the product). Otherwise use 3 to 4 plans, plus add-ons for key features only some groups need and to extend limits. Every plan and add-on brings at least one new key feature.
+3. Structure: if customer segments share no common feature, build the pricing on add-ons only (or split the product). Otherwise use 3 to 4 plans, plus add-ons for key features only some groups need and to extend limits. More than 4 plans is bad practice: if the product seems to need them or the user asks for them, suggest at most 4 and end your answer by asking the user expressly whether they really need more; suggest more only after they say yes. Never drop plans from a pricing that already has more: point it out and ask. Every plan and add-on brings at least one new key feature.
 4. Distribution: each higher plan keeps everything of the one below and adds at least one key feature or a higher limit on a key feature. Every subscription (exactly one plan, or none when there are no plans, plus add-ons) must be valid: an add-on is offered only with plans where it can be bought, together with the add-ons it depends on.
 5. Usage limit values follow the expected usage of each type of customer and widen with each plan.
 6. Prices follow a strategy: demand-driven (from the value customers perceive; the best when that is known), penetration (low, to win price-sensitive customers) or skimming (high at first, lowered later); trial and error (derivative-follower) does worse. Each plan must cover the operating cost (OpEx) of a customer who uses all of it. Offer monthly billing and discounted annual billing.
-7. The configuration space (every valid subscription) measures how hard the pricing is to run: at most plans × 2^add-ons.`;
+7. The configuration space (every valid subscription) measures how hard the pricing is to run: at most plans × 2^add-ons.
+8. Presentation: with ${MANY_FEATURES} features or more, group the ones alike (at least ${MIN_FEATURES_PER_TAG}) under a tag: the root "tags" list declares it and each feature names it in "tag"; without clear groups, no tags, and keep the ones the pricing has. Features with a usage limit go first, then the boolean ones, then the numbers and the texts last, each from the feature most plans include to the one the fewest do. With tags, features without one go first, then each tag in the order of "tags", with that same order inside.`;
 
 export type ReviewSeverity = 'error' | 'warning' | 'suggestion';
 export type ReviewStatus = 'pass' | 'warn' | 'fail' | 'tip' | 'skip';
@@ -44,7 +57,10 @@ export type ReviewCheckId =
   | 'tier-value'
   | 'add-on-value'
   | 'subscription-consistency'
-  | 'billing';
+  | 'billing'
+  | 'feature-coverage'
+  | 'feature-tags'
+  | 'feature-order';
 
 export interface PricingReview {
   /** Plans from the cheapest up: the tier order the checks use. */
@@ -56,8 +72,12 @@ export interface PricingReview {
   keyFeatures: Array<{ feature: string; from: string }>;
   /** Usage limits that widen from plan to plan. */
   growingLimits: string[];
-  /** Features no plan or add-on gives. */
+  /** Features no plan or add-on includes. */
   unreachableFeatures: string[];
+  /** The groups of features, in the order users see them, with how many each has. */
+  tags: Array<{ tag: string; features: number }>;
+  /** Every feature in the recommended order, by tag (null for the ones without one); null when they already follow it. */
+  featureOrder: FeatureGroup[] | null;
   configurationSpace: { size: number; exact: boolean };
   checks: ReviewCheck[];
 }
@@ -70,6 +90,9 @@ const CHECK_TITLES: Record<ReviewCheckId, string> = {
   'add-on-value': 'Each add-on adds something its plans lack',
   'subscription-consistency': 'Every add-on can be part of a valid subscription',
   billing: 'Monthly and discounted annual billing',
+  'feature-coverage': 'Every feature is in a plan or an add-on',
+  'feature-tags': 'Similar features share a tag',
+  'feature-order': 'Features in order: usage limits, booleans, numbers and texts',
 };
 
 /** Up to this many add-ons the configuration space is counted exactly; past it, only bounded. */
@@ -134,16 +157,17 @@ export function reviewPricing(pricing: Pricing | AnyMap): PricingReview {
     if (first) keyFeatures.push({ feature, from: first.name });
     else if (addOns.some(addOn => addOn.features.includes(feature))) keyFeatures.push({ feature, from: 'add-on' });
   }
-  const unreachableFeatures = featureNames.filter(
-    feature =>
-      !tiers.some(tier => offered(features[feature], tier.features[feature])) &&
-      !addOns.some(addOn => addOn.features.includes(feature))
-  );
+  const unreachableFeatures = orphanFeatures(pricing);
   const growingLimits = Object.keys(usageLimits).filter(
     limit =>
       !isMinimum(limit) &&
       tiers.some((tier, index) => index > 0 && compareValues(tier.limits[limit], tiers[index - 1].limits[limit]) > 0)
   );
+
+  const tags = tagsInOrder(pricing).map(tag => ({
+    tag,
+    features: Object.values(features).filter(feature => typeof feature?.tag === 'string' && feature.tag.trim() === tag).length,
+  }));
 
   const checks: ReviewCheck[] = [
     check('plan-structure', planStructure(tiers.length, addOns.length)),
@@ -153,6 +177,9 @@ export function reviewPricing(pricing: Pricing | AnyMap): PricingReview {
     check('add-on-value', addOnValue(addOns, tiers, features)),
     check('subscription-consistency', subscriptionConsistency(addOns, planNames)),
     check('billing', billingFindings(pricing.billing, tiers)),
+    check('feature-coverage', featureCoverage(unreachableFeatures, featureNames.length, tiers.length + addOns.length)),
+    check('feature-tags', featureTagFindings(featureNames.length, tags)),
+    check('feature-order', featureOrderFindings(pricing, featureNames.length)),
   ];
 
   return {
@@ -168,6 +195,9 @@ export function reviewPricing(pricing: Pricing | AnyMap): PricingReview {
     keyFeatures: keyFeatures.slice(0, MAX_LISTED),
     growingLimits: growingLimits.slice(0, MAX_LISTED),
     unreachableFeatures: unreachableFeatures.slice(0, MAX_LISTED),
+    tags: tags.slice(0, MAX_LISTED),
+    // Whole, however many there are: it is there to be followed.
+    featureOrder: featureOrderProblem(pricing) ? recommendedFeatureGroups(pricing) : null,
     configurationSpace: configurationSpace(addOns, planNames),
     checks,
   };
@@ -351,6 +381,41 @@ function billingFindings(billing: unknown, tiers: Tier[]): Findings {
     : [{ severity: 'suggestion', message: 'Only monthly billing: a discounted annual subscription rewards long-term customers and makes revenue more predictable.' }];
 }
 
+function featureCoverage(orphans: string[], features: number, offers: number): Findings {
+  // Without plans or add-ons nothing can be subscribed to, which plan-structure says.
+  if (features === 0 || offers === 0) return null;
+  if (orphans.length === 0) return [];
+  const them = orphans.length === 1 ? 'it' : 'them';
+  return [{ severity: 'warning', message: `No plan or add-on includes ${list(orphans, ', ', MAX_LISTED)}, so no customer can have ${them}.` }];
+}
+
+function featureTagFindings(features: number, tags: Array<{ tag: string; features: number }>): Findings {
+  if (tags.length === 0) {
+    if (features < MANY_FEATURES) return null;
+    return [{ severity: 'suggestion', message: `${features} features and no tags: group the ones alike under a tag, so customers can find their way around them.` }];
+  }
+  const findings: ReviewFinding[] = [];
+  const empty = tags.filter(item => item.features === 0).map(item => item.tag);
+  const small = tags.filter(item => item.features > 0 && item.features < MIN_FEATURES_PER_TAG).map(item => item.tag);
+  if (small.length) findings.push({ severity: 'suggestion', message: `Only one feature has the tag ${list(small, ' or ')}: a tag is for features that go together.` });
+  if (empty.length) findings.push({ severity: 'suggestion', message: `No feature has the tag ${list(empty, ' or ')}.` });
+  return findings;
+}
+
+function featureOrderFindings(pricing: Pricing | AnyMap, features: number): Findings {
+  if (features < 2) return null;
+  const problem = featureOrderProblem(pricing);
+  if (!problem) return [];
+  const [early, late] = [describeFeature(pricing, problem.early), describeFeature(pricing, problem.late)];
+  return [{
+    severity: 'suggestion',
+    message:
+      problem.reason === 'order'
+        ? `${early} comes before ${late}.`
+        : `${early} comes before ${late}, which belongs to an earlier group: features without a tag go first, then each tag together.`,
+  }];
+}
+
 /**
  * Valid subscriptions: one plan (or none when there are no plans) and add-ons
  * available for it, with their dependencies and without exclusions; quantities
@@ -430,22 +495,6 @@ function limitValues(usageLimits: AnyMap, planLimits: unknown): AnyMap {
   return values;
 }
 
-/** A plan's value: its own `value`, or the default of the feature or limit. */
-function valueOf(entry: any, definition: any): unknown {
-  if (entry && typeof entry === 'object' && 'value' in entry && entry.value !== undefined && entry.value !== null) return entry.value;
-  return definition?.defaultValue;
-}
-
-/** Whether a value gives the feature: true, a positive number or a non-empty text or list. */
-function offered(definition: any, value: unknown): boolean {
-  if (value === undefined || value === null) return false;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value > 0;
-  if (typeof value === 'string') return value.trim() !== '' && !/^(none|no|false)$/i.test(value.trim());
-  if (Array.isArray(value)) return value.length > 0;
-  return definition !== undefined;
-}
-
 /** A limit that sets a minimum (minimumUsers, minSeats), where less is not worse: left out of the comparisons. */
 function isMinimum(limit: string): boolean {
   return /^min(imum)?([A-Z_\d]|$)/.test(limit);
@@ -475,10 +524,10 @@ function isMap(value: unknown): value is AnyMap {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function list(names: string[]): string {
-  const shown = names.slice(0, 4);
+function list(names: string[], separator = ', ', max = 4): string {
+  const shown = names.slice(0, max);
   const rest = names.length - shown.length;
-  return rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(', ');
+  return rest > 0 ? `${shown.join(separator)} and ${rest} more` : shown.join(separator);
 }
 
 /** The review as compact text, for a model to read with the document. */
@@ -489,7 +538,7 @@ export function reviewAsText(review: PricingReview): string {
     `Common features: ${review.commonFeatures.join(', ') || 'none'}`,
     `Key features: ${review.keyFeatures.map(item => `${item.feature} (from ${item.from})`).join(', ') || 'none'}`,
     `Usage limits that widen with the plans: ${review.growingLimits.join(', ') || 'none'}`,
-    ...(review.unreachableFeatures.length ? [`Features nothing gives: ${review.unreachableFeatures.join(', ')}`] : []),
+    ...(review.tags.length ? [`Tags: ${review.tags.map(item => `${item.tag} (${item.features})`).join(', ')}`] : []),
     `Configuration space: ${review.configurationSpace.exact ? '' : 'at most '}${review.configurationSpace.size} subscriptions`,
     'Checks:',
     ...review.checks

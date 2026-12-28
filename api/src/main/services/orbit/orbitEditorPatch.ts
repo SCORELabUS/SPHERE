@@ -1,4 +1,5 @@
 import YAML, { isMap, isPair, isScalar, isSeq, type Document, type Node, type Pair, type YAMLMap } from 'yaml';
+import { cleanTag, declareTags, orderFeatures, placeNewFeatures, RECOMMENDED_ORDER, tagsInOrder, withTag } from './orbitFeatureOrder';
 
 /**
  * How ORBIT's changes to a pricing in the editor are applied: a JSON Patch
@@ -48,8 +49,16 @@ export function parseJsonPatch(raw: unknown): PatchOperation[] {
     }
     if (op === 'remove') return { op, path };
     if (!('value' in item)) throw new PatchError(`${where} (${op}) needs a "value".`);
-    return { op: op as 'add' | 'replace' | 'test', path, value: (item as Record<string, unknown>).value };
+    return { op: op as 'add' | 'replace' | 'test', path, value: withInfinity((item as Record<string, unknown>).value) };
   });
+}
+
+/** JSON has no infinity, so the model writes an unlimited value as YAML does, in quotes: ".inf". */
+function withInfinity(value: unknown): unknown {
+  if (typeof value === 'string' && /^\+?\.inf$/i.test(value.trim())) return Number.POSITIVE_INFINITY;
+  if (Array.isArray(value)) return value.map(withInfinity);
+  if (isPlainObject(value)) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, withInfinity(inner)]));
+  return value;
 }
 
 /** Applies a JSON Patch to a copy of `document` and returns the copy. */
@@ -99,6 +108,7 @@ export const ORDERABLE_MAPS = ['plans', 'addOns', 'features', 'usageLimits'];
  * {"plans": ["BASIC", "SILVER", "GOLD"]}: the entries listed take the places
  * they held among themselves, in the listed order, and the others stay put.
  * Cheaper and surer than a patch, which can only reorder by writing a map again.
+ * {"features": "recommended"} puts them all in the order of `orbitFeatureOrder.ts`.
  */
 export function applyOrder(document: unknown, raw: unknown): unknown {
   if (raw === undefined || raw === null) return document;
@@ -108,6 +118,10 @@ export function applyOrder(document: unknown, raw: unknown): unknown {
     const map = isPlainObject(result) ? result[name] : undefined;
     if (!ORDERABLE_MAPS.includes(name) || !isPlainObject(map) || !isPlainObject(result)) {
       throw new PatchError(`"order" reorders only ${ORDERABLE_MAPS.join(', ')} that the document has, not "${name}".`);
+    }
+    if (name === 'features' && list === RECOMMENDED_ORDER) {
+      result = orderFeatures(result);
+      continue;
     }
     if (!Array.isArray(list) || list.some(key => typeof key !== 'string')) {
       throw new PatchError(`"order.${name}" must be a list of names.`);
@@ -123,10 +137,40 @@ export function applyOrder(document: unknown, raw: unknown): unknown {
 }
 
 /**
+ * Gives features a tag as the model's "tags" lists them, e.g.
+ * {"Security": ["sso", "auditLog"]}: a few words per feature, where a patch
+ * needs an operation for each. The features not listed keep theirs.
+ */
+export function applyTags(document: unknown, raw: unknown): unknown {
+  if (raw === undefined || raw === null) return document;
+  if (!isPlainObject(raw)) throw new PatchError('"tags" must be an object such as {"Security": ["sso", "auditLog"]}.');
+  if (Object.keys(raw).length === 0) return document;
+  if (!isPlainObject(document) || !isPlainObject(document.features)) throw new PatchError('"tags" groups features, and the document has none.');
+  const features = { ...document.features };
+  const known = tagsInOrder(document);
+  const given = new Set<string>();
+  for (const [name, list] of Object.entries(raw)) {
+    const tag = cleanTag(name, known);
+    if (!tag) throw new PatchError('"tags" has a tag without a name.');
+    if (!Array.isArray(list) || list.some(item => typeof item !== 'string')) throw new PatchError(`"tags.${name}" must be a list of feature names.`);
+    for (const key of list as string[]) {
+      const feature = Object.prototype.hasOwnProperty.call(features, key) ? features[key] : undefined;
+      if (!isPlainObject(feature)) throw new PatchError(`"tags.${name}" names "${key}", which is not in features.`);
+      if (given.has(key)) throw new PatchError(`"tags" names "${key}" twice: a feature has one tag.`);
+      given.add(key);
+      features[key] = withTag(feature, tag);
+    }
+    if (!known.includes(tag)) known.push(tag);
+  }
+  return { ...document, features };
+}
+
+/**
  * JSON Patch can only append a new key, so a plan or add-on the patch added at
  * the end of its map goes after the last one that costs no more (before the
  * first priced one if it is the cheapest), as long as the others rise in price.
- * One without a numeric price stays last; nothing else moves.
+ * One without a numeric price stays last. New features go where the recommended
+ * order puts them, with their tags declared; nothing else moves.
  */
 export function placeNewEntries(before: unknown, after: unknown): unknown {
   if (!isPlainObject(before) || !isPlainObject(after)) return after;
@@ -138,7 +182,7 @@ export function placeNewEntries(before: unknown, after: unknown): unknown {
     const placed = placeByPrice(Object.keys(old), next);
     if (placed) result = { ...result, [name]: placed };
   }
-  return result;
+  return placeNewFeatures(before, declareTags(before, result));
 }
 
 function placeByPrice(oldKeys: string[], next: Record<string, unknown>): Record<string, unknown> | null {
@@ -365,8 +409,9 @@ class SplicingWriter {
 
   /**
    * Splices that put the entries of each block map in the order `next` gives
-   * them, moving each entry's own text; blank lines and comments between
-   * entries stay where they were, and entries `next` drops keep their place.
+   * them, moving each entry's own text and the comment right above it; blank
+   * lines and other comments between entries stay where they were, and entries
+   * `next` drops keep their place.
    * Maps that cannot be followed are left to `node`, which writes them again.
    */
   reorder(node: Node, next: unknown, depth: number): Splice[] {
@@ -390,6 +435,11 @@ class SplicingWriter {
     const ends = pairs.map(pair => this.pairEnd(pair));
     if (pairs.some((pair, index) => this.text.slice(starts[index], (pair.key as Node).range![0]).trim() !== '')) return [];
     if (ends.some((end, index) => index < pairs.length - 1 && end > starts[index + 1])) return [];
+    pairs.forEach((pair, index) => {
+      const column = this.columnOf((pair.key as Node).range![0]);
+      ends[index] = this.commentsBelow(ends[index], column);
+      starts[index] = this.commentsAbove(starts[index], column, index > 0 ? ends[index - 1] : 0);
+    });
     const blocks = pairs.map((_, index) => {
       const block = this.text.slice(starts[index], ends[index]);
       return block.endsWith('\n') ? block : `${block}\n`;
@@ -402,6 +452,31 @@ class SplicingWriter {
       if (index < keys.length - 1) text += this.text.slice(ends[index], starts[index + 1]);
     });
     return [{ start: starts[0], end: ends[ends.length - 1], text }];
+  }
+
+  /** Where the comment lines right above an entry start, up to a blank line, the entry before or a comment of an outer level. */
+  private commentsAbove(start: number, column: number, floor: number): number {
+    let at = start;
+    while (at > floor) {
+      const previous = this.lineStart(at - 1);
+      const comment = /^( *)#/.exec(this.text.slice(previous, at));
+      if (previous < floor || !comment || comment[1].length !== column) break;
+      at = previous;
+    }
+    return at;
+  }
+
+  /** Where the comment lines right below an entry end, when they are indented as part of it. */
+  private commentsBelow(end: number, column: number): number {
+    let at = end;
+    while (at < this.text.length) {
+      const newline = this.text.indexOf('\n', at);
+      const next = newline === -1 ? this.text.length : newline + 1;
+      const comment = /^( *)#/.exec(this.text.slice(at, next));
+      if (!comment || comment[1].length <= column) break;
+      at = next;
+    }
+    return at;
   }
 
   private renderPair(key: string, value: unknown, column: number): string {
@@ -582,12 +657,18 @@ function startsWith(path: string[], prefix: string[]): boolean {
 }
 
 function clone<T>(value: T): T {
-  return value === undefined ? value : JSON.parse(JSON.stringify(value));
+  // Not through JSON, which turns .inf (an unlimited usage limit) into null.
+  return structuredClone(value);
 }
 
 /** Same data, keys in the same order: the order of plans and features is shown to users. */
 export function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(a, writeInfinity) === JSON.stringify(b, writeInfinity);
+}
+
+/** JSON writes .inf as null: an unlimited value is not the same as none. */
+function writeInfinity(_key: string, value: unknown): unknown {
+  return typeof value === 'number' && !Number.isFinite(value) ? String(value) : value;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
