@@ -405,7 +405,7 @@ class OrganizationController {
 
   async revokeInvitation(req: any, res: any) {
     try {
-      await this.organizationService.revokeInvitation(req.params.invitationId);
+      await this.organizationService.revokeInvitation(req.params.organizationId, req.params.invitationId);
       res.json({ message: 'Invitation revoked.' });
     } catch (err: any) {
       const { status, message } = handleError(err);

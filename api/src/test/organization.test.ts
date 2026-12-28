@@ -3031,6 +3031,48 @@ describe('Organizations API integration', () => {
       expect(response.body.error).toBeDefined();
     });
 
+    it('returns 404 and keeps the invitation when it belongs to another organization', async () => {
+      const { user: ownerA, organizationId: orgA } = await createAndLoginUser('USER');
+      const { user: ownerB, organizationId: orgB } = await createAndLoginUser('USER');
+      const invitationOfB = await createTestInvitation(orgB, ownerB.id);
+
+      const response = await request(app)
+        .delete(`${BASE_PATH}/orgs/${orgA}/invitations/${invitationOfB.id}`)
+        .set('Authorization', `Bearer ${ownerA.token}`);
+
+      expect(response.status).toBe(404);
+      expect(await OrganizationInvitationMongoose.findById(invitationOfB.id)).not.toBeNull();
+
+      const preview = await request(app)
+        .get(`${BASE_PATH}/orgs/invitations/preview/${invitationOfB.code}`)
+        .set('Authorization', `Bearer ${ownerA.token}`);
+      expect(preview.status).toBe(200);
+    });
+
+    it('returns 404 when a global ADMIN names another organization in the URL', async () => {
+      const { organizationId: orgA } = await createAndLoginUser('USER');
+      const { user: ownerB, organizationId: orgB } = await createAndLoginUser('USER');
+      const invitationOfB = await createTestInvitation(orgB, ownerB.id);
+
+      const response = await request(app)
+        .delete(`${BASE_PATH}/orgs/${orgA}/invitations/${invitationOfB.id}`)
+        .set('Authorization', `Bearer ${adminUser.token}`);
+
+      expect(response.status).toBe(404);
+      expect(await OrganizationInvitationMongoose.findById(invitationOfB.id)).not.toBeNull();
+    });
+
+    it('returns 404, not 500, for a malformed invitation id', async () => {
+      const { user: owner, organizationId } = await createAndLoginUser('USER');
+
+      const response = await request(app)
+        .delete(`${BASE_PATH}/orgs/${organizationId}/invitations/not-an-id`)
+        .set('Authorization', `Bearer ${owner.token}`);
+
+      expect(response.status).toBe(404);
+      expect(response.body.error).toBeDefined();
+    });
+
     it('returns 404 when organization does not exist', async () => {
       const fakeOrgId = '68050bd09890322c57842f6f';
       const fakeInvitationId = '68050bd09890322c57842f72';

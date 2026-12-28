@@ -4157,10 +4157,10 @@ paths:
         - **ADMIN** (global): Can revoke invitations for any organization.
         - **USER**: Must have the `OWNER` or `ADMIN` role within the organization.
 
-        **Note**: The `organizationId` path parameter is used for organization context
-        resolution (auth and permission checks), but the actual deletion targets the
-        invitation by its own `invitationId`. The invitation is permanently removed from
-        the database.
+        **Note**: Only invitations of the organization in the path are revoked: permissions
+        are checked on that organization, so an `invitationId` of another organization
+        answers `404` like a missing one and is left untouched. The invitation is
+        permanently removed from the database.
 
       tags:
         - Organizations
@@ -4187,7 +4187,10 @@ paths:
             Insufficient permissions — the user must have OWNER or ADMIN role within
             the organization (or be a global ADMIN)
         '404':
-          description: Invitation not found — no invitation exists with the given ID
+          description: |
+            Invitation not found — no invitation of this organization has the given ID
+            (including invitations of other organizations and malformed IDs), or the
+            organization does not exist
         default:
           description: Unexpected error
           content:

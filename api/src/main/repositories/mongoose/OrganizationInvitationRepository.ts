@@ -32,8 +32,13 @@ class OrganizationInvitationRepository extends RepositoryBase {
     return OrganizationInvitationMongoose.findOneAndUpdate({ _id: id }, { $inc: { useCount: 1 } }, { new: true });
   }
 
-  async destroy(id: string) {
-    const result = await OrganizationInvitationMongoose.deleteOne({ _id: id });
+  /** Deletes the invitation only if it belongs to the organization; false when there is none. */
+  async destroyInOrganization(organizationId: string, id: string) {
+    if (!mongoose.isValidObjectId(organizationId) || !mongoose.isValidObjectId(id)) return false;
+    const result = await OrganizationInvitationMongoose.deleteOne({
+      _id: new mongoose.Types.ObjectId(id),
+      _organizationId: new mongoose.Types.ObjectId(organizationId),
+    });
     return result?.deletedCount === 1;
   }
 
