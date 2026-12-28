@@ -1,0 +1,73 @@
+1
+00:00:01,033 --> 00:00:04,933
+It’s taken Ana all afternoon
+to figure out how her story ends.
+
+2
+00:00:05,233 --> 00:00:08,467
+And just when she’s ready
+to write that last paragraph,
+
+3
+00:00:08,667 --> 00:00:12,200
+her focus timer tells her
+she’s done for the day.
+
+4
+00:00:12,433 --> 00:00:15,400
+She’s used all three sessions
+on the Basic plan.
+
+5
+00:00:16,233 --> 00:00:18,867
+Now, imagine you built that app.
+
+6
+00:00:19,300 --> 00:00:22,100
+Your team wants to raise
+the limit to five.
+
+7
+00:00:22,433 --> 00:00:25,333
+Should you really have to ship
+a new build for that?
+
+8
+00:00:25,533 --> 00:00:28,800
+With SPHERE, you change
+the limit on the plan
+
+9
+00:00:28,933 --> 00:00:30,200
+and publish it.
+
+10
+00:00:30,567 --> 00:00:32,567
+On the next sync, SPACE
+
+11
+00:00:32,567 --> 00:00:36,100
+validates the change
+and updates Ana’s contract.
+
+12
+00:00:36,667 --> 00:00:40,267
+Her app shows the new limit.
+The server enforces it.
+
+13
+00:00:40,567 --> 00:00:43,233
+And those three sessions
+she’s already used?
+
+14
+00:00:43,433 --> 00:00:44,667
+They still count.
+
+15
+00:00:44,800 --> 00:00:46,633
+So Ana’s got two more.
+
+16
+00:00:51,400 --> 00:00:54,633
+Turns out, she only needed one.

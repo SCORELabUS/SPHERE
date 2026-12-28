@@ -1,0 +1,32 @@
+{
+  "name": "sphere-space-film",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.tsx",
+    "audio": "python3 scripts/sound.py",
+    "check": "tsc --noEmit",
+    "render": "node scripts/render.mjs",
+    "proof": "node scripts/render.mjs --proof",
+    "verify": "python3 scripts/verify.py",
+    "layout": "node scripts/layout.mjs",
+    "glass": "sh scripts/glass.sh"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "6.0.0",
+    "@fontsource-variable/jetbrains-mono": "6.0.0",
+    "@remotion/bundler": "^4.0.551",
+    "@remotion/cli": "^4.0.551",
+    "@remotion/renderer": "^4.0.551",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "lucide-react": "1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.551",
+    "typescript": "^5.9.3",
+    "yaml": "2.9.1"
+  }
+}

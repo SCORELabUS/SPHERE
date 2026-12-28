@@ -1,0 +1,9 @@
+node_modules/
+tmp/
+.DS_Store
+*.log
+public/glass/
+
+# Keep intermediate exports local. Source footage lives under v3/takes.
+/*.mp4
+!/SPHERE-SPACE-EN-V3.3.mp4
