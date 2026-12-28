@@ -13,6 +13,7 @@ import { addLastPricingUpdateAggregator } from './aggregators/pricingCollections
 import { CollectionIndexQueryParams } from '../../types/services/PricingCollection';
 import { OrgUserPermissionsContext } from '../../types/policies';
 import { getCollectionsAggregator } from './aggregators/pricingCollections/get-collections';
+import { collectionImportingOutput } from './aggregators/pricingCollections/refactor-output';
 import { escapeRegex } from '../../utils/regex';
 
 class PricingCollectionRepository extends RepositoryBase {
@@ -129,6 +130,7 @@ class PricingCollectionRepository extends RepositoryBase {
             analytics: 1,
             data: 1,
             lastUpdate: 1,
+            importing: collectionImportingOutput,
           },
         },
       ]);

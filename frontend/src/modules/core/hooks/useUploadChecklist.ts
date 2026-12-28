@@ -13,8 +13,9 @@ export interface UploadChecklist {
   /** Answers the question the checklist is asking. */
   answer: (value: boolean) => void;
   /**
-   * Leaves the checklist. While checks run it stays open; while it asks, leaving
-   * answers no; once it is over, the flow's next step (if any) follows.
+   * Leaves the checklist. While checks run it stays open, unless the rest goes on
+   * in SPHERE (`background`): then the flow stops showing it and SPHERE goes on.
+   * While it asks, leaving answers no; once it is over, the flow's next step (if any) follows.
    */
   close: () => void;
 }
@@ -46,7 +47,14 @@ export function useUploadChecklist(paceMs: number = CHECK_PACE_MS): UploadCheckl
       runRef.current?.answer(false);
       return;
     }
-    if (current.phase === 'running') return;
+    if (current.phase === 'running') {
+      if (!current.background) return;
+      runRef.current?.detach();
+      runRef.current = null;
+      setState(null);
+      current.background.onLeave?.();
+      return;
+    }
     runRef.current = null;
     setState(null);
     current.done?.onDone?.();

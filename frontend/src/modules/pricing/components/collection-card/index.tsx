@@ -1,6 +1,9 @@
 import { FiFileText } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import { useRouter } from '../../../core/hooks/useRouter';
+import { useCollectionImports } from '../../../collection-import/hooks/useCollectionImports';
+import type { CollectionImporting } from '../../../collection-import/types';
+import { collectionProgress } from '../../../collection-import/utils/collection-import';
 
 interface CollectionEntry {
   id: string;
@@ -8,6 +11,8 @@ interface CollectionEntry {
   slug: string;
   organization: { id: string; name: string; displayName: string; avatar: string };
   numberOfPricings: number;
+  /** Only while the pricings of its ZIP are being added. */
+  importing?: CollectionImporting | null;
 }
 
 interface Props {
@@ -17,6 +22,9 @@ interface Props {
 
 export default function CollectionCard({ collection, termCount }: Props) {
   const router = useRouter();
+  const { forCollection } = useCollectionImports();
+  // Live when its upload is followed in this page; otherwise as the listing read it.
+  const importing = collectionProgress(collection.importing, forCollection(collection.id));
 
   return (
     <motion.div
@@ -48,6 +56,15 @@ export default function CollectionCard({ collection, termCount }: Props) {
           </svg>
           {collection.numberOfPricings} {collection.numberOfPricings === 1 ? 'pricing' : 'pricings'}
         </span>
+        {importing && (
+          <span
+            className="inline-flex items-center gap-1 rounded bg-tp-cream px-1.5 py-0.5 font-medium text-tp-ink"
+            title="SPHERE is adding the pricings of the uploaded ZIP"
+          >
+            <span className="h-2.5 w-2.5 rounded-full border-[1.5px] border-tp-primary/30 border-t-tp-primary motion-safe:animate-spin" aria-hidden="true" />
+            Processing {importing.processed}/{importing.total}
+          </span>
+        )}
         {termCount !== undefined && (
           <span className="inline-flex items-center gap-1 rounded bg-tp-surface px-1.5 py-0.5">
             <FiFileText className="h-3 w-3" aria-hidden />

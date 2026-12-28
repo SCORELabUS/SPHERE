@@ -15,6 +15,7 @@ const kindIcons: Record<string, string> = {
   CollectionShared: 'mdi:folder-shared',
   PricingUpdated: 'mdi:file-replace',
   PricingPullRequest: 'mdi:source-pull',
+  CollectionImport: 'mdi:file-upload-outline',
 };
 
 function timeAgo(dateString: string): string {

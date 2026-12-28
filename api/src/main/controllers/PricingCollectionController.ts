@@ -3,6 +3,7 @@ import { hasBetaFeatures } from '../middlewares/BetaFeaturesMiddleware';
 import container from '../config/container';
 import PricingCollectionService from '../services/PricingCollectionService.js';
 import PricingService from '../services/PricingService.js';
+import CollectionImportService from '../services/CollectionImportService.js';
 import { CollectionIndexQueryParams } from '../types/services/PricingCollection.js';
 import path from 'path';
 import archiver from 'archiver';
@@ -14,10 +15,12 @@ import { MAX_STORED_PRICING_BYTES, readPricingFile } from '../utils/pricing-file
 class PricingCollectionController {
   private readonly pricingCollectionService: PricingCollectionService;
   private readonly pricingService: PricingService;
+  private readonly collectionImportService: CollectionImportService;
 
   constructor() {
     this.pricingCollectionService = container.resolve('pricingCollectionService');
     this.pricingService = container.resolve('pricingService');
+    this.collectionImportService = container.resolve('collectionImportService');
     this.index = this.index.bind(this);
     this.indexByOrganizationId = this.indexByOrganizationId.bind(this);
     this.indexByOrganizationAsMember = this.indexByOrganizationAsMember.bind(this);
@@ -216,15 +219,32 @@ class PricingCollectionController {
     }
   }
 
+  /**
+   * Creates a collection from a ZIP. Its pricings are added in the background
+   * (CollectionImportService): with `Prefer: respond-async` the answer is 202
+   * with the import, at once; without it the request waits for the end and
+   * answers 201 as it always did.
+   */
   async bulkCreate(req: any, res: any) {
     try {
-      const [collection, pricingsWithErrors] = await this.pricingCollectionService.bulkCreate(
+      const background = /(^|[\s,])respond-async([\s,;]|$)/i.test(String(req.get?.('Prefer') ?? ''));
+      const { job, collection } = await this.collectionImportService.start(
         req.file,
         req.body,
         req.params.organizationId,
         req.user
       );
-      res.status(201).json({ collection, pricingsWithErrors });
+      if (background) {
+        const baseUrl = (process.env.BASE_URL_PATH ?? '') + '/api/v1';
+        res.set('Preference-Applied', 'respond-async');
+        res.set('Location', `${baseUrl}/collection-imports/${job.id}`);
+        res.status(202).json({ import: job, collection });
+        return;
+      }
+      const finished = await this.collectionImportService.waitFor(job.id);
+      if (finished.status === 'failed') throw new Error(finished.error ?? 'The collection upload failed.');
+      const { importing: _importing, ...created } = collection as typeof collection & { importing?: unknown };
+      res.status(201).json({ collection: created, pricingsWithErrors: finished.pricingsWithErrors });
     } catch (err: any) {
       const { status, message } = handleError(err);
       res.status(status).send({ error: message });

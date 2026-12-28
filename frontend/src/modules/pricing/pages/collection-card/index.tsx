@@ -25,6 +25,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import type { Collection } from '../../types/collection';
 import CollectionCardSkeleton from '../../../core/components/skeletons/collection-card-skeleton';
 import PrivateAccessFallback from '../../components/private-access-fallback';
+import CollectionImportStatus from '../../../collection-import/components/collection-import-status';
 
 type Tab = 'consumption-terms' | 'pricings' | 'analytics' | 'settings';
 
@@ -56,7 +57,7 @@ const fmtPrice = (v: number) => `$${v.toFixed(2)}`;
 export default function CollectionCardPage() {
   const { organizationId, collectionSlug } = useParams<{ organizationId: string; collectionSlug: string }>();
   const router = useRouter();
-  const { getCollectionByOrganizationAndSlug, downloadCollection, getCollectionPermissions } = usePricingCollectionsApi();
+  const { getCollectionByOrganizationAndSlug, downloadCollection, getCollectionPermissions, deleteCollection } = usePricingCollectionsApi();
   const { getPricings, removePricingFromCollection } = usePricingsApi();
   const { getOrgPricings } = useOrganizationsApi();
   const { authUser } = useAuth();
@@ -174,6 +175,26 @@ export default function CollectionCardPage() {
     setCollection(updated);
   };
 
+  // The pricings of its ZIP finished arriving: its numbers, analytics and list are read again, in place.
+  const handleImportFinished = () => {
+    if (!organizationId || !collectionSlug) return;
+    getCollectionByOrganizationAndSlug(organizationId, collectionSlug)
+      .then(data => setCollection(data))
+      .catch(() => {});
+  };
+
+  const handleDeleteUploadedCollection = () => {
+    if (!organizationId || !collection) return;
+    customConfirm(
+      `Delete "${collection.name}" and the pricings added from its ZIP? This action is irreversible.`,
+      { danger: true, confirmLabel: 'Delete collection' }
+    ).then(() => {
+      deleteCollection(organizationId, collection.slug, true, termsEnabled)
+        .then(() => router.push('/collections'))
+        .catch(() => customAlert('The collection could not be deleted. Please, try again later.', 'error'));
+    }).catch(() => {});
+  };
+
   const handleSortToggle = () => {
     setSortAsc(!sortAsc);
     setPricingsPage(1);
@@ -289,6 +310,16 @@ export default function CollectionCardPage() {
             </button>
           </div>
         </motion.div>
+
+        {collection && organizationId && (
+          <CollectionImportStatus
+            organizationId={organizationId}
+            collection={collection}
+            canDelete={permissions.DELETE}
+            onDelete={handleDeleteUploadedCollection}
+            onFinished={handleImportFinished}
+          />
+        )}
 
         {/* Stats */}
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...transitionDefault, delay: 0.05 }} className={`mb-6 grid grid-cols-2 gap-3 ${termsEnabled ? 'lg:grid-cols-5' : 'sm:grid-cols-4'}`}>
