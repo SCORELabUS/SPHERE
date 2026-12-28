@@ -548,6 +548,42 @@ describe('Pricing Collections API integration', () => {
       expect(response.body.collections[0].id).toBe(privateCollection.id);
     });
 
+    it('returns 200 and only the collections named by collectionIds, as the listing would list them (Recent Collections)', async () => {
+      const { user, organizationId } = await createAndLoginUser('USER');
+      const { organizationId: memberOrg } = await createTestUser('USER');
+      const { organizationId: foreignOrg } = await createTestUser('USER');
+      await createMembership(user.id, memberOrg, 'MEMBER');
+
+      const first = await createTestCollection({ _organizationId: organizationId, name: `Recent_${randomSuffix()}` });
+      await createTestCollection({ _organizationId: organizationId, private: false });
+      const third = await createTestCollection({ _organizationId: organizationId, private: true });
+      // Same name and slug as `first`, in another organization of the user: never mistaken for it.
+      const twin = await createTestCollection({ _organizationId: memberOrg, name: first.name, private: false });
+      const hiddenPrivate = await createTestCollection({ _organizationId: memberOrg, private: true });
+      const foreignPublic = await createTestCollection({ _organizationId: foreignOrg, private: false });
+
+      const list = (query: string) =>
+        request(app).get(`${BASE_PATH}/users/me/collections?${query}`).set('Authorization', `Bearer ${user.token}`);
+
+      const ids = [first.id, third.id, hiddenPrivate.id, foreignPublic.id];
+      const filtered = await list(`collectionIds=${ids.join(',')}`).expect(200);
+      expect(filtered.body.collections.map((c: any) => c.id).sort()).toEqual([first.id, third.id].sort());
+      expect(filtered.body.total).toBe(2);
+
+      const onlyFirst = await list(`collectionIds=${first.id.toUpperCase()},${first.id}`).expect(200);
+      expect(onlyFirst.body.collections.map((c: any) => [c.id, c.organization.id])).toEqual([[first.id, organizationId]]);
+
+      const twinOnly = await list(`collectionIds=${twin.id}`).expect(200);
+      expect(twinOnly.body.collections.map((c: any) => [c.id, c.organization.id])).toEqual([[twin.id, memberOrg]]);
+
+      const unfiltered = await list('limit=50').expect(200);
+      expect(unfiltered.body.total).toBe(4);
+
+      await list('collectionIds=not-a-collection-id').expect(422);
+      const tooMany = Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(24, '0'));
+      await list(`collectionIds=${tooMany.join(',')}`).expect(422);
+    });
+
     it('returns 200 and filtered collection list when name query parameter is provided', async () => {
       const { user, organizationId } = await createAndLoginUser('USER');
 

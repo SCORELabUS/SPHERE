@@ -67,6 +67,8 @@ export default function CollectionCardPage() {
 
   const termsEnabled = useBetaFeature('consumption-terms');
   const [collection, setCollection] = useState<Collection | null>(null);
+  // The collection whose page this load opened, recorded once among the recent ones.
+  const [visit, setVisit] = useState<{ id: string; name: string; orgId: string; orgName: string } | null>(null);
   const terms = useTermList(
     { org: organizationId, collection: collection?.id },
     termsEnabled && !!organizationId && !!collection?.id
@@ -95,9 +97,20 @@ export default function CollectionCardPage() {
   useEffect(() => {
     if (!organizationId || !collectionSlug) return;
     setIsLoadingCollection(true);
+    setVisit(null);
     getCollectionByOrganizationAndSlug(organizationId, collectionSlug)
       .then(data => {
         setCollection(data);
+        setVisit(
+          data?.id
+            ? {
+                id: data.id,
+                name: data.name ?? collectionSlug,
+                orgId: data.organization?.id ?? organizationId,
+                orgName: data.organization?.name ?? organizationId,
+              }
+            : null
+        );
         getCollectionPermissions(organizationId, collectionSlug)
           .then(perms => setPermissions(perms))
           .catch(() => {});
@@ -113,16 +126,12 @@ export default function CollectionCardPage() {
       .catch(() => setOrgDisplayName(null));
   }, [organizationId]);
 
-  // Track visit for recent items
+  // Track visit for recent items, by the collection's id once it has loaded: one entry however it
+  // was opened (its organization, a search, `/c/:id`), and apart from same-slug ones elsewhere.
   useEffect(() => {
-    if (!authUser.isAuthenticated || !organizationId || !collectionSlug) return;
-    addRecentCollection({
-      id: `${organizationId}/${collectionSlug}`,
-      name: collectionSlug,
-      orgId: organizationId,
-      orgName: collection?.organization?.name ?? organizationId,
-    });
-  }, [organizationId, collectionSlug, collection?.organization?.name, authUser.isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!authUser.isAuthenticated || !visit) return;
+    addRecentCollection(visit);
+  }, [visit, authUser.isAuthenticated, addRecentCollection]);
 
   const fetchPricings = useCallback(async () => {
     if (!collectionSlug) return;
