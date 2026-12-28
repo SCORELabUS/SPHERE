@@ -446,6 +446,11 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     methods: ['GET'],
     isPublic: true, // No authentication required
   },
+  {
+    path: '/healthcheck/ready',
+    methods: ['GET'],
+    isPublic: true, // Status page and load balancers
+  },
 
   // ============================================
   // Cache Management Routes

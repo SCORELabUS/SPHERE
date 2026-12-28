@@ -668,6 +668,53 @@ paths:
                     type: string
                     example: Service is up and running!
 
+  /healthcheck/ready:
+    get:
+      summary: Service readiness check
+      description: |
+        Tells whether the API can serve requests, that is, whether MongoDB and Redis answer.
+        `/healthcheck` only tells that the process is running. The answer does not say which
+        dependency failed. A check is reused for 5 seconds and takes at most about 2 seconds.
+
+        **Authentication**: Public (no API key required)
+
+      security: []
+      tags:
+        - Healthcheck
+      responses:
+        '200':
+          description: MongoDB and Redis answer
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ready]
+        '503':
+          description: MongoDB or Redis does not answer
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unavailable]
+
   /users/login:
     post:
       summary: Authenticate user and obtain API Key
