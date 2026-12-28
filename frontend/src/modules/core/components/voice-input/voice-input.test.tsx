@@ -634,7 +634,7 @@ describe('Downloading the model', () => {
     expect(text).toContain('46 MB');
     expect(barOf(root)!.findAll(node => node.props['data-badge'] !== undefined)).toHaveLength(1);
     const link = root.findByType('a');
-    expect(textOf(link)).toBe('Settings → Voice input');
+    expect(textOf(link)).toBe('Settings → AI models');
     expect(link.props).toMatchObject({ href: '/me/settings?section=voice-input', target: '_blank' });
     expect(radios(root).map(radio => [radio.props.value, radio.props.checked])).toEqual([
       ['base', true],

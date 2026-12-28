@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { MdAdd, MdAutoAwesome, MdClose } from 'react-icons/md';
+import AiModelPicker from '../../../ai-models/components/ai-model-picker';
+import AiModelSwitch from '../../../ai-models/components/ai-model-switch';
+import { useFeatureModel } from '../../../ai-models/hooks/useAiModels';
+import { ORBIT_FEATURE } from '../../../ai-models/utils/ai-models';
 import HarveyChatInput from '../../../core/components/harvey-chat/harvey-chat-input';
 import HarveyChatMessage from '../../../core/components/harvey-chat/harvey-chat-message';
 import VoiceInputButton, { VoiceInputBar } from '../../../core/components/voice-input';
@@ -41,6 +45,9 @@ export default function EditorOrbitPanel() {
   const orbit = useEditorOrbit();
   const voiceBeta = useBetaFeature('orbit-voice-input');
   const voice = useVoiceSettings().enabled && voiceBeta;
+  const { inUse: ownModel } = useFeatureModel(ORBIT_FEATURE);
+  // What was asked last, to ask it again of another model.
+  const lastRequestRef = useRef<{ text: string } | { suggestion: EditorSuggestionInput } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [draft, setDraft] = useState('');
   // Suggest a pricing: whether its form shows, what was typed in it, and whether the request on its way is one.
@@ -97,17 +104,26 @@ export default function EditorOrbitPanel() {
   };
 
   const submitSuggestion = async (input: EditorSuggestionInput) => {
+    lastRequestRef.current = { suggestion: input };
     // The thread shows while ORBIT works; the form comes back, as it was, if the request fails.
     setSuggesting(false);
     setDesigning(true);
     if (!(await orbit.suggest(input))) setSuggesting(true);
   };
 
-  const send = async (text: string) => {
+  const send = async (text: string, again = false) => {
+    lastRequestRef.current = { text };
     setDesigning(false);
-    setDraft('');
+    // Asked again, what was typed meanwhile stays.
+    setDraft(current => (again && current !== text ? current : ''));
     // A message that did not reach ORBIT goes back to the box, to try again.
     if (!(await orbit.send(text))) setDraft(current => current || text);
+  };
+
+  const askAgain = () => {
+    const last = lastRequestRef.current;
+    if (!last) return;
+    void ('text' in last ? send(last.text, true) : submitSuggestion(last.suggestion));
   };
 
   return (
@@ -204,7 +220,10 @@ export default function EditorOrbitPanel() {
 
       {orbit.error ? (
         <div role="alert" className="flex items-start gap-2 border-t border-tp-severity-error-border bg-tp-severity-error-bg px-3.5 py-2 text-[12px] text-tp-ink-tint">
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{orbit.error}</span>
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {orbit.error}
+            {orbit.modelProblem ? <AiModelSwitch feature={ORBIT_FEATURE} failed={orbit.modelProblem === 'model'} onSwitched={askAgain} /> : null}
+          </div>
           <button
             type="button"
             onClick={orbit.dismissError}
@@ -229,13 +248,15 @@ export default function EditorOrbitPanel() {
           busy={orbit.sending || dictation.active}
           readOnly={dictation.active}
           showHint={false}
+          below={<AiModelPicker feature={ORBIT_FEATURE} disabled={orbit.sending} className="mt-1" />}
           placeholder={orbit.sending ? 'ORBIT is answering. You can type your next message…' : 'Ask ORBIT to change or explain this pricing…'}
           disabledPlaceholder={orbit.availability === 'unavailable' ? 'ORBIT is not available right now' : 'ORBIT cannot read this pricing yet'}
           trailing={voice ? <VoiceInputButton voice={dictation.voice} disabled={orbit.blockedReason !== null} /> : null}
           footer={voice ? <VoiceInputBar voice={dictation.voice} badge={<BetaBadge />} /> : null}
         />
         <p className="-mt-1.5 px-3.5 pb-2.5 text-[10px] leading-snug text-tp-muted">
-          ORBIT only proposes: nothing changes until you accept. Each message counts toward your ORBIT limit.
+          ORBIT only proposes: nothing changes until you accept.{' '}
+          {ownModel ? 'It answers with your own model, outside your hourly ORBIT limit.' : 'Each message counts toward your ORBIT limit.'}
         </p>
       </div>
     </aside>

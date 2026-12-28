@@ -1,7 +1,7 @@
 import { DEFAULT_VOICE_SETTINGS, parseVoiceSettings, type VoiceSettings } from './speech-model';
 
 /**
- * Settings → Voice input, kept in this browser (localStorage) rather than in the account:
+ * Settings → AI models → Voice input, kept in this browser (localStorage) rather than in the account:
  * the speech model lives in the browser, so another device chooses for itself.
  */
 export const VOICE_SETTINGS_KEY = 'sphere:voiceInput';

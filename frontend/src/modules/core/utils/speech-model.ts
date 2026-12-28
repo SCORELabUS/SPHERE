@@ -112,14 +112,14 @@ export function modelPlan(choice: ModelChoice, capabilities: DeviceCapabilities)
 export const BASE_MAY_NOT_FIT =
   'Whisper Base may be too much for this device: it can be slow, or run out of memory. Whisper Tiny is recommended here.';
 
-/** Settings → Voice input. They are this browser's, since the model lives in it. */
+/** Settings → AI models → Voice input. They are this browser's, since the model lives in it. */
 export interface VoiceSettings {
   enabled: boolean;
   model: ModelChoice;
 }
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = { enabled: true, model: 'auto' };
-/** Where they are, as `SettingsPage` reads it. */
+/** Opens Settings → AI models at its voice input block, as `SettingsPage` reads it. */
 export const VOICE_SETTINGS_PATH = '/me/settings?section=voice-input';
 
 /** Reads stored settings, whatever they hold. */

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { FiAlertTriangle, FiInfo, FiLoader, FiTrash2 } from 'react-icons/fi';
-import BetaBadge from '../../beta/components/beta-badge';
+import { FiAlertTriangle, FiLoader, FiTrash2 } from 'react-icons/fi';
 import { useVoiceSettings } from '../../core/hooks/useVoiceSettings';
 import {
   BASE_MAY_NOT_FIT,
@@ -39,9 +38,10 @@ async function readHeld(capabilities: DeviceCapabilities): Promise<Held> {
 }
 
 /**
- * Settings → Voice input (beta feature `orbit-voice-input`): whether ORBIT's message boxes
- * have a microphone, which speech model they use and what it takes. All of it belongs to
- * this browser, where the model lives; nothing is stored in the account.
+ * Voice input, the last block of Settings → AI models (beta feature `orbit-voice-input`):
+ * whether ORBIT's message boxes have a microphone, which speech model they use and what it
+ * takes. It is apart from the features above it because it has no provider nor key: all of
+ * it belongs to this browser, where the model lives, and nothing is stored in the account.
  */
 export default function VoiceInputSection() {
   const settings = useVoiceSettings();
@@ -115,21 +115,14 @@ export default function VoiceInputSection() {
   const present = held ? WHISPER_SIZES.filter(size => held.bytes[size] > 0) : [];
 
   return (
-    <div className="space-y-6">
+    <section aria-labelledby="voice-input-title" className="space-y-4">
       <div>
-        <h2 className="flex items-center gap-2 text-lg font-medium text-tp-ink">
-          Voice input <BetaBadge />
-        </h2>
-        <p className="mt-0.5 text-sm text-tp-steel">
-          Dictate your messages to ORBIT with an AI model that runs in this browser: your audio never leaves this device
-        </p>
-      </div>
-
-      <div className="flex items-start gap-3 rounded-[12px] border border-tp-hairline bg-tp-surface px-6 py-4">
-        <FiInfo className="mt-0.5 h-4 w-4 shrink-0 text-tp-steel" />
-        <p className="text-xs text-tp-steel">
-          These settings are for this browser only, because the model is stored in it. In another browser or device, voice input
-          has its own.
+        <h3 id="voice-input-title" className="text-sm font-medium text-tp-ink">
+          Voice input
+        </h3>
+        <p className="mt-0.5 text-xs text-tp-steel">
+          Dictate your messages to ORBIT with an AI model that runs in this browser, with no provider or key: your audio
+          never leaves this device. These settings are for this browser only, because the model is stored in it
         </p>
       </div>
 
@@ -140,114 +133,124 @@ export default function VoiceInputSection() {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-4 rounded-[12px] border border-tp-hairline bg-tp-canvas px-6 py-4">
-        <div>
-          <p className="text-sm font-medium text-tp-ink">Use voice input</p>
-          <p className="text-xs text-tp-steel">
-            Show the microphone in ORBIT&apos;s message box, in the chat and in the pricing editor
-          </p>
+      <div className="divide-y divide-tp-hairline rounded-[12px] border border-tp-hairline bg-tp-canvas">
+        <div className="flex items-center justify-between gap-4 px-6 py-4">
+          <div>
+            <p className="text-sm font-medium text-tp-ink">Use voice input</p>
+            <p className="text-xs text-tp-steel">
+              Show the microphone in ORBIT&apos;s message box, in the chat and in the pricing editor
+            </p>
+          </div>
+          <motion.button
+            whileTap={{ scale: 0.9 }}
+            type="button"
+            role="switch"
+            aria-checked={settings.enabled}
+            aria-label="Use voice input"
+            onClick={toggle}
+            className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
+              settings.enabled ? 'bg-tp-primary' : 'bg-tp-hairline-strong'
+            }`}
+          >
+            <motion.div
+              className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm"
+              animate={{ left: settings.enabled ? 22 : 2 }}
+              transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+            />
+          </motion.button>
         </div>
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          type="button"
-          role="switch"
-          aria-checked={settings.enabled}
-          aria-label="Use voice input"
-          onClick={toggle}
-          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
-            settings.enabled ? 'bg-tp-primary' : 'bg-tp-hairline-strong'
-          }`}
-        >
-          <motion.div
-            className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm"
-            animate={{ left: settings.enabled ? 22 : 2 }}
-            transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-          />
-        </motion.button>
-      </div>
 
-      <fieldset className="rounded-[12px] border border-tp-hairline bg-tp-canvas px-6 py-5">
-        <legend className="sr-only">AI model</legend>
-        <p aria-hidden className="text-sm font-medium text-tp-ink">
-          AI model
-        </p>
-        <p className="text-xs text-tp-steel">SPHERE asks before downloading it, the first time you press the microphone</p>
-        <div className="mt-3 space-y-2">
-          {options.map(option => {
-            const active = settings.model === option.choice;
-            return (
-              <label
-                key={option.choice}
-                className={`flex cursor-pointer items-start gap-3 rounded-[8px] border px-4 py-3 transition-colors ${
-                  active ? 'border-tp-primary bg-tp-primary/5' : 'border-tp-hairline hover:border-tp-hairline-strong'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="voice-input-model"
-                  value={option.choice}
-                  checked={active}
-                  onChange={() => saveVoiceSettings({ model: option.choice })}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-tp-primary"
-                />
-                {/* On a phone the size goes under the description, where it has room. */}
-                <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:justify-between sm:gap-3">
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-tp-ink">{option.name}</span>
-                    <span className="block text-xs text-tp-steel">{option.about}</span>
-                  </span>
-                  <span className="shrink-0 text-xs text-tp-steel sm:text-right">{option.note}</span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-        {plan && !plan.fits ? (
-          <p className="mt-3 flex items-start gap-2 text-xs text-tp-ink" data-model-warning>
-            <FiAlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-tp-severity-warning" />
-            {BASE_MAY_NOT_FIT} SPHERE will use it anyway, and will not change it for another one without telling you.
+        <fieldset className="px-6 py-4">
+          <legend className="sr-only">Speech model</legend>
+          <p aria-hidden className="text-sm font-medium text-tp-ink">
+            Speech model
           </p>
-        ) : null}
-      </fieldset>
-
-      <div className="rounded-[12px] border border-tp-hairline bg-tp-canvas">
-        <div className="px-6 py-4">
-          <p className="text-sm font-medium text-tp-ink">Downloaded in this browser</p>
-          <p className="text-xs text-tp-steel">
-            {held === null
-              ? 'Looking…'
-              : present.length === 0
-                ? 'Nothing: no AI model takes space here.'
-                : `${formatMegabytes(present.reduce((sum, size) => sum + held.bytes[size], held.runtime))} in all, with the ${formatMegabytes(
-                    held.runtime
-                  )} of the engine that runs them. Deleting the last model deletes it too.`}
-          </p>
-        </div>
-        {held && present.length > 0 ? (
-          <ul>
-            {present.map(size => (
-              <li key={size} data-stored-model={size} className="flex items-center justify-between gap-4 border-t border-tp-hairline px-6 py-3">
-                <div className="min-w-0">
-                  <p className="text-sm text-tp-ink">{WHISPER_MODELS[size].name}</p>
-                  <p className="text-xs text-tp-steel">
-                    {formatMegabytes(held.bytes[size])}
-                    {held.complete[size] ? null : ', incomplete: SPHERE asks before downloading the rest'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void remove(size)}
-                  disabled={deleting !== null}
-                  aria-label={`Delete ${WHISPER_MODELS[size].name}`}
-                  className="flex shrink-0 cursor-pointer items-center gap-2 rounded-[8px] border border-tp-hairline-strong px-3 py-1.5 text-xs font-medium text-tp-severity-error transition-colors hover:bg-tp-severity-error-bg disabled:cursor-not-allowed disabled:opacity-60"
+          <p className="text-xs text-tp-steel">SPHERE asks before downloading it, the first time you press the microphone</p>
+          <div className="mt-3 space-y-2">
+            {options.map(option => {
+              const active = settings.model === option.choice;
+              return (
+                <label
+                  key={option.choice}
+                  className={`flex cursor-pointer items-start gap-3 rounded-[8px] border px-4 py-3 transition-colors ${
+                    active ? 'border-tp-primary bg-tp-primary/5' : 'border-tp-hairline hover:border-tp-hairline-strong'
+                  }`}
                 >
-                  {deleting === size ? <FiLoader className="h-3.5 w-3.5 animate-spin" /> : <FiTrash2 className="h-3.5 w-3.5" />}
-                  Delete
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+                  <input
+                    type="radio"
+                    name="voice-input-model"
+                    value={option.choice}
+                    checked={active}
+                    onChange={() => saveVoiceSettings({ model: option.choice })}
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-tp-primary"
+                  />
+                  {/* On a phone the size goes under the description, where it has room. */}
+                  <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:justify-between sm:gap-3">
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-tp-ink">{option.name}</span>
+                      <span className="block text-xs text-tp-steel">{option.about}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-tp-steel sm:text-right">{option.note}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          {plan && !plan.fits ? (
+            <p className="mt-3 flex items-start gap-2 text-xs text-tp-ink" data-model-warning>
+              <FiAlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-tp-severity-warning" />
+              {BASE_MAY_NOT_FIT} SPHERE will use it anyway, and will not change it for another one without telling you.
+            </p>
+          ) : null}
+        </fieldset>
+
+        <div>
+          <div className="px-6 py-4">
+            <p className="text-sm font-medium text-tp-ink">Downloaded in this browser</p>
+            <p className="text-xs text-tp-steel">
+              {held === null
+                ? 'Looking…'
+                : present.length === 0
+                  ? 'Nothing: no AI model takes space here.'
+                  : `${formatMegabytes(present.reduce((sum, size) => sum + held.bytes[size], held.runtime))} in all, with the ${formatMegabytes(
+                      held.runtime
+                    )} of the engine that runs them. Deleting the last model deletes it too.`}
+            </p>
+          </div>
+          {held && present.length > 0 ? (
+            <ul>
+              {present.map(size => (
+                <li
+                  key={size}
+                  data-stored-model={size}
+                  className="flex items-center justify-between gap-4 border-t border-tp-hairline px-6 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm text-tp-ink">{WHISPER_MODELS[size].name}</p>
+                    <p className="text-xs text-tp-steel">
+                      {formatMegabytes(held.bytes[size])}
+                      {held.complete[size] ? null : ', incomplete: SPHERE asks before downloading the rest'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void remove(size)}
+                    disabled={deleting !== null}
+                    aria-label={`Delete ${WHISPER_MODELS[size].name}`}
+                    className="flex shrink-0 cursor-pointer items-center gap-2 rounded-[8px] border border-tp-hairline-strong px-3 py-1.5 text-xs font-medium text-tp-severity-error transition-colors hover:bg-tp-severity-error-bg disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {deleting === size ? (
+                      <FiLoader className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FiTrash2 className="h-3.5 w-3.5" />
+                    )}
+                    Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       </div>
 
       {/* Gone once it is downloaded again. */}
@@ -261,6 +264,6 @@ export default function VoiceInputSection() {
           {error}
         </p>
       ) : null}
-    </div>
+    </section>
   );
 }

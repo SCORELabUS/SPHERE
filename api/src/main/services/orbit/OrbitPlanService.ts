@@ -31,6 +31,7 @@ import {
 import { canManage, isRenameAllowed, OrbitActor, resolveOrgRole } from './orbitAccess';
 import { ORBIT_PRICING_LIMITS, PricingStepBuilder } from './orbitPricingSteps';
 import { AccountStepBuilder } from './orbitAccountSteps';
+import { buildAiModelSteps, describeChoice } from './orbitAiModels';
 import { DeletionStepBuilder, deletionConfirmationPhrase, ORBIT_DELETION_LIMITS } from './orbitDeletionSteps';
 
 /**
@@ -228,7 +229,9 @@ class OrbitPlanService {
     const newCollections = asArray(draft.newCollections);
     const collectionChanges = asArray(draft.collectionChanges);
     const notificationPreferences = asArray(draft.notificationPreferences);
-    const accountChanges = (draft.notificationsRead ? 1 : 0) + notificationPreferences.length + (draft.profile ? 1 : 0);
+    const aiModels = asArray(draft.aiModels);
+    const accountChanges =
+      (draft.notificationsRead ? 1 : 0) + notificationPreferences.length + (draft.profile ? 1 : 0) + aiModels.length;
     const organizationDeletions = asArray(draft.organizationDeletions);
     const pricingDeletions = asArray(draft.pricingDeletions);
     const collectionDeletions = asArray(draft.collectionDeletions);
@@ -392,6 +395,7 @@ class OrbitPlanService {
     const profileSteps = await accountSteps.profile(draft.profile, errors, warnings);
     const preferenceSteps = await accountSteps.notificationPreferences(notificationPreferences, errors, warnings);
     const readSteps = await accountSteps.notificationsRead(draft.notificationsRead, errors, warnings);
+    const aiModelSteps = await buildAiModelSteps(actor, aiModels, errors, warnings);
 
     if (errors.length > 0) return { ok: false, errors: unique(errors), warnings: unique(warnings) };
 
@@ -417,6 +421,7 @@ class OrbitPlanService {
       ...profileSteps,
       ...preferenceSteps,
       ...readSteps,
+      ...aiModelSteps,
     ];
     if (operations.length === 0) {
       return {
@@ -1647,6 +1652,8 @@ function describeOperation(operation: OrbitOperation): string {
       const shown = change.to.length > 60 ? `${change.to.slice(0, 57)}...` : change.to;
       return `Set your ${change.label} to "${shown}"`;
     }
+    case 'set_ai_model':
+      return `${operation.feature.label}: use ${describeChoice(operation.to)} instead of ${describeChoice(operation.from)}`;
     case 'delete_pricing_versions':
       return operation.versions.length === 1
         ? `Delete version ${operation.versions[0]} of "${operation.pricing.label}" in "${operation.organization.label}"`
@@ -1707,6 +1714,8 @@ function summarizeSteps(steps: OrbitPlanStep[]): string {
   if (visibility) parts.push(`change the visibility of ${plural(visibility, 'pricing')}`);
   if (count('update_profile').length) parts.push('update your public profile');
   if (count('update_notification_preferences').length) parts.push('change your notification settings');
+  const aiModels = count('set_ai_model').length;
+  if (aiModels) parts.push(`change the AI model of ${plural(aiModels, 'feature')}`);
   const marked = count('mark_notifications_read').reduce((total, step) => total + (step.operation as any).count, 0);
   if (marked) parts.push(`mark ${plural(marked, 'notification')} as read`);
   const deletedVersions = count('delete_pricing_versions').reduce((total, step) => total + (step.operation as any).versions.length, 0);

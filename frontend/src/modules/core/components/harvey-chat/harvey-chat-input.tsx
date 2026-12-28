@@ -22,6 +22,8 @@ interface Props {
   header?: ReactNode;
   /** Rendered inside the box, under the text, such as the waveform of a dictation. */
   footer?: ReactNode;
+  /** Rendered under the text box, such as the model that answers. */
+  below?: ReactNode;
   /** Shows the Enter / Shift+Enter hint under the box. */
   showHint?: boolean;
 }
@@ -45,6 +47,7 @@ export default function HarveyChatInput({
   trailing,
   header,
   footer,
+  below,
   showHint = true,
 }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -153,6 +156,8 @@ export default function HarveyChatInput({
         </div>
         {footer}
       </div>
+
+      {below}
 
       {showHint && (
         <p className="mt-1.5 text-center text-[10px] text-tp-muted">

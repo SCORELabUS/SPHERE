@@ -53,13 +53,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe('Settings → Voice input', () => {
+describe('Settings → AI models → Voice input', () => {
   it('says it is for this browser, what each model weighs and that nothing is stored yet', async () => {
     const root = await render();
     const text = textOf(root);
 
     expect(text).toContain('These settings are for this browser only');
     expect(text).toContain('your audio never leaves this device');
+    expect(text).toContain('with no provider or key');
     expect(text).toContain('Automatic (recommended)');
     expect(text).toContain('Whisper Base here, about 80 MB');
     expect(text).toContain('about 46 MB');

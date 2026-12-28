@@ -49,6 +49,9 @@ const isAuthError = (status: number) => status === 401 || status === 403;
 
 /** Public service reads: published for visitors, beta-gated for signed-in callers. */
 const BETA_PUBLIC_ENDPOINTS = new Set(['/orgs/*/services', '/orgs/*/services/documents/*']);
+// Public to the middleware, but the route checks a session token of its own and
+// answers its own 401 (in OpenAI's error shape) without one, a JWT included.
+const SESSION_TOKEN_ENDPOINTS = new Set(['/ai-gateway/*/*/session', '/ai-gateway/*/*/chat/completions']);
 
 const buildRequestPath = (pattern: string, ctx: AuthContext) => {
   switch (pattern) {
@@ -352,6 +355,11 @@ describe('Auth Middleware - Integration Tests', () => {
                 : undefined;
 
           const response = await requestWithAuth(app, method, path, undefined, body);
+          if (SESSION_TOKEN_ENDPOINTS.has(endpoint.path)) {
+            expect(response.status).toBe(401);
+            expect(response.body.error.code).toBe('invalid_token');
+            continue;
+          }
           if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
             expect(response.status).toBe(403);
             expect(response.body.error).toBe('PERMISSION ERROR: Services are not public');
@@ -374,6 +382,11 @@ describe('Auth Middleware - Integration Tests', () => {
         const response = await requestWithAuth(app, endpoint.methods[0], path, {
           token: adminUser.token,
         });
+        if (SESSION_TOKEN_ENDPOINTS.has(endpoint.path)) {
+          expect(response.status).toBe(401);
+          expect(response.body.error.code).toBe('invalid_token');
+          continue;
+        }
         if (BETA_PUBLIC_ENDPOINTS.has(endpoint.path)) {
           expect(response.status).toBe(403);
           expect(response.body.error).toBe('PERMISSION ERROR: Beta features are not enabled for this user');

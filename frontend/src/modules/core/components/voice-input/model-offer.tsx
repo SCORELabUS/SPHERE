@@ -70,7 +70,7 @@ export default function ModelOfferNotice({ offer, onAccept, onDecline, badge }: 
         You can delete it, or turn voice input off, in{' '}
         {/* In another tab: what is typed in this message box would go otherwise. */}
         <a href={VOICE_SETTINGS_PATH} target="_blank" rel="noopener" className="cursor-pointer text-tp-link hover:underline">
-          Settings → Voice input
+          Settings → AI models
         </a>
         .
       </p>

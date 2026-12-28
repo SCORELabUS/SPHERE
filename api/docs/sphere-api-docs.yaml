@@ -145,6 +145,14 @@ tags:
       instance, in a paper under double-blind review). Who may edit a pricing creates, lists and
       revokes its links; anyone holding a token reads what it shows, and the answer is the same
       for every caller.
+  - name: AI models
+    description: |
+      The language models a user brings (beta): the OpenAI-compatible providers they connect, each
+      with its key, and the model each of SPHERE's AI features uses, SPHERE's own by default.
+  - name: AI gateway
+    description: |
+      How the services that run a feature outside SPHERE (HARVEY, A-MINT) reach the model its user
+      chose (beta): through SPHERE, with a session token. The user's key never leaves SPHERE.
   - name: Public Synchronization
     description: |
       Permanent links and the read-only API that external tools (e.g. SPACE) use to
@@ -1586,6 +1594,520 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /users/me/settings/ai-models:
+    get:
+      summary: Read the user's AI providers and the model each feature uses (beta)
+      description: |
+        The providers the user connected and, for each of SPHERE's features that run on a
+        language model, what it needs from one, its usage limit with SPHERE's and what it uses:
+        SPHERE's model (`assignment` null, or with `own: false` and the choice to go back to) or
+        one of the user's.
+
+        API keys are never returned: only whether a provider has one, its last four characters
+        and whether the server can still read it. `available` is false when the server cannot
+        store keys (`LLM_PROVIDER_ENCRYPTION_KEY` is not set).
+
+        **Authentication**: SPHERE web session only (API keys and OAuth tokens get 401).
+
+        **Beta**: needs Settings → Beta features (`ai-models`); 403 otherwise.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The providers and features
+          headers:
+            Cache-Control:
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+
+  /users/me/settings/ai-models/providers:
+    post:
+      summary: Connect an AI provider (beta)
+      description: |
+        Saves a connection to an OpenAI-compatible API, at most 20. One is enough for as many of
+        its models as the user needs; no feature uses it until it is assigned one.
+
+        The base URL must be an http(s) URL without credentials, query or fragment; https is
+        required outside development. It is refused when its host is, or resolves to, a
+        loopback, private, link-local (cloud metadata included), shared, multicast or otherwise
+        reserved address, unless the administrator lists it in `LLM_PROVIDER_ALLOWED_HOSTS`.
+
+        The key is stored encrypted (AES-256-GCM) and never returned.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AiProviderInput'
+                - type: object
+                  required: [baseUrl]
+            example:
+              name: Claude
+              type: anthropic
+              baseUrl: https://api.anthropic.com/v1
+              apiKey: sk-ant-...
+      responses:
+        '201':
+          description: The settings, with the new provider last and its id
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AiSettings'
+                  - type: object
+                    required: [providerId]
+                    properties:
+                      providerId: {type: string}
+        '400':
+          description: |
+            Invalid field: `INVALID_URL`, `INSECURE_SCHEME`, `CREDENTIALS_IN_URL`, `BLOCKED_ADDRESS`,
+            `UNRESOLVABLE_HOST`, `INVALID_NAME`, `INVALID_TYPE` or `INVALID_API_KEY`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '409':
+          description: The user already has 20 providers (`TOO_MANY_PROVIDERS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '503':
+          description: The server cannot store keys (`UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+
+  /users/me/settings/ai-models/providers/check:
+    post:
+      summary: Try an AI provider, saved or not (beta)
+      description: |
+        Asks the provider for its models (`GET <baseUrl>/models`), which tells whether it answers
+        and takes the key. Nothing is stored. With `providerId`, what is left out is that
+        provider's: its address, and its key, which is only used at the same origin. The answer
+        lists the models or, with a fixed message, says why it failed; what the provider answered
+        is never returned. Not every provider has such a list (`no_model_list`): a model can
+        always be typed.
+
+        Limited per user together with the test of a model
+        (`AI_MODEL_CHECK_RATE_LIMIT_MAX_REQUESTS`, 30 every
+        `AI_MODEL_CHECK_RATE_LIMIT_WINDOW_SECONDS`, 300 seconds).
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                providerId:
+                  type: string
+                  nullable: true
+                  description: One of the user's providers, to use its key.
+                baseUrl: {type: string, maxLength: 2048}
+                apiKey:
+                  type: string
+                  nullable: true
+                  description: Null is no key; left out, the saved provider's.
+      responses:
+        '200':
+          description: The models it offers, or why it failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiProviderCheck'
+        '400':
+          description: Invalid API key (`INVALID_API_KEY`), or the saved one belongs to another address (`API_KEY_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '429':
+          description: Too many tests
+
+  /users/me/settings/ai-models/providers/{providerId}:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: {type: string}
+        description: Id of one of the user's providers
+    put:
+      summary: Edit an AI provider (beta)
+      description: |
+        Changes the fields sent and keeps the rest, the key included: without `apiKey` the stored
+        key stays, `null` or `""` removes it and a string replaces it. A stored key never moves to
+        another origin: changing it without a key for the new address answers 400
+        `API_KEY_REQUIRED`. A new key or address ends the session tokens issued for the provider;
+        a new name or list of models does not. Models in use always stay in `models`.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiProviderInput'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '400':
+          description: Invalid field (as when connecting one, or `INVALID_MODELS`), or `API_KEY_REQUIRED`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '409':
+          description: The provider changed while it was being saved (`PROVIDER_CHANGED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '503':
+          description: The server cannot store keys (`UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+    delete:
+      summary: Remove an AI provider (beta)
+      description: |
+        Deletes the provider and its key, and ends its session tokens. The features that used it
+        go back to SPHERE's model.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The settings without it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+
+  /users/me/settings/ai-models/assignments:
+    put:
+      summary: Choose the model a feature uses (beta)
+      description: |
+        Gives one feature a model of one of the user's providers, or SPHERE's with
+        `providerId: null`, which keeps the choice to go back to. The other features stay as they
+        are. Left out, `model` is the one the feature had of the same provider, and `reasoning`
+        the one it had when the provider takes it.
+
+        `reasoning` is `default` (whatever the feature asks for) or a level the provider
+        documents; it is written in each provider's words, and dropped, answering with the model's
+        default, when the model refuses it. What a feature is already answering finishes with the
+        model it started with. SPHERE never switches by itself, not even when a model fails.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAssignmentInput'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '400':
+          description: "`UNKNOWN_FEATURE`, `INVALID_MODEL` or `INVALID_REASONING`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+
+  /users/me/settings/ai-models/assignments/test:
+    post:
+      summary: Try a model for a feature before using it (beta)
+      description: |
+        Sends the model a minimal completion and, when it answers, tries what the feature needs
+        from it (a tool call, a JSON answer) with the reasoning given. Nothing is stored. Shares its
+        limit with the check of a provider.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAssignmentInput'
+      responses:
+        '200':
+          description: What works, or why it failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelTrial'
+        '400':
+          description: "`UNKNOWN_FEATURE`, `INVALID_MODEL` or `INVALID_REASONING`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '429':
+          description: Too many tests
+
+  /users/me/settings/ai-models/sessions:
+    post:
+      summary: Get session tokens for features that run in other services (beta)
+      description: |
+        A token per feature that uses a model of the user's, null for one that uses SPHERE's. The
+        browser hands it to the service that runs the feature (to HARVEY, `X-Harvey-Provider-Token`
+        and `X-Amint-Provider-Token`), which uses it as the API key of the gateway.
+
+        It is not the provider's key. It names the user, the feature, the provider and its
+        revision, the model and the reasoning, only opens the gateway of its feature, and lasts 15
+        minutes for HARVEY and 90 for A-MINT, whose extractions are long. It ends before that when
+        the provider's key or address changes, the provider is removed or beta features are
+        turned off.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [features]
+              properties:
+                features:
+                  type: array
+                  minItems: 1
+                  items: {type: string, enum: [sphere/harvey, sphere/a-mint]}
+      responses:
+        '200':
+          description: A token or null per feature
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSessions'
+        '400':
+          description: "`INVALID_FEATURES`, `UNKNOWN_FEATURE` or `NO_GATEWAY` (the feature runs in SPHERE)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+
+  /ai-gateway/{product}/{feature}/session:
+    parameters:
+      - name: product
+        in: path
+        required: true
+        schema: {type: string, enum: [sphere]}
+      - name: feature
+        in: path
+        required: true
+        schema: {type: string, enum: [harvey, a-mint]}
+        description: The feature the token was issued for
+    get:
+      summary: Check a session token before starting
+      description: |
+        For a service that wants to know whether the token still works before long work, and to
+        cache what it makes: `scope` is the same for every session of the user with that model and
+        reasoning, and tells nothing about them.
+      tags:
+        - AI gateway
+      security:
+        - AiSessionToken: []
+      responses:
+        '200':
+          description: The token opens this gateway
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [feature, scope, expiresAt]
+                properties:
+                  feature: {type: string, example: sphere/a-mint}
+                  scope: {type: string}
+                  expiresAt: {type: string, format: date-time}
+        '401':
+          description: Missing, invalid or ended token, or one of another feature (`invalid_token`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '429':
+          description: Too many calls for this user and feature
+
+  /ai-gateway/{product}/{feature}/chat/completions:
+    parameters:
+      - name: product
+        in: path
+        required: true
+        schema: {type: string, enum: [sphere]}
+      - name: feature
+        in: path
+        required: true
+        schema: {type: string, enum: [harvey, a-mint]}
+        description: The feature the token was issued for
+    post:
+      summary: Chat completion with the model a user chose for a feature
+      description: |
+        An OpenAI-compatible chat completions endpoint, so any SDK works with it as its base URL
+        (`/api/v1/ai-gateway/<product>/<feature>`) and the session token as its API key. SPHERE
+        checks the token, that the provider is still saved and unchanged, and the user's beta
+        setting, and sends the completion to the provider with the user's key, model and
+        reasoning, at the address it checked (redirects refused, `LLM_PROVIDER_TIMEOUT_SECONDS`,
+        180 by default and 540 for A-MINT, and 4 MiB answers at most). Only the usual completion
+        fields are forwarded; `model` is always the user's and streaming is refused. Optional
+        fields a provider refuses (`reasoning_effort`, `max_completion_tokens`...) are dropped and
+        the request sent again. It never falls back to SPHERE's model.
+
+        Limited per user and feature (`AI_GATEWAY_RATE_LIMIT_MAX_REQUESTS`, 60 every
+        `AI_GATEWAY_RATE_LIMIT_WINDOW_SECONDS`, 60 seconds), not per address.
+      tags:
+        - AI gateway
+      security:
+        - AiSessionToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: {type: object}
+                reasoning_effort: {type: string}
+                temperature: {type: number}
+                max_tokens: {type: integer}
+                max_completion_tokens: {type: integer}
+                response_format: {type: object}
+              additionalProperties: true
+      responses:
+        '200':
+          description: The provider's completion, as it answered it
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          description: "No messages, too many, or `stream: true` (`invalid_request`)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '401':
+          description: Missing, invalid or ended token, or one of another feature (`invalid_token`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '424':
+          description: |
+            The user's model did not answer: `provider_<reason>`, with the reasons of
+            `AiModelFailureReason`. The message names the model and is one of SPHERE's, never
+            the provider's text. SDKs do not retry a 424.
+          headers:
+            Retry-After:
+              schema: {type: integer}
+              description: The wait a provider that is limiting requests asked for, in seconds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '429':
+          description: Too many calls for this user and feature
 
   /users/me/settings/avatar:
     post:
@@ -7626,7 +8148,8 @@ paths:
     get:
       summary: Whether ORBIT is available
       description: |
-        Tells the client whether this server has a language model configured for ORBIT.
+        Tells the client whether ORBIT has a language model for this user: one of their own (see
+        `/users/me/settings/ai-models`), or the one this server is configured with.
 
         **Authentication**: User token
 
@@ -7791,7 +8314,8 @@ paths:
         the hourly limit, the 429 tells the user when they can write again and that they can keep working from
         their own Claude with the SPHERE plugin (https://github.com/SCORELabUS/sphere-orbit-plugin, or
         `ORBIT_SKILL_URL`), which uses the MCP server (`/orbit/mcp`),
-        which does not count towards it.
+        which does not count towards it. Messages answered by the user's own AI model count only towards the 30
+        every 10 minutes: they spend nothing of SPHERE's.
 
         A conversation is stored as a single document, so it has a size limit: once it holds about 12 MB, or 4 MB
         of files, new messages are refused with 409 and the user is asked to start a new conversation.
@@ -7805,7 +8329,8 @@ paths:
         - `delta`: `{ text }` a piece of the answer as it is written
         - `reset`: the text streamed so far was a preamble to tool calls and should be discarded
         - `done`: `{ messages, plan }`, the same body as the JSON response
-        - `error`: `{ error, status }` if the turn fails after the stream started
+        - `error`: `{ error, status }` if the turn fails after the stream started, with `code` (`AI_MODEL_FAILED`)
+          and `reason` when it was the user's own AI model that did not answer
 
         Errors found before the turn starts (unknown conversation, invalid message, rate limit) are answered with
         their status code and a JSON body even when streaming was requested.
@@ -7883,6 +8408,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '424':
+          description: |
+            The user's own AI model did not answer (see `/users/me/settings/ai-models`). ORBIT never
+            asks another model instead: the user is told why and may switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrbitModelError'
         '429':
           description: Too many messages from this user, or from all users together
           content:
@@ -7928,7 +8461,8 @@ paths:
 
         Messages count towards the same limits as ORBIT's chat (10 an hour and 30 every 10 minutes per user,
         `ORBIT_MAX_MESSAGES_PER_MINUTE` for everyone); the second call does not count, and a message the model
-        never answered is given back. `ORBIT_EDITOR_REASONING_EFFORT` (default `low`; `default` leaves it to the
+        never answered is given back. With the user's own AI model, only the 30 every 10 minutes apply.
+        `ORBIT_EDITOR_REASONING_EFFORT` (default `low`; `default` leaves it to the
         provider) and `ORBIT_EDITOR_MAX_OUTPUT_TOKENS` (default 3000) tune what each call may spend.
 
         **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
@@ -8015,6 +8549,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '424':
+          description: |
+            The user's own AI model did not answer (see `/users/me/settings/ai-models`). ORBIT never
+            asks another model instead: the user is told why and may switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrbitModelError'
         '429':
           description: Too many messages from this user, or from all users together
           content:
@@ -8059,7 +8601,8 @@ paths:
         proposal and a `notice` says why.
 
         A suggestion counts as one message towards ORBIT's limits (shared with the chat and the editor), and a
-        suggestion the model never answered is given back. `ORBIT_SUGGESTION_REASONING_EFFORT` (default `medium`;
+        suggestion the model never answered is given back. With the user's own AI model, only the 30 messages every 10
+        minutes apply. `ORBIT_SUGGESTION_REASONING_EFFORT` (default `medium`;
         `default` leaves it to the provider) and `ORBIT_SUGGESTION_MAX_OUTPUT_TOKENS` (default 6000) tune each call.
 
         **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
@@ -8163,6 +8706,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '424':
+          description: |
+            The user's own AI model did not answer (see `/users/me/settings/ai-models`). ORBIT never
+            asks another model instead: the user is told why and may switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrbitModelError'
         '429':
           description: Too many messages from this user, or from all users together
           content:
@@ -9422,6 +9973,7 @@ components:
             - `mark_notifications_read`: `{ all, count, notifications: [{ id, title }] }`, where `notifications` is empty when `all` is true
             - `update_notification_preferences`: `{ changes: [{ kind, label, from: { email, inbox }, to: { email, inbox } }] }`
             - `update_profile`: `{ changes: [{ field, label, from, to }] }`, `field` being `displayName`, `bio`, `linkedin`, `instagram`, `facebook` or `x`; an empty `to` clears it
+            - `set_ai_model`: `{ feature: { id, label }, from, to }`, each `{ providerId, provider, model, reasoning }` or null for SPHERE's model (beta, `ai-models`)
             - `delete_pricing_versions`: `{ organization, pricing: { slug, label }, versions, remaining }`
             - `delete_pricing`: `{ organization, pricing: { slug, label }, versions, followers, collection }`
             - `delete_collection`: `{ organization, collection: { slug, label }, withPricings, pricings: [{ slug, label }] }`
@@ -9449,6 +10001,7 @@ components:
                 - mark_notifications_read
                 - update_notification_preferences
                 - update_profile
+                - set_ai_model
                 - delete_pricing_versions
                 - delete_pricing
                 - delete_collection
@@ -10510,6 +11063,260 @@ components:
               plans: { type: integer, nullable: true, description: Plans of the version listed, when known }
               addOns: { type: integer, nullable: true, description: Add-ons of the version listed, when known }
 
+    AiProvider:
+      type: object
+      required: [id, name, type, baseUrl, apiKey, models, reasoning, updatedAt]
+      properties:
+        id: {type: string}
+        name: {type: string, example: Claude}
+        type:
+          type: string
+          description: The preset it was added from in the web app, or `custom`. It only labels the provider.
+          example: anthropic
+        baseUrl: {type: string, example: https://api.anthropic.com/v1}
+        apiKey:
+          nullable: true
+          type: object
+          description: Null when the provider has no key.
+          required: [last4, readable]
+          properties:
+            last4:
+              type: string
+              nullable: true
+              description: The end of the key; null for keys under 12 characters.
+              example: x9Qz
+            readable:
+              type: boolean
+              description: False when the server's encryption key changed since it was stored.
+        models:
+          type: array
+          description: Its models picked so far, the latest first (at most 12), which the chats offer.
+          items: {type: string, example: claude-sonnet-5-6}
+        reasoning:
+          type: array
+          description: The reasoning levels it documents, all of them for an unknown provider; each model takes some.
+          items:
+            $ref: '#/components/schemas/AiReasoningLevel'
+        updatedAt: {type: string, format: date-time}
+    AiProviderInput:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 60
+          description: How the user knows it; its host when left out.
+        type:
+          type: string
+          pattern: '^[a-z0-9-]{1,40}$'
+          default: custom
+        baseUrl:
+          type: string
+          maxLength: 2048
+          description: Base URL of an OpenAI-compatible API (SPHERE calls `<baseUrl>/chat/completions`).
+        apiKey:
+          type: string
+          nullable: true
+          maxLength: 4096
+          description: Null or empty is no key; when editing, left out keeps the stored one.
+        models:
+          type: array
+          maxItems: 12
+          items: {type: string, maxLength: 200}
+          description: Only when editing. The models to keep at hand; the ones in use stay anyway.
+    AiReasoningLevel:
+      type: string
+      enum: [none, minimal, low, medium, high, xhigh, max]
+    AiReasoning:
+      type: string
+      description: How much a model thinks before it answers. `default` leaves it to the feature that asks.
+      enum: [default, none, minimal, low, medium, high, xhigh, max]
+    AiFeature:
+      type: object
+      description: One of SPHERE's features that run on a language model
+      required: [id, name, description, needs, limit, assignment]
+      properties:
+        id: {type: string, enum: [sphere/orbit, sphere/harvey, sphere/a-mint]}
+        name: {type: string, example: A-MINT}
+        description: {type: string}
+        needs:
+          type: array
+          description: What it needs from a model besides answering.
+          items: {type: string, enum: [tools, json]}
+        limit:
+          type: string
+          nullable: true
+          description: The usage limit with SPHERE's model; null when it has none.
+          example: 10 messages an hour
+        assignment:
+          nullable: true
+          type: object
+          description: Null until the user picks a model for it, which is SPHERE's.
+          required: [own, providerId, model, reasoning]
+          properties:
+            own:
+              type: boolean
+              description: False while it uses SPHERE's model; the rest is then the choice to go back to.
+            providerId: {type: string}
+            model: {type: string, example: claude-sonnet-5-6}
+            reasoning:
+              $ref: '#/components/schemas/AiReasoning'
+    AiSettings:
+      type: object
+      required: [available, providers, features, maxProviders]
+      properties:
+        available:
+          type: boolean
+          description: Whether this server can store keys (`LLM_PROVIDER_ENCRYPTION_KEY` set).
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiProvider'
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiFeature'
+        maxProviders: {type: integer, example: 20}
+    AiAssignmentInput:
+      type: object
+      required: [feature, providerId]
+      properties:
+        feature: {type: string, enum: [sphere/orbit, sphere/harvey, sphere/a-mint]}
+        providerId:
+          type: string
+          nullable: true
+          description: One of the user's providers, or null for SPHERE's model.
+        model:
+          type: string
+          maxLength: 200
+          description: The model as the provider names it.
+        reasoning:
+          $ref: '#/components/schemas/AiReasoning'
+      example:
+        feature: sphere/a-mint
+        providerId: 665f1c2ab7d9e30012345678
+        model: gpt-6.2-sol
+        reasoning: high
+    AiModelFailureReason:
+      type: string
+      description: Why a user's own model did not answer
+      enum:
+        - unauthorized
+        - no_credit
+        - rate_limited
+        - model_not_found
+        - too_long
+        - tools_unsupported
+        - bad_request
+        - provider_error
+        - timeout
+        - unreachable
+        - blocked_address
+        - invalid_response
+        - key_unreadable
+    AiModelCheckFailure:
+      type: object
+      required: [ok, reason, message]
+      properties:
+        ok: {type: boolean, enum: [false]}
+        reason:
+          description: A failure of the provider, or a problem of the base URL
+          anyOf:
+            - $ref: '#/components/schemas/AiModelFailureReason'
+            - type: string
+              enum: [no_model_list, invalid_url, insecure_scheme, credentials_in_url, blocked_address, unresolvable_host]
+        message:
+          type: string
+          description: A fixed message for the reason; never the provider's own text.
+    AiProviderCheck:
+      oneOf:
+        - type: object
+          required: [ok, latencyMs, models]
+          properties:
+            ok: {type: boolean, enum: [true]}
+            latencyMs: {type: integer}
+            models:
+              type: array
+              items:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string, example: claude-sonnet-5-6}
+                  name: {type: string, example: Claude Sonnet 5.6}
+                  tools:
+                    type: boolean
+                    description: Whether it calls tools, when the provider says so.
+                  reasoning:
+                    type: array
+                    description: The levels it takes, when the provider says so; empty for a model without them.
+                    items:
+                      $ref: '#/components/schemas/AiReasoningLevel'
+        - $ref: '#/components/schemas/AiModelCheckFailure'
+    AiModelTrial:
+      oneOf:
+        - type: object
+          required: [ok, latencyMs]
+          properties:
+            ok: {type: boolean, enum: [true]}
+            latencyMs: {type: integer}
+            tools:
+              type: boolean
+              nullable: true
+              description: Whether it called the tool it was asked to, for a feature that needs it; null when it could not be told.
+            json:
+              type: boolean
+              nullable: true
+              description: Whether it answered in JSON, for a feature that needs it; null when it could not be told.
+            reasoning:
+              type: string
+              description: |
+                What becomes of the reasoning picked (not sent for `default`): used, left out to
+                call tools (`without_tools`) or not taken by the model (`refused`).
+              enum: [used, without_tools, refused]
+        - $ref: '#/components/schemas/AiModelCheckFailure'
+    AiModelRequestError:
+      type: object
+      required: [error, code]
+      properties:
+        error: {type: string}
+        code: {type: string}
+    OrbitModelError:
+      type: object
+      description: The user's own AI model did not answer ORBIT
+      required: [error, code, reason]
+      properties:
+        error:
+          type: string
+          example: 'Your model "Claude · claude-sonnet-5-6" did not answer: the provider says the account has no credit or quota left.'
+        code: {type: string, enum: [AI_MODEL_FAILED]}
+        reason:
+          $ref: '#/components/schemas/AiModelFailureReason'
+    AiSessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: object
+          additionalProperties:
+            nullable: true
+            type: object
+            required: [token, expiresAt]
+            properties:
+              token: {type: string, example: sph_ait_eyJ1Ijoi...}
+              expiresAt: {type: string, format: date-time}
+          example:
+            sphere/harvey: null
+            sphere/a-mint: {token: sph_ait_eyJ1Ijoi..., expiresAt: '2026-12-25T13:30:00.000Z'}
+    AiGatewayError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type, code]
+          properties:
+            message: {type: string}
+            type: {type: string, enum: [sphere_provider_error]}
+            code: {type: string}
     Error:
       type: object
       properties:
@@ -12773,6 +13580,21 @@ components:
                   pattern: '^[a-f0-9]{24}$'
 
   responses:
+    AiModelWebSessionRequired:
+      description: Not signed in, or signed in with an API key or OAuth token (`WEB_SESSION_REQUIRED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AiModelRequestError'
+          example:
+            error: A SPHERE web session is required
+            code: WEB_SESSION_REQUIRED
+    AiModelBetaRequired:
+      description: Beta features are off for this user
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     PricingPullRequestWebSessionRequired:
       description: Not signed in, or signed in with an API key or OAuth token (`WEB_SESSION_REQUIRED`)
       content:
@@ -13436,6 +14258,10 @@ components:
         example: Authorization, x-api-key
 
   securitySchemes:
+    AiSessionToken:
+      type: http
+      scheme: bearer
+      description: Session token of a feature from `POST /users/me/settings/ai-models/sessions` (`sph_ait_...`), accepted only by the gateway of that feature
     OidcIdentityBearer:
       type: http
       scheme: bearer

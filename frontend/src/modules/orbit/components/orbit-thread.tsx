@@ -7,6 +7,8 @@ import { CONVERSATION_FULL, type OrbitChat } from '../hooks/useOrbitChat';
 import OrbitActivity from './orbit-activity';
 import OrbitLogo from './orbit-logo';
 import PlanCard from './plan-card';
+import AiModelSwitch from '../../ai-models/components/ai-model-switch';
+import { ORBIT_FEATURE } from '../../ai-models/utils/ai-models';
 
 interface Props {
   chat: OrbitChat;
@@ -101,6 +103,9 @@ export default function OrbitThread({ chat, empty, className = '' }: Props) {
                 >
                   <MdRefresh size={14} /> Try again
                 </button>
+              )}
+              {chat.modelProblem && message === lastMessage && message.id.startsWith('error-') && (
+                <AiModelSwitch feature={ORBIT_FEATURE} failed={chat.modelProblem === 'model'} onSwitched={chat.retry} />
               )}
             </HarveyChatMessage>
           ))}

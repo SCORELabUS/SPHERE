@@ -29,6 +29,7 @@ describe('UserService.destroy (account deletion)', () => {
   let entityPermissionRepository: Record<string, ReturnType<typeof vi.fn>>;
   let notificationRepository: Record<string, ReturnType<typeof vi.fn>>;
   let pricingFavoriteRepository: Record<string, ReturnType<typeof vi.fn>>;
+  let userAiModelsRepository: Record<string, ReturnType<typeof vi.fn>>;
   let service: UserService;
 
   beforeEach(() => {
@@ -57,6 +58,9 @@ describe('UserService.destroy (account deletion)', () => {
     pricingFavoriteRepository = {
       destroyByUserId: vi.fn(),
     };
+    userAiModelsRepository = {
+      destroyByUserId: vi.fn(),
+    };
 
     (container.resolve as any).mockImplementation((name: string) => {
       if (name === 'userRepository') return userRepository;
@@ -65,6 +69,7 @@ describe('UserService.destroy (account deletion)', () => {
       if (name === 'entityPermissionRepository') return entityPermissionRepository;
       if (name === 'notificationRepository') return notificationRepository;
       if (name === 'pricingFavoriteRepository') return pricingFavoriteRepository;
+      if (name === 'userAiModelsRepository') return userAiModelsRepository;
       if (name === 'emailVerificationService') return {};
       return null;
     });
@@ -86,6 +91,7 @@ describe('UserService.destroy (account deletion)', () => {
     expect(entityPermissionRepository.destroyByUserId).toHaveBeenCalledWith('user-1');
     expect(notificationRepository.destroyByUserId).toHaveBeenCalledWith('user-1');
     expect(pricingFavoriteRepository.destroyByUserId).toHaveBeenCalledWith('user-1');
+    expect(userAiModelsRepository.destroyByUserId).toHaveBeenCalledWith('user-1');
     expect(userRepository.destroy).toHaveBeenCalledWith('person');
   });
 

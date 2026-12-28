@@ -1,3 +1,4 @@
+import type { Reasoning } from '../../services/ai-providers/reasoning';
 /**
  * ORBIT, the assistant that runs SPHERE operations on the user's behalf.
  *
@@ -41,6 +42,9 @@ export interface OrbitPlanInvitee {
   identifier: string;
 }
 
+/** Messages a user may send to ORBIT in a rolling hour with SPHERE's model: `maxOrbitMessages` in SPHERE's pricing. */
+export const ORBIT_MESSAGES_PER_HOUR = 10;
+
 /** What a permission lets a MEMBER do with a pricing or collection: view, edit, delete, create. */
 export type OrbitAccess = 'GET' | 'PUT' | 'DELETE' | 'CREATE';
 
@@ -58,6 +62,14 @@ export interface OrbitPermissionChange {
   access: OrbitAccess[];
   /** The access they had when the plan was made, or null if they had none. */
   previous: OrbitAccess[] | null;
+}
+
+/** A model of one of the user's own providers, for a feature of SPHERE. */
+export interface OrbitAiModelChoice {
+  providerId: string;
+  provider: string;
+  model: string;
+  reasoning: Reasoning;
 }
 
 export type OrbitOperation =
@@ -199,6 +211,13 @@ export type OrbitOperation =
   | {
       type: 'update_profile';
       changes: OrbitProfileChange[];
+    }
+  | {
+      type: 'set_ai_model';
+      feature: { id: string; label: string };
+      /** Null is SPHERE's own model. */
+      from: OrbitAiModelChoice | null;
+      to: OrbitAiModelChoice | null;
     }
   | {
       type: 'delete_pricing_versions';
@@ -397,6 +416,8 @@ export interface OrbitPlanDraft {
   notificationsRead?: { all?: boolean | null; ids?: string[] | null } | null;
   /** Channels to turn on or off per kind of notification; a channel left out stays as it is. */
   notificationPreferences?: Array<{ kind: string; email?: boolean | null; inbox?: boolean | null }>;
+  /** The AI model of a feature: one of the user's providers, by name, or SPHERE's own with "SPHERE". */
+  aiModels?: Array<{ feature: string; provider: string; model?: string | null; reasoning?: string | null }>;
   /** Public profile fields to change; an empty string clears one. */
   profile?: Partial<Record<OrbitProfileField, string | null>> | null;
   /** Organizations to delete, each with everything below it. */
@@ -412,6 +433,8 @@ export interface OrbitToolCall {
   id: string;
   type: 'function';
   function: { name: string; arguments: string };
+  /** What Gemini attaches to its calls; only ever sent back to it. */
+  extra_content?: unknown;
 }
 
 export interface OrbitStoredMessage {

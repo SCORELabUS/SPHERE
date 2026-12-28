@@ -86,19 +86,18 @@ class OrbitImportService {
     this.organizationRepository = container.resolve('organizationRepository');
   }
 
-  private get llm(): OrbitLlmClient {
-    return container.resolve('orbitLlmClient');
-  }
-
   async interpret(
     attachment: OrbitAttachment,
     options: {
       parentOrganizationId?: string | null;
       instructions?: string | null;
       onProgress?: (label: string) => void;
+      /** The model that reads the file; SPHERE's own by default. */
+      llm?: OrbitLlmClient;
     } = {}
   ): Promise<OrbitImportResult> {
     const progress = options.onProgress ?? (() => {});
+    const llm = options.llm ?? container.resolve<OrbitLlmClient>('orbitLlmClient');
     const table = parseDelimitedText(attachment.content);
     if (table.records.length === 0) {
       throw new Error('INVALID DATA: The file is empty');
@@ -115,7 +114,7 @@ class OrbitImportService {
     }
 
     if (table.delimiter) progress(`Working out how the ${table.records.length} rows are organized`);
-    const rule = table.delimiter ? await this.requestRule(table, attachment.filename, options.instructions) : null;
+    const rule = table.delimiter ? await this.requestRule(llm, table, attachment.filename, options.instructions) : null;
 
     let interpretation: ImportInterpretation;
     let mode: 'rule' | 'freeform';
@@ -129,7 +128,7 @@ class OrbitImportService {
           `INVALID DATA: The file does not follow a recognisable structure and has more than ${MAX_FREEFORM_LINES} lines. Upload it as a CSV with one organization per row`
         );
       }
-      interpretation = await this.readFreeform(table, options.instructions, rule?.defaultRole ?? null, progress);
+      interpretation = await this.readFreeform(llm, table, options.instructions, rule?.defaultRole ?? null, progress);
       mode = 'freeform';
     }
 
@@ -141,6 +140,7 @@ class OrbitImportService {
   }
 
   private async requestRule(
+    llm: OrbitLlmClient,
     table: ParsedTable,
     filename: string,
     instructions?: string | null
@@ -162,7 +162,7 @@ class OrbitImportService {
     ];
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await this.llm.chat({ messages, json: true });
+      const response = await llm.chat({ messages, json: true });
       const rule = parseJson<OrbitImportRule>(response.content);
       const errors = rule ? validateRule(rule, table.columnCount) : ['The answer was not a JSON object.'];
       if (rule && errors.length === 0) return rule;
@@ -178,6 +178,7 @@ class OrbitImportService {
   }
 
   private async readFreeform(
+    llm: OrbitLlmClient,
     table: ParsedTable,
     instructions: string | null | undefined,
     defaultRole: string | null,
@@ -188,7 +189,7 @@ class OrbitImportService {
     for (let start = 0; start < table.records.length; start += FREEFORM_BLOCK_SIZE) {
       const block = table.records.slice(start, start + FREEFORM_BLOCK_SIZE);
       progress(`Reading lines ${start + 1} to ${start + block.length} of ${table.records.length}`);
-      const response = await this.llm.chat({
+      const response = await llm.chat({
         json: true,
         messages: [
           { role: 'system', content: FREEFORM_SYSTEM_PROMPT },

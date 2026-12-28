@@ -4,12 +4,17 @@ import type { ChatMessage } from '../../../../modules/harvey/types/types';
 import type { SuggestedQuestion } from './index';
 import HarveyChatMessage from './harvey-chat-message';
 import HarveyChatInput from './harvey-chat-input';
+import AiModelPicker from '../../../ai-models/components/ai-model-picker';
+import AiModelSwitch from '../../../ai-models/components/ai-model-switch';
+import { HARVEY_FEATURE } from '../../../ai-models/utils/ai-models';
 
 interface Props {
   messages: ChatMessage[];
   inputValue: string;
   onInputChange: (value: string) => void;
   onSend: (text: string) => void;
+  /** Asks again a question that failed, once the user picked another model. */
+  onAskAgain: (failed: ChatMessage) => void;
   onSuggestionClick: (question: string) => void;
   onClose: () => void;
   pricingName?: string;
@@ -48,6 +53,7 @@ export default function HarveyChatPanel({
   inputValue,
   onInputChange,
   onSend,
+  onAskAgain,
   onSuggestionClick,
   onClose,
   pricingName,
@@ -112,8 +118,12 @@ export default function HarveyChatPanel({
       >
         <div className="space-y-4">
           <AnimatePresence mode="popLayout">
-            {messages.map((msg) => (
-              <HarveyChatMessage key={msg.id} message={msg} />
+            {messages.map((msg, index) => (
+              <HarveyChatMessage key={msg.id} message={msg}>
+                {msg.unanswered && !isLoading && index === messages.length - 1 && (
+                  <AiModelSwitch feature={msg.unanswered.feature} onSwitched={() => onAskAgain(msg)} />
+                )}
+              </HarveyChatMessage>
             ))}
             {isLoading && (
               <motion.div
@@ -187,6 +197,7 @@ export default function HarveyChatPanel({
         onChange={onInputChange}
         onSend={onSend}
         disabled={isLoading}
+        below={<AiModelPicker feature={HARVEY_FEATURE} disabled={isLoading} className="mt-1" />}
       />
     </motion.div>
   );

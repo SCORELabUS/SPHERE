@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { retrievePricingFromText } from 'pricing4ts/server';
 import container from '../../config/container';
-import OrbitLlmClient, { LlmChatResponse, LlmMessage } from './OrbitLlmClient';
+import type OrbitLlmClient from './OrbitLlmClient';
+import type { LlmChatResponse, LlmMessage } from './OrbitLlmClient';
 import type OrbitService from './OrbitService';
 import { OrbitActor } from './orbitAccess';
 import { featureOrderProblem, MANY_FEATURES, MIN_FEATURES_PER_TAG, orderFeatures, orphanFeatures, settleSuggestedTags, tagsInOrder } from './orbitFeatureOrder';
@@ -145,10 +146,6 @@ const STRATEGY_WORDS: Record<PricingStrategy, string> = {
 };
 
 class OrbitEditorService {
-  private get llm(): OrbitLlmClient {
-    return container.resolve('orbitLlmClient');
-  }
-
   private get orbitService(): OrbitService {
     return container.resolve('orbitService');
   }
@@ -259,14 +256,15 @@ class OrbitEditorService {
     read: (response: LlmChatResponse) => Outcome,
     options: CallOptions
   ): Promise<Outcome> {
-    if (!this.llm.isConfigured()) {
+    const { llm, own } = await this.orbitService.modelFor(actor);
+    if (!llm.isConfigured()) {
       throw new Error('ORBIT UNAVAILABLE: ORBIT is not configured on this server');
     }
-    const refundMessage = this.orbitService.consumeMessage(actor);
+    const refundMessage = this.orbitService.consumeMessage(actor, own);
 
     let first: LlmChatResponse;
     try {
-      first = await this.ask(actor, messages, options);
+      first = await this.ask(llm, actor, messages, options);
     } catch (err) {
       // Nothing came of the message, so it does not count.
       refundMessage();
@@ -278,6 +276,7 @@ class OrbitEditorService {
     if (firstProblem) {
       try {
         const second = await this.ask(
+          llm,
           actor,
           [
             ...messages,
@@ -290,19 +289,19 @@ class OrbitEditorService {
           options
         );
         const retried = read(second);
-        const settled = retried.retry ? unusable(retried, retried.retry) : retried;
+        const settled = retried.retry ? unusable(retried, retried.retry, own) : retried;
         // A second answer that proposes nothing does not take away what the first one had.
-        const kept = unusable(outcome, firstProblem);
+        const kept = unusable(outcome, firstProblem, own);
         outcome = settled.proposal || !kept.proposal ? settled : kept;
       } catch {
-        outcome = unusable(outcome, firstProblem);
+        outcome = unusable(outcome, firstProblem, own);
       }
     }
     return outcome;
   }
 
-  private ask(actor: OrbitActor, messages: LlmMessage[], options: CallOptions): Promise<LlmChatResponse> {
-    return this.llm.chat({
+  private ask(llm: OrbitLlmClient, actor: OrbitActor, messages: LlmMessage[], options: CallOptions): Promise<LlmChatResponse> {
+    return llm.chat({
       messages,
       json: true,
       reasoningEffort: options.reasoningEffort,
@@ -522,11 +521,11 @@ function hasAsked(history: LlmMessage[]): boolean {
 }
 
 /** What the user gets when the model's second answer cannot be used either. */
-function unusable(outcome: Outcome, reason: string): Outcome {
+function unusable(outcome: Outcome, reason: string, ownModel: boolean): Outcome {
   let last = outcome;
   // What is left of an answer may have something to correct of its own, with its own way out.
   while (last.retry && last.fallback) last = last.fallback;
-  return last.retry ? { ...outcome, notice: couldNotApply(reason) } : last;
+  return last.retry ? { ...outcome, notice: couldNotApply(reason, ownModel) } : last;
 }
 
 /** Reads a design from scratch and writes it as a validated Pricing2Yaml document. */
@@ -643,8 +642,9 @@ function nameFeatures(names: string[]): string {
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown.join('');
 }
 
-function couldNotApply(reason: string): string {
-  return `ORBIT could not turn its answer into a valid change, so nothing is proposed (${reason.replace(/^it /, '').replace(/\.$/, '')}).`;
+function couldNotApply(reason: string, ownModel: boolean): string {
+  const notice = `ORBIT could not turn its answer into a valid change, so nothing is proposed (${reason.replace(/^it /, '').replace(/\.$/, '')}).`;
+  return ownModel ? `${notice} The model you chose may not follow the JSON format ORBIT needs: try again or change the model.` : notice;
 }
 
 /** The first JSON object in the model's text; some models wrap it in a code fence. */

@@ -50,6 +50,12 @@ export const BETA_FEATURES = {
     description:
       'Dictate your messages to ORBIT with the microphone, in the chat and in the pricing editor. An AI model transcribes your voice in this browser, so the audio never leaves your device. SPHERE asks before downloading it (about 45 to 100 MB), and Settings → Voice input chooses it, deletes it or turns voice input off.',
   },
+  'ai-models': {
+    area: 'ORBIT, HARVEY and A-MINT',
+    name: 'AI models',
+    description:
+      'Connect providers you trust through any OpenAI-compatible API (OpenAI, Claude, Gemini, Groq, OpenRouter...) with your own API keys in Settings → AI models, and choose which of their models, and how much reasoning, ORBIT, HARVEY and A-MINT use.',
+  },
 } satisfies Record<string, BetaFeature>;
 
 export type BetaFeatureKey = keyof typeof BETA_FEATURES;

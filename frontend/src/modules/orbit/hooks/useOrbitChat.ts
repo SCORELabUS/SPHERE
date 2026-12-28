@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useOrganization } from '../../organization/hooks/useOrganization';
+import { useAiModels, useFeatureModel } from '../../ai-models/hooks/useAiModels';
+import { ORBIT_FEATURE } from '../../ai-models/utils/ai-models';
 import { useOrbitApi } from '../api/orbitApi';
 import type {
   OrbitAttachmentInput,
@@ -8,6 +10,7 @@ import type {
   OrbitPlan,
   OrbitProgressEvent,
 } from '../types/orbit';
+import { HOURLY_LIMIT_REACHED, OrbitRequestError } from '../utils/errors';
 import { mergeTurn, mergeTurnPlans, orbitTurnStore } from './orbitTurnStore';
 
 export type { OrbitActivity, OrbitActivityStep } from './orbitTurnStore';
@@ -32,8 +35,6 @@ const TRANSIENT_STEP = /^(Sending|Thinking it through|The AI provider is busy)/;
 const RUNNING_PLAN_POLL_MS = 2500;
 // The server's answer when a conversation has no room left for more messages.
 export const CONVERSATION_FULL = /Start a new conversation to keep going/;
-// The server's answer once the user has used up the hour's messages; it says when to write again.
-const HOURLY_LIMIT_REACHED = /reached the limit of \d+ messages per hour/;
 const STATUS_RETRY_BASE_MS = 3000;
 const STATUS_RETRY_MAX_MS = 30000;
 
@@ -65,6 +66,8 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
     text: string;
     attachment: OrbitPendingAttachment | null;
     messageIds: string[];
+    /** Why it failed: with `limit`, sending it again to SPHERE's model would be refused too. */
+    reason: 'error' | 'model' | 'limit';
   } | null>(null);
 
   // A conversation started by the first message is already on screen; loading
@@ -79,6 +82,27 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
   // Set while a conversation is being fetched; a reply landing meanwhile is merged into the result.
   const loadingIdRef = useRef<string | null>(null);
   const isSending = activity !== null;
+
+  // Another model may be available where the last one was not.
+  const { inUseKey: modelInUse } = useFeatureModel(ORBIT_FEATURE);
+  const { enabled: hasAiModels, reload: reloadAiModels } = useAiModels();
+  const askedForModelRef = useRef(modelInUse);
+  useEffect(() => {
+    if (modelInUse === null || askedForModelRef.current === modelInUse) return;
+    const first = askedForModelRef.current === null;
+    askedForModelRef.current = modelInUse;
+    if (!enabled || first) return;
+    api
+      .getStatus()
+      .then(status => askedForModelRef.current === modelInUse && setAvailability(status.available ? 'available' : 'unavailable'))
+      .catch(() => undefined);
+  }, [api, enabled, modelInUse]);
+
+  /** What a plan may have changed: organizations, and the AI models the chats show. */
+  const refreshAfterPlan = useCallback(() => {
+    refreshOrganizations();
+    if (hasAiModels) void reloadAiModels();
+  }, [refreshOrganizations, hasAiModels, reloadAiModels]);
 
   const refreshConversations = useCallback(() => {
     api.listConversations().then(setConversations).catch(() => undefined);
@@ -158,14 +182,14 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, enabled]);
 
-  const appendLocalError = useCallback((text: string) => {
+  const appendLocalError = useCallback((text: string, asIs = false) => {
     const id = localId('error');
     setMessages(prev => [
       ...prev,
       {
         id,
         role: 'assistant',
-        content: HOURLY_LIMIT_REACHED.test(text) ? text : `Sorry, something went wrong: ${text}`,
+        content: asIs || HOURLY_LIMIT_REACHED.test(text) ? text : `Sorry, something went wrong: ${text}`,
         planId: null,
         attachment: null,
         createdAt: new Date().toISOString(),
@@ -271,6 +295,7 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
           ok: false,
           conversationId: targetId,
           error: (error as Error).message,
+          modelFailed: error instanceof OrbitRequestError && error.modelFailed,
           userMessage: optimistic,
           retry: { text: trimmed, attachment },
           replaces: [optimistic.id, sentMessageId],
@@ -297,11 +322,12 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
     // The server takes back a turn that failed, so the message is only on
     // screen; it stays there, with the error, until it is sent again.
     setMessages(prev => (prev.some(message => outcome.replaces.includes(message.id)) ? prev : [...prev, outcome.userMessage]));
-    const errorId = appendLocalError(outcome.error);
+    const errorId = appendLocalError(outcome.error, outcome.modelFailed);
     // A full conversation would refuse the retry too; the thread offers a new one instead.
-    // Past the hourly limit, a retry would be refused as well until the time it gives.
-    if (!CONVERSATION_FULL.test(outcome.error) && !HOURLY_LIMIT_REACHED.test(outcome.error)) {
-      setFailedSend({ ...outcome.retry, messageIds: [...outcome.replaces, outcome.userMessage.id, errorId] });
+    // Past the hourly limit of SPHERE's model, only one of the user's own can answer it.
+    if (!CONVERSATION_FULL.test(outcome.error)) {
+      const reason = outcome.modelFailed ? 'model' : HOURLY_LIMIT_REACHED.test(outcome.error) ? 'limit' : 'error';
+      setFailedSend({ ...outcome.retry, messageIds: [...outcome.replaces, outcome.userMessage.id, errorId], reason });
     }
   }, [appendLocalError, outcome, refreshConversations]);
 
@@ -346,10 +372,10 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
         setRunning(null);
         setBusyPlanId(null);
         // Even a failed run may have applied some steps.
-        refreshOrganizations();
+        refreshAfterPlan();
       }
     },
-    [api, appendLocalError, refreshOrganizations]
+    [api, appendLocalError, refreshAfterPlan]
   );
 
   // A plan applied from somewhere else (the widget, another tab), or cut off by
@@ -366,13 +392,13 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
           .getPlan(planId)
           .then(plan => {
             setPlans(prev => (prev[planId] ? { ...prev, [planId]: plan } : prev));
-            if (plan.status !== 'EXECUTING') refreshOrganizations();
+            if (plan.status !== 'EXECUTING') refreshAfterPlan();
           })
           .catch(() => undefined);
       }
     }, RUNNING_PLAN_POLL_MS);
     return () => clearInterval(timer);
-  }, [api, enabled, refreshOrganizations, watchedPlanIds]);
+  }, [api, enabled, refreshAfterPlan, watchedPlanIds]);
 
   const cancel = useCallback(
     async (planId: string) => {
@@ -421,7 +447,9 @@ export function useOrbitChat({ conversationId, onConversationChange, enabled = t
     isLoadingConversation,
     running,
     busyPlanId,
-    canRetry: failedSend !== null && !isSending,
+    canRetry: failedSend !== null && failedSend.reason !== 'limit' && !isSending,
+    /** Why another model is worth offering for the message that failed, if it is. */
+    modelProblem: failedSend !== null && failedSend.reason !== 'error' && !isSending ? failedSend.reason : null,
     send,
     retry,
     confirm,

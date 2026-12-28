@@ -3,6 +3,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OrbitEditorReply, OrbitPricingReview, OrbitSuggestionReply } from '../../../orbit/types/orbit';
 import { DEFAULT_EDITOR_PREFERENCES } from '../../hooks/useEditorPreferences';
+import { AiModelsContext } from '../../../ai-models/contexts/aiModelsContext';
+import { OrbitRequestError } from '../../../orbit/utils/errors';
+import { ALPHA, BETA, features, settings, uses } from '../../../../../test/fake-ai-models';
 
 // Stable across renders, as the real hooks are.
 const state = vi.hoisted(() => ({
@@ -228,6 +231,47 @@ describe('ORBIT in the pricing editor', () => {
     expect(bubbles(root).map(node => node.props['aria-label'])).toEqual(['Open ORBIT: a proposal waits for your review']);
     expect(root.findAllByType(DiffEditor)).toHaveLength(1);
     expect(bubbles(root)[0].props.className).toContain('cursor-pointer');
+  });
+
+  it('offers another model when the user\'s does not answer, and asks it the same once picked', async () => {
+    const assign = vi.fn<(draft: unknown) => Promise<void>>(async () => undefined);
+    const models = {
+      enabled: true,
+      settings: settings({ providers: [ALPHA, BETA], features: features({ orbit: uses(ALPHA) }) }),
+      loadError: null,
+      switching: null,
+      assign,
+      apply: () => undefined,
+      reload: async () => undefined,
+    };
+    const sendEditorMessage = vi.fn<(input: unknown) => Promise<OrbitEditorReply>>(async () => {
+      if (assign.mock.calls.length === 0) {
+        throw new OrbitRequestError('Your model "Alpha" did not answer: the provider rejected the API key.', 'AI_MODEL_FAILED');
+      }
+      return { reply: 'From Beta', proposal: null, notice: null };
+    });
+    state.orbit.sendEditorMessage = sendEditorMessage;
+    let view: ReactTestRenderer;
+    await act(async () => {
+      view = create(
+        <AiModelsContext.Provider value={models}>
+          <Harness initial={PRICING} />
+        </AiModelsContext.Provider>
+      );
+    });
+    const root = view!.root;
+    await openPanel(root);
+    expect(textOf(root)).toContain('outside your hourly ORBIT limit');
+    await ask(root, 'Explain it');
+    expect(textOf(root)).toContain('the provider rejected the API key');
+    expect(sendEditorMessage).toHaveBeenCalledTimes(1);
+
+    await act(async () => void (await button(root, 'Beta · openai/gpt-oss-120b').props.onClick()));
+    expect(assign).toHaveBeenCalledWith({ feature: 'sphere/orbit', providerId: 'beta', model: 'openai/gpt-oss-120b' });
+    expect(sendEditorMessage).toHaveBeenCalledTimes(2);
+    expect(sendEditorMessage.mock.calls[1]).toMatchObject([{ message: 'Explain it' }]);
+    expect(textOf(root)).toContain('From Beta');
+    expect(root.findByType('textarea').props.value).toBe('');
   });
 
   it('keeps the editor\'s alerts clear of the button and of the open panel', () => {
