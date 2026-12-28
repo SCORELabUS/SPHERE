@@ -293,11 +293,13 @@ class PlanRun {
         const invitation: any = await this.organizationService.inviteUsersToOrganization(
           organizationId,
           fresh.map(user => user.userId),
-          this.actor.id
+          this.actor.id,
+          { role: operation.role ?? 'MEMBER' }
         );
         return {
           organizationId,
           invitationCode: invitation.code,
+          role: invitation.role,
           invited: fresh.map(user => user.username),
           alreadyMembers: alreadyIn.map(user => user.username),
         };
@@ -308,12 +310,14 @@ class PlanRun {
         const invitation: any = await this.organizationService.createInvitation(organizationId, this.actor.id, {
           expiresInDays: operation.expiresInDays,
           maxUses: operation.maxUses ?? undefined,
+          role: operation.role ?? 'MEMBER',
         });
         return {
           organizationId,
           code: invitation.code,
           expiresAt: invitation.expiresAt,
           maxUses: invitation.maxUses ?? null,
+          role: invitation.role,
         };
       }
 
@@ -353,7 +357,7 @@ class PlanRun {
 
       case 'revoke_invitations': {
         const organizationId = await this.targetId(operation.organization, 'revoke invitations of');
-        // Only invitations of this organization: the service would revoke any id it is given.
+        // Invitations gone since the plan was made are reported, not failed.
         const pending: any[] = await this.organizationService.listInvitations(organizationId);
         const pendingIds = new Set(pending.map(invitation => String(invitation.id ?? invitation._id)));
         const revoked: string[] = [];
@@ -363,7 +367,7 @@ class PlanRun {
             alreadyGone.push(invitation.code);
             continue;
           }
-          await this.organizationService.revokeInvitation(invitation.id);
+          await this.organizationService.revokeInvitation(organizationId, invitation.id);
           revoked.push(invitation.code);
         }
         return { organizationId, revoked, alreadyGone };

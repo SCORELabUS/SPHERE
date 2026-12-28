@@ -334,6 +334,19 @@ describe('Organization page tabs', () => {
     });
   });
 
+  it('reads the invitations again when the members change, since they follow their creator', async () => {
+    await render('tab=members');
+    expect(mocks.api.listInvitations).toHaveBeenCalledTimes(1);
+    const disabled = [{ id: 'a', suspended: true }, { id: 'b', suspended: true }];
+    mocks.api.listInvitations.mockResolvedValue(disabled);
+
+    await act(async () => { await view.root.findByType(MembersTab as ComponentType<any>).props.onRefresh(); });
+    await openSection('People', 'invitations');
+
+    expect(mocks.api.getOrgMembers).toHaveBeenCalledTimes(2);
+    expect(view.root.findByType(InvitationsTab as ComponentType<any>).props.invitations).toEqual(disabled);
+  });
+
   it('opens a tab on the section it showed last', async () => {
     await render();
 

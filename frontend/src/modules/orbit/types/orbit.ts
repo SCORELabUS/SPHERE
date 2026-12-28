@@ -53,12 +53,16 @@ export type OrbitOperation =
       type: 'invite_users';
       organization: OrbitOrgReference;
       users: Array<{ userId: string; username: string; identifier: string }>;
+      /** Missing in plans made before invitations carried a role: MEMBER. */
+      role?: 'ADMIN' | 'MEMBER';
     }
   | {
       type: 'create_invitation_link';
       organization: OrbitOrgReference;
       expiresInDays: number;
       maxUses: number | null;
+      /** Missing in plans made before invitation links carried a role: MEMBER. */
+      role?: 'ADMIN' | 'MEMBER';
     }
   | {
       type: 'change_member_roles';

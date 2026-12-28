@@ -21,6 +21,7 @@ import UserService from "../services/UserService";
 import PricingService from "../services/PricingService";
 import PricingCollectionService from "../services/PricingCollectionService";
 import CacheService from "../services/CacheService";
+import HealthService from "../services/HealthService";
 import OrganizationService from '../services/OrganizationService';
 import PermissionService from '../services/PermissionService';
 import UserSettingsService from '../services/UserSettingsService';
@@ -117,6 +118,7 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingService: asClass(PricingService).singleton(),
     pricingCollectionService: asClass(PricingCollectionService).singleton(),
     cacheService: asClass(CacheService).singleton(),
+    healthService: asClass(HealthService).singleton(),
     organizationService: asClass(OrganizationService).singleton(),
     organizationMemberViewService: asClass(OrganizationMemberViewService).singleton(),
     permissionService: asClass(PermissionService).singleton(),

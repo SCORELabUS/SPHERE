@@ -91,7 +91,7 @@ export const ORBIT_TOOLS: LlmTool[] = [
     type: 'function',
     function: {
       name: 'list_invitations',
-      description: 'Pending invitation links of an organization, with the code used to revoke them. The user must be an OWNER or ADMIN of it.',
+      description: 'Pending invitation links of an organization, with the role each gives and the code used to revoke them. A suspended link, of either role, does not work: its creator is no longer an OWNER or ADMIN of the organization. Whoever already joined with it stays. The user must be an OWNER or ADMIN of it.',
       parameters: {
         type: 'object',
         properties: { organizationId: { type: 'string' } },
@@ -243,6 +243,11 @@ export const ORBIT_TOOLS: LlmTool[] = [
               properties: {
                 ...orgTarget,
                 users: { type: 'array', items: { type: 'string' }, description: 'Emails or usernames.' },
+                role: {
+                  type: 'string',
+                  enum: ['MEMBER', 'ADMIN'],
+                  description: 'Role they join with (default MEMBER). Never OWNER.',
+                },
               },
               required: ['users'],
               additionalProperties: false,
@@ -257,6 +262,11 @@ export const ORBIT_TOOLS: LlmTool[] = [
                 ...orgTarget,
                 expiresInDays: { type: 'integer', description: 'Days until it expires (default 7).' },
                 maxUses: { type: 'integer', description: 'Omit for unlimited uses.' },
+                role: {
+                  type: 'string',
+                  enum: ['MEMBER', 'ADMIN'],
+                  description: 'Role whoever uses the link joins with (default MEMBER). Never OWNER. An ADMIN link makes anyone holding it an admin: suggest few uses.',
+                },
               },
               additionalProperties: false,
             },
@@ -703,6 +713,8 @@ class OrbitToolRunner {
             expiresAt: invitation.expiresAt ?? null,
             maxUses: invitation.maxUses ?? null,
             useCount: invitation.useCount ?? 0,
+            role: invitation.role ?? 'MEMBER',
+            suspended: Boolean(invitation.suspended),
           })),
         };
       }

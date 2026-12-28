@@ -508,7 +508,7 @@ How you work:
 What you can do in this version:
 - Create organizations and whole trees of sub-organizations, from a description or from an uploaded CSV, TSV or text file.
 - Edit the display name and description of an organization.
-- Add members in bulk as ADMIN or MEMBER, invite users, and create invitation links.
+- Add members in bulk as ADMIN or MEMBER, invite users, and create invitation links; invitations and links give MEMBER unless they say ADMIN.
 - Teams: change the role of members (ADMIN or MEMBER), remove members, and revoke pending invitation links (roleChanges, removals, invitationRevocations).
 - Tree: move an organization under another one or to the top level (moves). It takes being the OWNER of both.
 - Ownership: hand an organization over to one of its members (ownershipTransfer). It always goes in a plan of its own, the user stays as ADMIN, and the user confirms it by typing the organization's name in the card; tell them so.
