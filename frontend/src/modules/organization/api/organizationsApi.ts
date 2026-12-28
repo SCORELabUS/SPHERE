@@ -61,10 +61,17 @@ export interface OrgMemberWithUser {
   };
 }
 
+/** The roles an invitation can give: never OWNER, whose seat only changes hands through a transfer. */
+export type InvitationRole = 'MEMBER' | 'ADMIN';
+
 export interface OrganizationInvitation {
   id: string;
   code: string;
   createdBy: string;
+  /** Missing in answers from servers before invitations carried a role: MEMBER. */
+  role?: InvitationRole;
+  /** Its creator no longer manages the organization, so nobody can join with it (listings only). */
+  suspended?: boolean;
   expiresAt: string | null;
   maxUses: number | null;
   useCount: number;
@@ -335,7 +342,10 @@ export function useOrganizationsApi() {
     return response.json();
   }, [fetchWithInterceptor, token]);
 
-  const createInvitation = useCallback(async (orgId: string, options?: { expiresInDays?: number; maxUses?: number }) => {
+  const createInvitation = useCallback(async (
+    orgId: string,
+    options?: { expiresInDays?: number; maxUses?: number; role?: InvitationRole }
+  ) => {
     const response = await fetchWithInterceptor(`${ORGS_BASE_PATH}/${orgId}/invitations`, {
       method: 'POST',
       headers,
@@ -541,11 +551,15 @@ export function useOrganizationsApi() {
     return response.json();
   }, [fetchWithInterceptor, token]);
 
-  const inviteUsers = useCallback(async (orgId: string, userIds: string[]): Promise<OrganizationInvitation> => {
+  const inviteUsers = useCallback(async (
+    orgId: string,
+    userIds: string[],
+    role: InvitationRole = 'MEMBER'
+  ): Promise<OrganizationInvitation> => {
     const response = await fetchWithInterceptor(`${ORGS_BASE_PATH}/${orgId}/invitations/invite-users`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ userIds }),
+      body: JSON.stringify({ userIds, role }),
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error ?? 'Failed to invite users');

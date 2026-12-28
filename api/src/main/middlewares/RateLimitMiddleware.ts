@@ -102,7 +102,8 @@ export const apiRateLimiter = createRateLimiter({
   max: numberFromEnv('RATE_LIMIT_MAX_REQUESTS', defaultMax(300)),
   windowSeconds: numberFromEnv('RATE_LIMIT_WINDOW_SECONDS', 10) || 10,
   keyOf: req => {
-    if (req.path.endsWith('/healthcheck')) {
+    // Readiness must answer when Redis, which keeps these counters, does not.
+    if (/\/healthcheck(\/ready)?$/.test(req.path)) {
       return null;
     }
     const user = (req as any).user;

@@ -10,6 +10,7 @@ const kindLabels: Record<string, string> = {
   System: 'System',
   PricingUpdated: 'Pricing Updates',
   PricingPullRequest: 'Pull Requests',
+  CollectionImport: 'Collection Uploads',
 };
 
 const kindIcons: Record<string, string> = {
@@ -18,6 +19,7 @@ const kindIcons: Record<string, string> = {
   CollectionShared: 'mdi:folder-shared',
   PricingUpdated: 'mdi:file-replace',
   PricingPullRequest: 'mdi:source-pull',
+  CollectionImport: 'mdi:file-upload-outline',
 };
 
 function timeAgo(dateString: string): string {

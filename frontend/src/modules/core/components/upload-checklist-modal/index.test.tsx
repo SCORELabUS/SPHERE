@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import UploadChecklistModal from '.';
 import { useUploadChecklist, type UploadChecklist } from '../../hooks/useUploadChecklist';
 import type { ChecklistState } from '../../utils/upload-checklist-run';
-import { pricingUploadChecks, runPricingUpload } from '../../utils/upload-checklist-run';
+import { COLLECTION_ZIP_CHECKS, pricingUploadChecks, runCollectionZipUpload, runPricingUpload, type CollectionZipAnswer } from '../../utils/upload-checklist-run';
 
 type Node = ReactTestRenderer['root'];
 const textOf = (node: Node | string): string =>
@@ -142,6 +142,31 @@ describe('UploadChecklistModal', () => {
     if (status === 'warning') expect(buttons(root).map(textOf)).toContain('Publish anyway');
   });
 
+  it('while SPHERE goes on in the background, shows its progress and lets the user leave', () => {
+    const { root, checklist } = render(
+      stateOf({
+        background: { label: 'Keep browsing', note: 'SPHERE is adding the pricings.' },
+        checks: [
+          { id: 'collection', label: 'Collection created', group: 'sphere', status: 'passed' },
+          { id: 'pricings', label: 'Pricings of the ZIP added', group: 'sphere', status: 'running', progress: { done: 31, total: 167 } },
+        ],
+      })
+    );
+    const row = root.find(node => node.type === 'li' && node.props['data-check'] === 'pricings');
+    expect(textOf(row)).toContain('31 of 167');
+    const bar = row.find(node => node.props.role === 'progressbar');
+    expect([bar.props['aria-valuenow'], bar.props['aria-valuemax']]).toEqual([31, 167]);
+    expect(textOf(root.find(node => node.props.role === 'status'))).toBe('SPHERE is adding the pricings.');
+    const [closeX, keepBrowsing] = buttons(root);
+    expect(closeX.props['aria-label']).toBe('Keep browsing');
+    expect(textOf(keepBrowsing)).toBe('Keep browsing');
+    for (const button of buttons(root)) {
+      expect(button.props.className).toContain('cursor-pointer');
+      act(() => button.props.onClick({ stopPropagation() {} }));
+    }
+    expect(checklist.close).toHaveBeenCalledTimes(2);
+  });
+
   it("offers the flow's next step once every check passed", () => {
     const { root } = render(
       stateOf({
@@ -195,5 +220,37 @@ describe('useUploadChecklist', () => {
     act(() => checklist.close());
     expect(checklist.state).toBeNull();
     expect(onDone).toHaveBeenCalledTimes(1);
+  });
+  it('leaves a background upload when closed, telling the flow and going where it says', async () => {
+    let checklist!: UploadChecklist;
+    act(() => {
+      create(<Harness onReady={value => (checklist = value)} />);
+    });
+    const onLeave = vi.fn();
+    const cancel = vi.fn();
+    let outcome!: Promise<unknown>;
+    await act(async () => {
+      const run = checklist.begin({ title: 'Creating a collection', subject: 'pricings.zip', checks: COLLECTION_ZIP_CHECKS });
+      outcome = runCollectionZipUpload(run, {
+        file: { name: 'pricings.zip', size: 1000 },
+        upload: async () => ({}),
+        follow: () => ({ done: new Promise<CollectionZipAnswer>(() => undefined), cancel }),
+        background: { label: 'Keep browsing', note: 'SPHERE is adding the pricings.', onLeave },
+        discard: async () => {},
+        done: { label: 'Go to my collections' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(checklist.state?.phase).toBe('running');
+    expect(checklist.state?.background?.label).toBe('Keep browsing');
+
+    await act(async () => {
+      checklist.close();
+      await outcome;
+    });
+    expect(checklist.state).toBeNull();
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await expect(outcome).resolves.toMatchObject({ ok: true, inBackground: true });
   });
 });

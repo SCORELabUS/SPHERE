@@ -1,17 +1,30 @@
 import fs from 'fs';
 import path from 'path';
+import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import unzipper from 'unzipper';
 import { isInternalPricingFileName } from './pricing-files';
+
+/** How many pricing files a ZIP may hold and how many bytes they may take once extracted. */
+export interface ZipLimits {
+  maxFiles?: number;
+  maxBytes?: number;
+}
+
+const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
 /** Extract only supported pricing files into the collection's new import directory. */
 export async function decompressZip(
   zipPath: string,
   destination: string,
-  markdown?: Map<string, string>
+  markdown?: Map<string, string>,
+  limits: ZipLimits = {}
 ): Promise<string[]> {
   const archive = await unzipper.Open.file(zipPath);
   const extracted: string[] = [];
+  let extractedBytes = 0;
+  const tooLarge = () =>
+    new Error(`INVALID DATA: The pricing files of the ZIP take more than ${megabytes(limits.maxBytes ?? 0)} once extracted`);
   for (const entry of archive.files) {
     if (entry.type !== 'File') continue;
     // Reject ambiguous paths even on hosts that would treat some of these as literal names.
@@ -38,9 +51,22 @@ export async function decompressZip(
     }
     if (!/\.ya?ml$/i.test(segments[segments.length - 1])) continue;
 
+    if (limits.maxFiles !== undefined && extracted.length >= limits.maxFiles) {
+      throw new Error(`INVALID DATA: The ZIP holds more than ${limits.maxFiles} pricing files. Split it into smaller collections.`);
+    }
+    // The size the ZIP declares is checked first; the bytes actually written are counted too.
+    if (limits.maxBytes !== undefined && extractedBytes + (entry.uncompressedSize ?? 0) > limits.maxBytes) throw tooLarge();
+
     const file = path.join(destination, ...segments);
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await pipeline(entry.stream(), fs.createWriteStream(file, { flags: 'wx' }));
+    const counter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        extractedBytes += chunk.length;
+        if (limits.maxBytes !== undefined && extractedBytes > limits.maxBytes) callback(tooLarge());
+        else callback(null, chunk);
+      },
+    });
+    await pipeline(entry.stream(), counter, fs.createWriteStream(file, { flags: 'wx' }));
     extracted.push(file);
   }
   return extracted;

@@ -21,6 +21,7 @@ import UserService from "../services/UserService";
 import PricingService from "../services/PricingService";
 import PricingCollectionService from "../services/PricingCollectionService";
 import CacheService from "../services/CacheService";
+import HealthService from "../services/HealthService";
 import OrganizationService from '../services/OrganizationService';
 import PermissionService from '../services/PermissionService';
 import UserSettingsService from '../services/UserSettingsService';
@@ -54,6 +55,8 @@ import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumen
 import PricingDatasheetService from '../services/PricingDatasheetService';
 import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
 import PricingFavoriteService from '../services/PricingFavoriteService';
+import CollectionImportRepository from '../repositories/mongoose/CollectionImportRepository';
+import CollectionImportService from '../services/CollectionImportService';
 
 dotenv.config();
 
@@ -91,6 +94,8 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
     pricingFavoriteRepository: asValue(new PricingFavoriteRepository()),
     pricingFavoriteService: asClass(PricingFavoriteService).singleton(),
+    collectionImportRepository: asValue(new CollectionImportRepository()),
+    collectionImportService: asClass(CollectionImportService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),
@@ -109,6 +114,7 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingService: asClass(PricingService).singleton(),
     pricingCollectionService: asClass(PricingCollectionService).singleton(),
     cacheService: asClass(CacheService).singleton(),
+    healthService: asClass(HealthService).singleton(),
     organizationService: asClass(OrganizationService).singleton(),
     organizationMemberViewService: asClass(OrganizationMemberViewService).singleton(),
     permissionService: asClass(PermissionService).singleton(),

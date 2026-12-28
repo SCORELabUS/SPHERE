@@ -32,6 +32,15 @@ class CacheService {
     return `${this.namespace}${value.toLowerCase()}`;
   }
 
+  /** Resolves when Redis answers. */
+  async ping(): Promise<void> {
+    if (!this.redisClient) {
+      throw new Error('ERROR: Redis client not initialized');
+    }
+
+    await this.redisClient.ping();
+  }
+
   async get(key: string) {
     if (!this.redisClient) {
       throw new Error('ERROR: Redis client not initialized');

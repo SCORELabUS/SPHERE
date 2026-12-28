@@ -27,6 +27,10 @@ const initializeApp = async () => {
   await initializeDatabase();
   const redisClient = await initRedis();
   container.resolve("cacheService").setRedisClient(redisClient);
+  // Collection uploads a restart interrupted go on where they stopped.
+  container.resolve("collectionImportService").recover().catch((error: unknown) => {
+    console.error("[Collection imports] Could not resume interrupted uploads:", error);
+  });
 
   // Redis is shared with other local applications. CacheService namespaces
   // SPHERE keys, so startup must not issue the global FLUSHALL command.

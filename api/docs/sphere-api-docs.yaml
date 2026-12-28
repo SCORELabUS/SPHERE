@@ -668,6 +668,53 @@ paths:
                     type: string
                     example: Service is up and running!
 
+  /healthcheck/ready:
+    get:
+      summary: Service readiness check
+      description: |
+        Tells whether the API can serve requests, that is, whether MongoDB and Redis answer.
+        `/healthcheck` only tells that the process is running. The answer does not say which
+        dependency failed. A check is reused for 5 seconds and takes at most about 2 seconds.
+
+        **Authentication**: Public (no API key required)
+
+      security: []
+      tags:
+        - Healthcheck
+      responses:
+        '200':
+          description: MongoDB and Redis answer
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ready]
+        '503':
+          description: MongoDB or Redis does not answer
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unavailable]
+
   /users/login:
     post:
       summary: Authenticate user and obtain API Key
@@ -1476,6 +1523,7 @@ paths:
                 CollectionShared: { email: false, inbox: true }
                 PricingUpdated: { email: false, inbox: false }
                 PricingPullRequest: { email: true, inbox: true }
+                CollectionImport: { email: true, inbox: true }
       responses:
         '200':
           description: Notification preferences updated successfully
@@ -2237,7 +2285,7 @@ paths:
 
         **Supported Filters**: `name`, `sortBy`, `sort`, `min-subscription`,
         `max-subscription`, `min-minPrice`, `max-minPrice`, `min-maxPrice`, `max-maxPrice`,
-        `selectedOrganizations`, `collection`.
+        `selectedOrganizations`, `collection`, `pricingIds`.
 
       tags:
         - Users
@@ -2262,6 +2310,7 @@ paths:
             type: string
             example: "ieee-tsc-2025"
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -2311,7 +2360,7 @@ paths:
         - Non-ADMIN users can only query their own collections (`{username}` must match their username or be `me`).
         - Results are scoped to collections the user can access according to role and entity permissions.
 
-        **Supported Filters**: `name`, `organizationIds`, `sortBy`, `sort`.
+        **Supported Filters**: `name`, `organizationIds`, `collectionIds`, `sortBy`, `sort`.
 
         The `organizationIds` query parameter accepts a comma-separated list of
         organization IDs. For non-admin users, only organization IDs the user
@@ -2334,6 +2383,7 @@ paths:
             example: me
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/OrganizationIds'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/SortByCollections'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/Limit'
@@ -2817,9 +2867,17 @@ paths:
         3. The invitation must not have reached its maximum number of uses (`useCount < maxUses`
            or `maxUses` is `null`)
         4. The associated organization must still exist
+        5. The invitation, whatever its `role`, must not be suspended: whoever created it must
+           still be able to create it, as an `OWNER` or `ADMIN` of the organization (directly or
+           inherited from an ancestor) or a global ADMIN. It stops working when its creator is
+           demoted to `MEMBER`, leaves or is removed, or deletes their account, and works again
+           if they get the role back
 
         If any of these checks fail, a **404** is returned with an appropriate error message
-        (e.g. "Invitation expired", "Invitation has reached the maximum number of uses").
+        (e.g. "Invitation expired", "Invitation has reached the maximum number of uses",
+        "Invitation is no longer valid").
+
+        The invitation's `role` is the role the user would join with.
 
       tags:
         - Organizations
@@ -2838,8 +2896,9 @@ paths:
           description: Authentication required — no valid token or API key provided
         '404':
           description: |
-            Invitation not found, expired, has reached max uses, or the associated
-            organization no longer exists
+            Invitation not found, expired, has reached max uses, suspended (its
+            creator no longer manages the organization), or the associated organization no
+            longer exists
         default:
           description: Unexpected error
           content:
@@ -2852,8 +2911,9 @@ paths:
       summary: Join an organization via invitation
       description: |
         Accepts an invitation code and adds the authenticated user to the corresponding
-        organization. The user always joins with the **MEMBER** role (hardcoded, not
-        configurable via this endpoint).
+        organization with the invitation's `role`: `MEMBER` or `ADMIN`, chosen when the
+        invitation was created. Invitations created before invitations carried a role give
+        `MEMBER`.
 
         **Authentication**: User token
 
@@ -2861,17 +2921,21 @@ paths:
         Any authenticated user (ADMIN or USER) can join via an invitation code.
 
         **Process** (in order):
-        1. Validates the invitation code (existence, expiry, max uses — same as the preview endpoint)
+        1. Validates the invitation code (existence, expiry, max uses, not suspended — same as the preview endpoint)
         2. Checks that the user is not already a member of the organization
-        3. Creates an `OrganizationMembership` with role `MEMBER` and `joinedAt` set to the current timestamp
+        3. Creates an `OrganizationMembership` with the invitation's role and `joinedAt` set to the
+           current timestamp. An `ADMIN` also becomes `ADMIN` of every sub-organization, as when
+           an admin is added through `POST /orgs/{organizationId}/members`
         4. Atomically increments the invitation's `useCount` by 1
         5. Returns the organization object
 
         **Constraints**:
         - User must not already be a member of the organization (returns **422** if they are)
-        - Invitation must be valid (not expired, not at max uses, organization must exist)
-        - The role assigned is always `MEMBER` — to change the role, an OWNER or ADMIN
+        - Invitation must be valid (not expired, not at max uses, not suspended, organization must exist)
+        - The role assigned is the invitation's — to change it later, an OWNER or ADMIN
           must use `PUT /orgs/{organizationId}/members/{userId}`
+        - The membership does not depend on the invitation afterwards: suspending or revoking it,
+          or removing its creator, changes neither the place nor the role of whoever joined
 
       tags:
         - Organizations
@@ -2890,8 +2954,9 @@ paths:
           description: Authentication required — no valid token or API key provided
         '404':
           description: |
-            Invitation not found, expired, has reached max uses, or the associated
-            organization no longer exists
+            Invitation not found, expired, has reached max uses, suspended (its
+            creator no longer manages the organization), or the associated organization no
+            longer exists
         '422':
           description: User is already a member of this organization
           content:
@@ -3395,6 +3460,7 @@ paths:
         - $ref: '#/components/parameters/MemberViewUserId'
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -3429,6 +3495,7 @@ paths:
         - $ref: '#/components/parameters/OrganizationId'
         - $ref: '#/components/parameters/MemberViewUserId'
         - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -3729,7 +3796,7 @@ paths:
       description: |
         Adds a user to the organization with a specified role. This is the administrative
         way to add members (as opposed to `POST /orgs/join/{code}` which is self-service
-        via invitation codes and always assigns the `MEMBER` role).
+        via invitation codes and assigns the role the invitation was created with).
 
         **Authentication**: User token
 
@@ -3747,8 +3814,8 @@ paths:
         - A unique compound index on `{ userId, organizationId }` also prevents duplicates
           at the database level.
 
-        **Note**: Unlike `POST /orgs/join/{code}`, this endpoint allows assigning any role
-        (not just `MEMBER`), making it suitable for administrative member management.
+        **Note**: Unlike `POST /orgs/join/{code}`, this endpoint picks the member, making it
+        suitable for administrative member management.
 
       tags:
         - Organizations
@@ -4037,12 +4104,23 @@ paths:
         - `id`: The invitation's unique identifier
         - `code`: The shareable invitation code (10-character hex string)
         - `createdBy`: The user ID of who created the invitation
+        - `role`: The role whoever accepts it joins with (`MEMBER` or `ADMIN`; `MEMBER` for
+          invitations created before invitations carried a role)
+        - `suspended`: `true` for an invitation, whatever its role, whose creator is no longer an
+          `OWNER` or `ADMIN` of the organization (nor a global ADMIN), because they were demoted,
+          left, were removed or deleted their account. It cannot be accepted until they get the
+          role back, and can be revoked like any other
         - `expiresAt`: Expiration timestamp (`null` if no expiration)
         - `maxUses`: Maximum allowed uses (`null` if unlimited)
         - `useCount`: How many times the invitation has been used
         - `createdAt` / `updatedAt`: Audit timestamps
 
         Returns an empty array if no invitations exist for the organization.
+
+        `ADMIN` invitations are only listed to whoever may create them (an `OWNER` or `ADMIN`
+        of the organization, a global ADMIN, or an API key whose scope leaves that role):
+        their code makes anyone holding it an admin. Anyone else who reads the list gets the
+        `MEMBER` invitations only.
 
       tags:
         - Organizations
@@ -4092,9 +4170,15 @@ paths:
           The expiration is calculated from the current timestamp. Must be a positive integer.
         - `maxUses` (integer, default: `null`): Maximum number of times this invitation can
           be accepted. `null` or omitted means unlimited uses.
+        - `role` (`MEMBER` or `ADMIN`, default: `MEMBER`): The role whoever accepts the
+          invitation joins with. `OWNER` is refused with **422**: an organization has a single
+          owner, handed over with `PUT /orgs/{organizationId}/owner`. Nobody invites above their
+          own role: an `OWNER` or `ADMIN` (or a global ADMIN) may create both; an API key acts
+          with the role its scope leaves (a `MANAGEMENT` key at most as `ADMIN`).
 
         **Response**: Returns the created invitation object including the generated `code`
-        field. Share this code with users who should join the organization.
+        field. Share this code with users who should join the organization. An `ADMIN`
+        invitation makes anyone holding the code an admin, so keep its `maxUses` low.
 
         **Note**: The invitation code is generated using `crypto.randomBytes(5).toString('hex')`
         and has a unique index in the database. While collisions are extremely unlikely, the
@@ -4115,6 +4199,7 @@ paths:
             example:
               expiresInDays: 7
               maxUses: 10
+              role: MEMBER
       responses:
         '201':
           description: Invitation created successfully — returns the invitation object with the generated `code`
@@ -4131,7 +4216,9 @@ paths:
         '404':
           description: Organization not found — no organization exists with the given ID
         '422':
-          description: Validation failed — e.g. invalid `expiresInDays` or `maxUses` values
+          description: |
+            Validation failed — e.g. invalid `expiresInDays` or `maxUses` values, or a `role`
+            other than `MEMBER` or `ADMIN` (`OWNER` included)
           content:
             application/json:
               schema:
@@ -4157,10 +4244,10 @@ paths:
         - **ADMIN** (global): Can revoke invitations for any organization.
         - **USER**: Must have the `OWNER` or `ADMIN` role within the organization.
 
-        **Note**: The `organizationId` path parameter is used for organization context
-        resolution (auth and permission checks), but the actual deletion targets the
-        invitation by its own `invitationId`. The invitation is permanently removed from
-        the database.
+        **Note**: Only invitations of the organization in the path are revoked: permissions
+        are checked on that organization, so an `invitationId` of another organization
+        answers `404` like a missing one and is left untouched. The invitation is
+        permanently removed from the database.
 
       tags:
         - Organizations
@@ -4187,7 +4274,10 @@ paths:
             Insufficient permissions — the user must have OWNER or ADMIN role within
             the organization (or be a global ADMIN)
         '404':
-          description: Invitation not found — no invitation exists with the given ID
+          description: |
+            Invitation not found — no invitation of this organization has the given ID
+            (including invitations of other organizations and malformed IDs), or the
+            organization does not exist
         default:
           description: Unexpected error
           content:
@@ -4234,6 +4324,7 @@ paths:
             type: string
             example: "ieee-tsc-2025"
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -4375,6 +4466,7 @@ paths:
         - $ref: '#/components/parameters/MaxMaxPrice'
         - $ref: '#/components/parameters/CollectionQuery'
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -5389,6 +5481,92 @@ paths:
         '404':
           description: Pricing not found, or not visible to the caller
 
+  /collection-imports:
+    get:
+      summary: List the authenticated user's collection uploads
+      description: |
+        The collection uploads (ZIPs whose pricings are added in the background, see
+        `POST /collections/{organizationId}/bulk`) the caller started, the newest first, at
+        most 20. Only their own: nobody else's are listed. An API key only lists the uploads of
+        organizations it reaches. Finished uploads are kept for
+        `COLLECTION_IMPORT_RETENTION_DAYS` (30) days.
+
+        **Authentication**: Required
+      tags:
+        - Collections
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: active
+          in: query
+          required: false
+          description: '`true` lists only the uploads still waiting or being processed.'
+          schema:
+            type: boolean
+            default: false
+        - name: collectionId
+          in: query
+          required: false
+          description: Only the uploads of this collection.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The caller's collection uploads
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imports]
+                properties:
+                  imports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CollectionImport'
+        '401':
+          description: Missing or invalid token
+
+  /collection-imports/{importId}:
+    get:
+      summary: Get one of the authenticated user's collection uploads
+      description: |
+        Where a collection upload stands: its status, how many of its pricing files have been
+        handled, and the files that could not be added, with why. Anyone else's upload answers
+        `404`, like a missing one.
+
+        **Authentication**: Required
+      tags:
+        - Collections
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: importId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The upload
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectionImport'
+        '401':
+          description: Missing or invalid token
+        '404':
+          description: No upload of the caller has this id
+
   /pricing-favorites:
     get:
       summary: List the authenticated user's favorite pricings
@@ -6289,6 +6467,7 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/SortByCollections'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/SelectedOwners'
@@ -6329,6 +6508,7 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Username'
+        - $ref: '#/components/parameters/CollectionIds'
       responses:
         '200':
           description: Operation Completed
@@ -6392,15 +6572,40 @@ paths:
 
   /collections/{organizationId}/bulk:
     post:
-      summary: Creates a collection from a list of pricings.
+      summary: Creates a collection from a ZIP of pricings.
       description: |
-        Creates a new collection for a given user from a list of existing pricings.
+        Creates a collection in the organization from a ZIP of YAML pricings (and, in beta,
+        Markdown consumption terms).
+
+        The request checks the permission, the limits and the ZIP, extracts it and creates the
+        collection; its pricings are then read, analysed and added in the background, one file
+        after another, in a thread of the API (a collection upload, `GET /collection-imports/{importId}`).
+        Errors of the request itself (permission, name, ZIP, limits) answer at once.
+
+        - With `Prefer: respond-async` the answer is `202` as soon as the collection exists, with
+          the upload (`import`) and the collection, `Location` pointing to the upload and
+          `Preference-Applied: respond-async`. The collection carries `importing` (its progress)
+          until every file is handled, and the uploader gets a `CollectionImport` notification at
+          the end (inbox and email, as their preferences say).
+        - Without it, the request waits until the pricings are added and answers `201` with
+          `pricingsWithErrors`, as it always did.
+
+        A file that cannot be added (invalid, its analysis fails or takes longer than
+        `COLLECTION_IMPORT_FILE_TIMEOUT_SECONDS` (120), or another file of the ZIP has the same
+        name and version) is reported in `pricingsWithErrors` and the others are still added. If
+        the API restarts meanwhile, the upload goes on with the files it had not handled yet.
 
         **Authentication**: User API Key
 
-        **Permission**: 
-        - USER: can create collections for their own account.
-        - ADMIN: can create collections for any user.
+        **Permission**: CREATE on collections of the organization (OWNER and ADMIN have it; a
+        MEMBER needs it granted, and is then granted GET, PUT, DELETE and CREATE on the new
+        collection). The uploader must still be able to edit (PUT) the collection while its
+        pricings are added, or the upload stops.
+
+        **Limits**: at most `COLLECTION_IMPORT_MAX_ACTIVE_PER_USER` (2) unfinished uploads per
+        user and `COLLECTION_IMPORT_MAX_QUEUED` (20) in the whole server (`429`), at most
+        `COLLECTION_IMPORT_MAX_FILES` (500) pricing files and `COLLECTION_IMPORT_MAX_EXTRACTED_MB`
+        (50) MB of them once extracted (`422`), and a ZIP of up to 2 MB.
 
       tags:
         - Collections
@@ -6408,11 +6613,18 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Username'
+        - name: Prefer
+          in: header
+          required: false
+          description: '`respond-async` answers `202` at once instead of waiting for the pricings (RFC 7240).'
+          schema:
+            type: string
+            example: respond-async
       requestBody:
         $ref: '#/components/requestBodies/CollectionBulkCreate'
       responses:
         '201':
-          description: Collection Created
+          description: Collection created and its pricings added (the request did not ask to respond asynchronously).
           content:
             application/json:
               schema:
@@ -6422,26 +6634,48 @@ paths:
                     $ref: '#/components/schemas/PricingCollection'
                   pricingsWithErrors:
                     type: array
-                    description: The YAML files of the ZIP that could not be added, with why.
+                    description: The files of the ZIP that could not be added, with why.
                     items:
-                      type: object
-                      properties:
-                        name:
-                          type: string
-                          description: The file, as `<folder>/<file>` inside the ZIP.
-                        error:
-                          type: string
-                          description: Why it could not be added (the parser's or SPHERE's message).
+                      $ref: '#/components/schemas/CollectionImportError'
+        '202':
+          description: Collection created; its pricings are being added in the background.
+          headers:
+            Location:
+              description: The upload, `/api/v1/collection-imports/{importId}`.
+              schema:
+                type: string
+            Preference-Applied:
+              schema:
+                type: string
+                enum: [respond-async]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [import, collection]
+                properties:
+                  import:
+                    $ref: '#/components/schemas/CollectionImport'
+                  collection:
+                    $ref: '#/components/schemas/PricingCollection'
+        '401':
+          description: Missing or invalid token
         '403':
           description: Insufficient permissions
         '404':
-          description: User not found
+          description: Organization not found
         '409':
           description: The organization already has a collection with this name.
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          description: The user, or the server, has too many unfinished collection uploads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
-          description: Unexpected error
+          description: Unexpected error (when waiting, also an upload that stopped, with why)
           content:
             application/json:
               schema:
@@ -7322,6 +7556,9 @@ paths:
         Internally generates an invitation link with `maxUses` set to the number of invited users.
         Each invited user receives a notification with the invitation link.
 
+        `role` (`MEMBER` or `ADMIN`, default `MEMBER`) is the role they join with, under the
+        same rules as `POST /orgs/{organizationId}/invitations`: `OWNER` is refused with **422**.
+
         **Authentication**: User token
 
         **Permission**: Only OWNER or ADMIN of the organization.
@@ -7345,6 +7582,8 @@ paths:
                     type: string
                   description: Array of user IDs to invite
                   minItems: 1
+                role:
+                  $ref: '#/components/schemas/InvitationRole'
               required:
                 - userIds
       responses:
@@ -7366,6 +7605,12 @@ paths:
           description: Insufficient permissions (requires OWNER or ADMIN)
         '404':
           description: Organization not found
+        '422':
+          description: The `role` is not `MEMBER` or `ADMIN`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           description: Unexpected error
           content:
@@ -11229,7 +11474,87 @@ components:
               $ref: '#/components/schemas/ParameterEvolution'
             evolutionOfConfigurationSpaceSize:
               $ref: '#/components/schemas/ParameterEvolution'
+        importing:
+          type: object
+          description: Only while the pricings of an uploaded ZIP are being added (`CollectionImport`).
+          properties:
+            importId:
+              type: string
+            processed:
+              type: integer
+            total:
+              type: integer
     
+    CollectionImportError:
+      type: object
+      required: [name, error]
+      properties:
+        name:
+          type: string
+          description: The file, as `<folder>/<file>` inside the ZIP.
+          example: invalid/invalid.yml
+        error:
+          type: string
+          description: Why it could not be added (the parser's or SPHERE's message).
+
+    CollectionImport:
+      type: object
+      description: |
+        A collection uploaded as a ZIP whose pricings are added in the background. `pending`
+        waits its turn (uploads are processed one at a time in the server by default,
+        `COLLECTION_IMPORT_CONCURRENCY`), `processing` adds them one file after another, `done`
+        handled every file (some may be in `pricingsWithErrors`), and `failed` stopped before
+        the end (the collection was deleted, the uploader can no longer edit it, or the API was
+        restarted more than `COLLECTION_IMPORT_MAX_ATTEMPTS` (3) times during it), with `error`.
+      required: [id, status, organizationId, collection, total, processed, added, pricingsWithErrors, error, createdAt, startedAt, finishedAt]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [pending, processing, done, failed]
+        organizationId:
+          type: string
+        collection:
+          type: object
+          nullable: true
+          description: The collection, with its current name and slug; null once deleted.
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            slug:
+              type: string
+        total:
+          type: integer
+          description: Pricing files in the ZIP.
+        processed:
+          type: integer
+          description: Pricing files handled so far (added or not).
+        added:
+          type: integer
+          description: Pricing files added to the collection.
+        pricingsWithErrors:
+          type: array
+          items:
+            $ref: '#/components/schemas/CollectionImportError'
+        error:
+          type: string
+          nullable: true
+          description: Why the upload stopped, when it failed.
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+
     PricingCollectionWithPricings:
       type: object
       properties:
@@ -11547,10 +11872,11 @@ components:
       description: |
         Represents an invitation to join an organization. Invitations are created by
         OWNER or ADMIN members and generate a unique code that can be shared with users.
-        Users join via `POST /orgs/join/{code}` and are always assigned the `MEMBER` role.
+        Users join via `POST /orgs/join/{code}` with the invitation's `role`.
       required:
         - id
         - code
+        - role
         - useCount
         - createdAt
       properties:
@@ -11565,6 +11891,17 @@ components:
             `crypto.randomBytes(5).toString('hex')`. This is the code users provide
             to join the organization.
           example: "a1b2c3d4e5"
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        suspended:
+          type: boolean
+          description: |
+            Only in `GET /orgs/{organizationId}/invitations` (and `false` in creation answers):
+            `true` for an invitation, whatever its role, whose creator is no longer an `OWNER` or
+            `ADMIN` of the organization, nor a global ADMIN. It cannot be accepted while
+            suspended, and works again if they get the role back. Whoever joined with it before
+            keeps their place and role.
+          example: false
         expiresAt:
           type: string
           format: date-time
@@ -11589,6 +11926,15 @@ components:
           example: 3
         createdAt:
           $ref: '#/components/schemas/Date'
+
+    InvitationRole:
+      type: string
+      enum: [MEMBER, ADMIN]
+      default: MEMBER
+      description: |
+        The role whoever accepts an invitation joins with. Never `OWNER`: an organization has a
+        single owner. Invitations created before invitations carried a role give `MEMBER`.
+      example: MEMBER
 
     OrganizationInvitationPreview:
       type: object
@@ -11649,7 +11995,7 @@ components:
           example: "68050bd09890322c57842f80"
         kind:
           type: string
-          enum: [OrganizationInvitation, System, CollectionShared, PricingUpdated, PricingPullRequest]
+          enum: [OrganizationInvitation, System, CollectionShared, PricingUpdated, PricingPullRequest, CollectionImport]
           description: The type of notification
           example: "OrganizationInvitation"
         title:
@@ -12369,6 +12715,8 @@ components:
                   longer be used.
                 minimum: 1
                 example: 10
+              role:
+                $ref: '#/components/schemas/InvitationRole'
 
     SetPermissionRequest:
       description: Request to set entity permissions for a user
@@ -12938,6 +13286,26 @@ components:
       schema:
         type: string
         example: "my-collection"
+
+    PricingIds:
+      name: pricingIds
+      description: Only the pricings with these ids (`pricingId`), separated by commas, at most 100. They are listed as the rest of the listing would list them, so a pricing the caller may not list is left out without an error. The web app sends the pricings its user visited lately, for the dashboard's Recent Pricings.
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}(,[a-fA-F0-9]{24})*$'
+        example: "6abbe6cd48e777a09bba4fe4,6ac25fc2d986298543c6ef42"
+
+    CollectionIds:
+      name: collectionIds
+      description: Only the collections with these ids, separated by commas, at most 100. They are listed as the rest of the listing would list them, so a collection the caller may not list is left out without an error. The web app sends the collections its user visited lately, for the dashboard's Recent Collections.
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}(,[a-fA-F0-9]{24})*$'
+        example: "6787d0facaeb2b25748bc12a,6abbe8a1cf3ea8cf8bcc4210"
 
     ExcludePricingsInCollection:
       name: excludePricingsInCollection
