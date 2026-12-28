@@ -1004,6 +1004,101 @@ describe('ORBIT assistant API integration', () => {
       expect(await roleOf(owner.id, organization.id)).toBe('OWNER');
     });
 
+    it('creates invitation links and invitations with the role asked for, never OWNER, and lists their roles', async () => {
+      const { user: owner } = await newUser();
+      const { user: invitee } = await newUser();
+      const { user: joiner } = await newUser();
+      const organization = await createTestOrganization(owner.token, { displayName: `Links ${randomSuffix()}` });
+
+      const refused = await propose(owner.token, {
+        invitationLinks: [{ organizationId: organization.id, role: 'OWNER' }],
+        invitations: [{ organizationId: organization.id, users: [invitee.username], role: 'SUPERADMIN' }],
+      });
+      expect(refused.plan).toBeNull();
+      const errors = refused.result.errors.join(' ');
+      expect(errors).toContain('cannot make anyone OWNER');
+      expect(errors).toContain('"SUPERADMIN" is not a role');
+
+      const { plan } = await propose(owner.token, {
+        invitationLinks: [
+          { organizationId: organization.id, role: 'admin', maxUses: 1 },
+          { organizationId: organization.id },
+        ],
+        invitations: [{ organizationId: organization.id, users: [invitee.username], role: 'ADMIN' }],
+      });
+      const operations = plan.steps.map((step: any) => step.operation);
+      expect(operations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'invite_users', role: 'ADMIN' }),
+        expect.objectContaining({ type: 'create_invitation_link', role: 'ADMIN', maxUses: 1 }),
+        expect.objectContaining({ type: 'create_invitation_link', role: 'MEMBER', maxUses: null }),
+      ]));
+      const descriptions = plan.steps.map((step: any) => step.description).join(' ');
+      expect(descriptions).toContain('as ADMIN');
+      expect(descriptions).toContain('an ADMIN invitation link');
+
+      const done = parseSse((await confirm(owner.token, plan.id)).text).at(-1)!.data.plan;
+      expect(done.status).toBe('COMPLETED');
+      const adminLink = done.steps.find((step: any) => step.operation.type === 'create_invitation_link' && step.operation.role === 'ADMIN');
+      expect(adminLink.result.role).toBe('ADMIN');
+      const invited = done.steps.find((step: any) => step.operation.type === 'invite_users');
+      expect(invited.result.role).toBe('ADMIN');
+      const stored: any = await OrganizationInvitationMongoose.findOne({ code: adminLink.result.code }).lean();
+      expect(stored.role).toBe('ADMIN');
+
+      await request(app).post(`${BASE_PATH}/orgs/join/${adminLink.result.code}`).set('Authorization', `Bearer ${joiner.token}`);
+      expect(await roleOf(joiner.id, organization.id)).toBe('ADMIN');
+
+      const conversationId = await startConversation(owner.token);
+      const llm = installFakeLlm([toolCall('list_invitations', { organizationId: organization.id }), answer('Listo.')]);
+      await sendMessage(owner.token, conversationId, { content: '¿Qué enlaces hay?' });
+      const [listed] = toolResultsIn(llm.calls[1]);
+      expect(listed.invitations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: adminLink.result.code, role: 'ADMIN', suspended: false }),
+        expect.objectContaining({ code: invited.result.invitationCode, role: 'ADMIN' }),
+      ]));
+      expect(listed.invitations.filter((link: any) => link.role === 'MEMBER')).toHaveLength(1);
+    });
+
+    it('lists the links of a creator who no longer manages the organization as suspended, whatever their role', async () => {
+      const { user: owner } = await newUser();
+      const { user: creator } = await newUser();
+      const organization = await createTestOrganization(owner.token, { displayName: `Suspended ${randomSuffix()}` });
+      await createMembership(creator.id, organization.id, 'MEMBER');
+      const memberLink = await createTestInvitation(organization.id, creator.id, { role: 'MEMBER' });
+      const adminLink = await createTestInvitation(organization.id, creator.id, { role: 'ADMIN' });
+      const working = await createTestInvitation(organization.id, owner.id, { role: 'MEMBER' });
+
+      const conversationId = await startConversation(owner.token);
+      const llm = installFakeLlm([toolCall('list_invitations', { organizationId: organization.id }), answer('Listo.')]);
+      await sendMessage(owner.token, conversationId, { content: '¿Qué enlaces hay?' });
+      const [listed] = toolResultsIn(llm.calls[1]);
+
+      expect(Object.fromEntries(listed.invitations.map((link: any) => [link.code, link.suspended]))).toEqual({
+        [memberLink.code]: true,
+        [adminLink.code]: true,
+        [working.code]: false,
+      });
+    });
+
+    it('creates the MEMBER invitation links of plans made before links carried a role', async () => {
+      const { user: owner } = await newUser();
+      const organization = await createTestOrganization(owner.token, { displayName: `Old plan ${randomSuffix()}` });
+      const { plan } = await propose(owner.token, { invitationLinks: [{ organizationId: organization.id }] });
+      // A plan stored before roles: its operation has none.
+      await OrbitPlanMongoose.collection.updateOne(
+        { _id: new mongoose.Types.ObjectId(plan.id) },
+        { $unset: { 'steps.0.operation.role': '' } }
+      );
+      const stale: any = await OrbitPlanMongoose.collection.findOne({ _id: new mongoose.Types.ObjectId(plan.id) });
+      expect(stale.steps[0].operation.role).toBeUndefined();
+
+      const done = parseSse((await confirm(owner.token, plan.id)).text).at(-1)!.data.plan;
+
+      expect(done.status).toBe('COMPLETED');
+      const stored: any = await OrganizationInvitationMongoose.findOne({ code: done.steps[0].result.code }).lean();
+      expect(stored.role).toBe('MEMBER');
+    });
+
     it('revokes invitations of the organization and rejects codes from any other one', async () => {
       const { user: owner } = await newUser();
       const { user: other } = await newUser();

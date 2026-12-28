@@ -257,7 +257,7 @@ function TreeNode({ node, depth }: { node: PlanTreeNode; depth: number }) {
 
           {node.invited.length > 0 && (
             <p className="mt-1 text-[11px] text-tp-slate">
-              Invite {node.invited.map(user => `@${user.username}`).join(', ')}
+              Invite {node.invited.map(user => `@${user.username}${user.role === 'ADMIN' ? ' (ADMIN)' : ''}`).join(', ')}
             </p>
           )}
 
@@ -303,7 +303,8 @@ function InvitationLink({ link }: { link: PlanTreeNode['links'][number] }) {
   return (
     <div className="mt-1 text-[11px] text-tp-slate">
       <span className="inline-flex items-center gap-1">
-        <MdLink size={13} /> Invitation link · expires in {link.expiresInDays} day{link.expiresInDays === 1 ? '' : 's'} · {uses}
+        <MdLink size={13} /> {link.role === 'ADMIN' && <span className="font-semibold text-tp-primary">ADMIN</span>}
+        Invitation link · expires in {link.expiresInDays} day{link.expiresInDays === 1 ? '' : 's'} · {uses}
       </span>
       {url && (
         <button

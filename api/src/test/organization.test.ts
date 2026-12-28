@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import request from 'supertest';
+import mongoose from 'mongoose';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shutdownApp, TestApp } from './utils/testApp';
 import { BASE_PATH } from './utils/config/variables';
@@ -17,6 +18,9 @@ import OrganizationMongoose from '../main/repositories/mongoose/models/Organizat
 import PricingMongoose from '../main/repositories/mongoose/models/PricingMongoose';
 import PricingCollectionMongoose from '../main/repositories/mongoose/models/PricingCollectionMongoose';
 import EntityPermissionMongoose from '../main/repositories/mongoose/models/EntityPermissionMongoose';
+import NotificationMongoose from '../main/repositories/mongoose/models/NotificationMongoose';
+import UserMongoose from '../main/repositories/mongoose/models/UserMongoose';
+import { up as migrateInvitationRoles } from '../main/migrations/mongo/20261218120000-invitation-roles';
 import { MAX_CHILDREN_PER_BULK } from '../main/controllers/validation/OrganizationValidation';
 
 dotenv.config();
@@ -3328,6 +3332,505 @@ describe('Organizations API integration', () => {
 
       expect(response.status).toBe(401);
       expect(response.body.error).toBeDefined();
+    });
+  });
+
+  // =========================================================================
+  // Invitation roles
+  // =========================================================================
+  describe('Invitation roles', () => {
+    const createLink = (token: string, organizationId: string, body: Record<string, unknown>) =>
+      request(app)
+        .post(`${BASE_PATH}/orgs/${organizationId}/invitations`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body);
+
+    const join = (token: string, code: string) =>
+      request(app).post(`${BASE_PATH}/orgs/join/${code}`).set('Authorization', `Bearer ${token}`);
+
+    const preview = (token: string, code: string) =>
+      request(app).get(`${BASE_PATH}/orgs/invitations/preview/${code}`).set('Authorization', `Bearer ${token}`);
+
+    const listLinks = async (token: string, organizationId: string) => {
+      const response = await request(app)
+        .get(`${BASE_PATH}/orgs/${organizationId}/invitations`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(response.status).toBe(200);
+      return response.body as any[];
+    };
+
+    /** An organization with a sub-organization, owned by a fresh user, and one admin of both. */
+    const orgWithAdmin = async () => {
+      const { user: owner } = await createAndLoginUser('USER');
+      const { user: admin } = await createAndLoginUser('USER');
+      const organization = await createTestOrganization(owner.token, { displayName: `Roles ${randomSuffix()}` });
+      const child = await createTestOrganization(owner.token, { displayName: `Sub ${randomSuffix()}`, _parentId: organization.id });
+      await createMembership(admin.id, organization.id, 'ADMIN');
+      await createMembership(admin.id, child.id, 'ADMIN');
+      return { owner, admin, organization, child };
+    };
+
+    it('creates links with MEMBER by default and with each role an OWNER may give', async () => {
+      const { owner, organization } = await orgWithAdmin();
+
+      const byDefault = await createLink(owner.token, organization.id, {});
+      const member = await createLink(owner.token, organization.id, { role: 'MEMBER' });
+      const admin = await createLink(owner.token, organization.id, { role: 'ADMIN', maxUses: 1 });
+
+      expect(byDefault.status).toBe(201);
+      expect(byDefault.body.role).toBe('MEMBER');
+      expect(member.status).toBe(201);
+      expect(member.body.role).toBe('MEMBER');
+      expect(admin.status).toBe(201);
+      expect(admin.body).toMatchObject({ role: 'ADMIN', maxUses: 1, suspended: false });
+
+      const stored: any = await OrganizationInvitationMongoose.findOne({ code: admin.body.code }).lean();
+      expect(stored.role).toBe('ADMIN');
+
+      const listed = await listLinks(owner.token, organization.id);
+      expect(listed.find(link => link.code === admin.body.code)).toMatchObject({ role: 'ADMIN', suspended: false });
+      expect(listed.find(link => link.code === member.body.code)).toMatchObject({ role: 'MEMBER', suspended: false });
+    });
+
+    it('lets an ADMIN create ADMIN links, which are not above their own role', async () => {
+      const { admin, organization } = await orgWithAdmin();
+
+      const response = await createLink(admin.token, organization.id, { role: 'ADMIN' });
+
+      expect(response.status).toBe(201);
+      expect(response.body.role).toBe('ADMIN');
+    });
+
+    it('lets a global ADMIN create ADMIN links', async () => {
+      const { organization } = await orgWithAdmin();
+
+      const response = await createLink(adminUser.token!, organization.id, { role: 'ADMIN' });
+
+      expect(response.status).toBe(201);
+      expect(response.body.role).toBe('ADMIN');
+    });
+
+    it('never creates OWNER links, not even for the owner, and refuses unknown roles', async () => {
+      const { owner, organization } = await orgWithAdmin();
+
+      const ownerLink = await createLink(owner.token, organization.id, { role: 'OWNER' });
+      const unknown = await createLink(owner.token, organization.id, { role: 'SUPERADMIN' });
+      const lowercase = await createLink(owner.token, organization.id, { role: 'admin' });
+
+      expect(ownerLink.status).toBe(422);
+      expect(ownerLink.body.error).toMatch(/owner/i);
+      expect(unknown.status).toBe(422);
+      expect(lowercase.status).toBe(422);
+      expect(await OrganizationInvitationMongoose.countDocuments({ _organizationId: organization.id })).toBe(0);
+    });
+
+    it('does not let a MEMBER create links with any role', async () => {
+      const { organization } = await orgWithAdmin();
+      const { user: member } = await createAndLoginUser('USER');
+      await createMembership(member.id, organization.id, 'MEMBER');
+
+      for (const role of ['MEMBER', 'ADMIN']) {
+        const response = await createLink(member.token, organization.id, { role });
+        expect(response.status).toBe(403);
+      }
+      expect(await OrganizationInvitationMongoose.countDocuments({ _organizationId: organization.id })).toBe(0);
+    });
+
+    it('never lists ADMIN links to whoever may not create them, so their codes do not leak', async () => {
+      const { owner, admin, organization } = await orgWithAdmin();
+      const { user: member } = await createAndLoginUser('USER');
+      await createMembership(member.id, organization.id, 'MEMBER');
+      const adminLink = await createLink(owner.token, organization.id, { role: 'ADMIN' });
+      const memberLink = await createLink(owner.token, organization.id, { role: 'MEMBER' });
+      const viewKey = await request(app)
+        .post(`${BASE_PATH}/users/${owner.username}/api-keys`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ name: 'Read only', scopes: [{ organizationId: organization.id, scope: 'VIEW' }] });
+      expect(viewKey.status).toBe(201);
+
+      const codesFor = async (token: string) => (await listLinks(token, organization.id)).map(link => link.code);
+      const viaKey = await request(app)
+        .get(`${BASE_PATH}/orgs/${organization.id}/invitations`)
+        .set('x-api-key', viewKey.body.plainKey);
+
+      expect(await codesFor(owner.token)).toEqual(expect.arrayContaining([adminLink.body.code, memberLink.body.code]));
+      expect(await codesFor(admin.token)).toEqual(expect.arrayContaining([adminLink.body.code, memberLink.body.code]));
+      expect(await codesFor(member.token)).toEqual([memberLink.body.code]);
+      expect(viaKey.status).toBe(200);
+      expect(viaKey.body.map((link: any) => link.code)).toEqual([memberLink.body.code]);
+    });
+
+    it('lets API keys give only what their scope leaves: MANAGEMENT may create ADMIN links, VIEW none', async () => {
+      const { owner, organization } = await orgWithAdmin();
+      const keyFor = async (scope: 'VIEW' | 'MANAGEMENT') => {
+        const response = await request(app)
+          .post(`${BASE_PATH}/users/${owner.username}/api-keys`)
+          .set('Authorization', `Bearer ${owner.token}`)
+          .send({ name: `Invitations ${scope}`, scopes: [{ organizationId: organization.id, scope }] });
+        expect(response.status).toBe(201);
+        return response.body.plainKey as string;
+      };
+      const withKey = (key: string, role: string) =>
+        request(app).post(`${BASE_PATH}/orgs/${organization.id}/invitations`).set('x-api-key', key).send({ role });
+
+      const viewKey = await keyFor('VIEW');
+      const managementKey = await keyFor('MANAGEMENT');
+
+      expect((await withKey(viewKey, 'MEMBER')).status).toBe(403);
+      expect((await withKey(viewKey, 'ADMIN')).status).toBe(403);
+      const created = await withKey(managementKey, 'ADMIN');
+      expect(created.status).toBe(201);
+      expect(created.body.role).toBe('ADMIN');
+      expect((await withKey(managementKey, 'OWNER')).status).toBe(422);
+    });
+
+    it('joins with the role of the link: an ADMIN link makes an admin of the organization and its sub-organizations', async () => {
+      const { owner, organization, child } = await orgWithAdmin();
+      const { user: joiner } = await createAndLoginUser('USER');
+      const link = await createLink(owner.token, organization.id, { role: 'ADMIN' });
+
+      const previewed = await preview(joiner.token, link.body.code);
+      expect(previewed.status).toBe(200);
+      expect(previewed.body.invitation.role).toBe('ADMIN');
+
+      const joined = await join(joiner.token, link.body.code);
+
+      expect(joined.status).toBe(200);
+      expect(await roleOfMember(joiner.id, organization.id)).toBe('ADMIN');
+      expect(await roleOfMember(joiner.id, child.id)).toBe('ADMIN');
+      const stored: any = await OrganizationInvitationMongoose.findOne({ code: link.body.code }).lean();
+      expect(stored.useCount).toBe(1);
+    });
+
+    it('joins a MEMBER link as MEMBER of the organization only', async () => {
+      const { admin, organization, child } = await orgWithAdmin();
+      const { user: joiner } = await createAndLoginUser('USER');
+      const link = await createLink(admin.token, organization.id, { role: 'MEMBER' });
+
+      const joined = await join(joiner.token, link.body.code);
+
+      expect(joined.status).toBe(200);
+      expect(await roleOfMember(joiner.id, organization.id)).toBe('MEMBER');
+      expect(await roleOfMember(joiner.id, child.id)).toBeNull();
+    });
+
+    it('keeps links stored before roles existed joining as MEMBER', async () => {
+      const { owner, organization } = await orgWithAdmin();
+      const { user: joiner } = await createAndLoginUser('USER');
+      const legacy = await createTestInvitation(organization.id, owner.id, { legacy: true });
+      const raw: any = await OrganizationInvitationMongoose.collection.findOne({ code: legacy.code });
+      expect(raw.role).toBeUndefined();
+
+      const listed = await listLinks(owner.token, organization.id);
+      expect(listed.find(link => link.code === legacy.code)).toMatchObject({ role: 'MEMBER', suspended: false });
+      expect((await preview(joiner.token, legacy.code)).body.invitation.role).toBe('MEMBER');
+
+      const joined = await join(joiner.token, legacy.code);
+
+      expect(joined.status).toBe(200);
+      expect(await roleOfMember(joiner.id, organization.id)).toBe('MEMBER');
+    });
+
+    it('gives stored links without a role MEMBER with the migration, leaving chosen roles alone', async () => {
+      const { owner, organization } = await orgWithAdmin();
+      const legacy = await createTestInvitation(organization.id, owner.id, { legacy: true });
+      const admin = await createTestInvitation(organization.id, owner.id, { role: 'ADMIN' });
+
+      await migrateInvitationRoles(mongoose.connection);
+
+      const stored = await OrganizationInvitationMongoose.collection
+        .find({ code: { $in: [legacy.code, admin.code] } })
+        .toArray();
+      expect(Object.fromEntries(stored.map((link: any) => [link.code, link.role]))).toEqual({
+        [legacy.code]: 'MEMBER',
+        [admin.code]: 'ADMIN',
+      });
+    });
+
+    const setRole = async (token: string, organizationId: string, userId: string, role: 'ADMIN' | 'MEMBER') => {
+      const response = await request(app)
+        .put(`${BASE_PATH}/orgs/${organizationId}/members/${userId}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ role });
+      expect(response.status).toBe(200);
+    };
+
+    const removeFrom = async (token: string, organizationId: string, userId: string) => {
+      const response = await request(app)
+        .delete(`${BASE_PATH}/orgs/${organizationId}/members/${userId}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(response.status).toBe(200);
+    };
+
+    const deleteAccount = async (user: { username: string; token?: string }) => {
+      const response = await request(app)
+        .delete(`${BASE_PATH}/users/${user.username}`)
+        .set('Authorization', `Bearer ${user.token}`);
+      expect(response.status).toBeLessThan(300);
+    };
+
+    /** The link answers 404 to preview and join, joins nobody, and lists as suspended. */
+    const expectSuspended = async (viewerToken: string, organizationId: string, code: string) => {
+      const { user: joiner } = await createAndLoginUser('USER');
+      expect((await listLinks(viewerToken, organizationId)).find(link => link.code === code)).toMatchObject({ suspended: true });
+      expect((await preview(joiner.token, code)).status).toBe(404);
+      const refused = await join(joiner.token, code);
+      expect(refused.status).toBe(404);
+      expect(refused.body.error).toMatch(/no longer valid/i);
+      expect(await roleOfMember(joiner.id, organizationId)).toBeNull();
+      const stored: any = await OrganizationInvitationMongoose.findOne({ code }).lean();
+      expect(stored.useCount).toBe(0);
+    };
+
+    /** The link lists as working and someone new joins with it. */
+    const expectWorking = async (viewerToken: string, organizationId: string, code: string, role: 'ADMIN' | 'MEMBER') => {
+      const { user: joiner } = await createAndLoginUser('USER');
+      expect((await listLinks(viewerToken, organizationId)).find(link => link.code === code)).toMatchObject({ role, suspended: false });
+      expect((await join(joiner.token, code)).status).toBe(200);
+      expect(await roleOfMember(joiner.id, organizationId)).toBe(role);
+    };
+
+    it('suspends every link of a creator demoted to MEMBER, whatever its role, and restores them with the role', async () => {
+      const { owner, admin, organization } = await orgWithAdmin();
+      const adminLink = await createLink(admin.token, organization.id, { role: 'ADMIN' });
+      const memberLink = await createLink(admin.token, organization.id, { role: 'MEMBER' });
+      const ownersLink = await createLink(owner.token, organization.id, { role: 'MEMBER' });
+
+      await setRole(owner.token, organization.id, admin.id, 'MEMBER');
+
+      await expectSuspended(owner.token, organization.id, adminLink.body.code);
+      await expectSuspended(owner.token, organization.id, memberLink.body.code);
+      await expectWorking(owner.token, organization.id, ownersLink.body.code, 'MEMBER');
+
+      await setRole(owner.token, organization.id, admin.id, 'ADMIN');
+
+      await expectWorking(owner.token, organization.id, adminLink.body.code, 'ADMIN');
+      await expectWorking(owner.token, organization.id, memberLink.body.code, 'MEMBER');
+    });
+
+    it('suspends every link of a creator removed from the organization, also those of an inherited admin', async () => {
+      const { owner, admin, organization, child } = await orgWithAdmin();
+      const { user: first } = await createAndLoginUser('USER');
+      // The admin of the parent manages the sub-organization through it.
+      await OrganizationMembershipMongoose.deleteOne({ _userId: admin.id, _organizationId: child.id });
+      const childAdminLink = await createLink(admin.token, child.id, { role: 'ADMIN' });
+      expect(childAdminLink.status).toBe(201);
+      const childMemberLink = await createLink(admin.token, child.id, { role: 'MEMBER', maxUses: 5 });
+      const adminLink = await createLink(admin.token, organization.id, { role: 'ADMIN' });
+      const memberLink = await createLink(admin.token, organization.id, { role: 'MEMBER' });
+      const spare = await createLink(admin.token, child.id, { role: 'ADMIN' });
+      expect((await join(first.token, spare.body.code)).status).toBe(200);
+      expect(await roleOfMember(first.id, child.id)).toBe('ADMIN');
+
+      await removeFrom(owner.token, organization.id, admin.id);
+
+      await expectSuspended(owner.token, organization.id, adminLink.body.code);
+      await expectSuspended(owner.token, organization.id, memberLink.body.code);
+      await expectSuspended(owner.token, child.id, childAdminLink.body.code);
+      await expectSuspended(owner.token, child.id, childMemberLink.body.code);
+    });
+
+    it('suspends every link of a creator who deletes their account, also where it left a membership behind', async () => {
+      const { owner, admin, organization, child } = await orgWithAdmin();
+      // An admin of the sub-organization alone: deleting an account only takes it out of root organizations.
+      const { user: childAdmin } = await createAndLoginUser('USER');
+      await createMembership(childAdmin.id, child.id, 'ADMIN');
+      const adminLink = await createLink(admin.token, organization.id, { role: 'ADMIN' });
+      const memberLink = await createLink(admin.token, organization.id, { role: 'MEMBER' });
+      const childAdminLink = await createLink(childAdmin.token, child.id, { role: 'ADMIN' });
+      const childMemberLink = await createLink(childAdmin.token, child.id, { role: 'MEMBER' });
+
+      await deleteAccount(admin);
+      await deleteAccount(childAdmin);
+
+      await expectSuspended(owner.token, organization.id, adminLink.body.code);
+      await expectSuspended(owner.token, organization.id, memberLink.body.code);
+      await expectSuspended(owner.token, child.id, childAdminLink.body.code);
+      await expectSuspended(owner.token, child.id, childMemberLink.body.code);
+    });
+
+    it('suspends the invitations sent to users with their creator, and restores them', async () => {
+      const { owner, admin, organization } = await orgWithAdmin();
+      const { user: invitee } = await createAndLoginUser('USER');
+      const invited = await request(app)
+        .post(`${BASE_PATH}/orgs/${organization.id}/invitations/invite-users`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ userIds: [invitee.id] });
+      expect(invited.body.role).toBe('MEMBER');
+
+      await setRole(owner.token, organization.id, admin.id, 'MEMBER');
+      await expectSuspended(owner.token, organization.id, invited.body.code);
+      expect((await join(invitee.token, invited.body.code)).status).toBe(404);
+
+      await setRole(owner.token, organization.id, admin.id, 'ADMIN');
+      expect((await join(invitee.token, invited.body.code)).status).toBe(200);
+      expect(await roleOfMember(invitee.id, organization.id)).toBe('MEMBER');
+    });
+
+    it('keeps the links of an owner who hands the organization over, since they stay as an ADMIN', async () => {
+      const { owner, admin, organization } = await orgWithAdmin();
+      const adminLink = await createLink(owner.token, organization.id, { role: 'ADMIN' });
+      const memberLink = await createLink(owner.token, organization.id, { role: 'MEMBER' });
+
+      const handed = await request(app)
+        .put(`${BASE_PATH}/orgs/${organization.id}/owner`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ userId: admin.id });
+      expect(handed.status).toBe(200);
+      expect(await roleOfMember(owner.id, organization.id)).toBe('ADMIN');
+
+      await expectWorking(admin.token, organization.id, adminLink.body.code, 'ADMIN');
+      await expectWorking(admin.token, organization.id, memberLink.body.code, 'MEMBER');
+    });
+
+    it('keeps the links of a global ADMIN, member of the organization or not, until they stop being one', async () => {
+      const { owner, organization } = await orgWithAdmin();
+      const { user: outsider } = await createAndLoginUser('ADMIN');
+      const { user: plainMember } = await createAndLoginUser('ADMIN');
+      await createMembership(plainMember.id, organization.id, 'MEMBER');
+      const links = [
+        await createLink(outsider.token, organization.id, { role: 'ADMIN' }),
+        await createLink(outsider.token, organization.id, { role: 'MEMBER' }),
+        await createLink(plainMember.token, organization.id, { role: 'ADMIN' }),
+        await createLink(plainMember.token, organization.id, { role: 'MEMBER' }),
+      ];
+
+      for (const link of links) {
+        expect(link.status).toBe(201);
+        await expectWorking(owner.token, organization.id, link.body.code, link.body.role);
+      }
+
+      await UserMongoose.updateMany({ _id: { $in: [outsider.id, plainMember.id] } }, { $set: { role: 'USER' } });
+
+      const listed = await listLinks(owner.token, organization.id);
+      for (const link of links) {
+        expect(listed.find(entry => entry.code === link.body.code)).toMatchObject({ suspended: true });
+        const { user: late } = await createAndLoginUser('USER');
+        expect((await join(late.token, link.body.code)).status).toBe(404);
+      }
+    });
+
+    it('suspends a link that names no creator, and lets the owner revoke suspended links', async () => {
+      const { owner, admin, organization } = await orgWithAdmin();
+      const orphan = await createTestInvitation(organization.id, owner.id, { legacy: true });
+      await OrganizationInvitationMongoose.collection.updateOne({ code: orphan.code }, { $unset: { createdBy: '' } });
+      const demoted = await createLink(admin.token, organization.id, { role: 'MEMBER' });
+      await setRole(owner.token, organization.id, admin.id, 'MEMBER');
+
+      await expectSuspended(owner.token, organization.id, orphan.code);
+
+      for (const id of [orphan.id, demoted.body.id]) {
+        const revoked = await request(app)
+          .delete(`${BASE_PATH}/orgs/${organization.id}/invitations/${id}`)
+          .set('Authorization', `Bearer ${owner.token}`);
+        expect(revoked.status).toBe(200);
+      }
+      expect(await listLinks(owner.token, organization.id)).toEqual([]);
+    });
+
+    describe('whoever already joined', () => {
+      /** Someone joined with each kind of link of `creator`: ADMIN, MEMBER, and both in the sub-organization alone. */
+      const joinedThrough = async (creatorToken: string, organizationId: string, childId: string) => {
+        const enter = async (target: string, role: 'ADMIN' | 'MEMBER') => {
+          const { user } = await createAndLoginUser('USER');
+          const link = await createLink(creatorToken, target, { role });
+          expect((await join(user.token, link.body.code)).status).toBe(200);
+          return user.id;
+        };
+        return {
+          admin: await enter(organizationId, 'ADMIN'),
+          member: await enter(organizationId, 'MEMBER'),
+          childAdmin: await enter(childId, 'ADMIN'),
+          childMember: await enter(childId, 'MEMBER'),
+        };
+      };
+
+      const rolesOf = async (
+        joined: Awaited<ReturnType<typeof joinedThrough>>,
+        organizationId: string,
+        childId: string
+      ) => ({
+        admin: [await roleOfMember(joined.admin, organizationId), await roleOfMember(joined.admin, childId)],
+        member: [await roleOfMember(joined.member, organizationId), await roleOfMember(joined.member, childId)],
+        childAdmin: [await roleOfMember(joined.childAdmin, organizationId), await roleOfMember(joined.childAdmin, childId)],
+        childMember: [await roleOfMember(joined.childMember, organizationId), await roleOfMember(joined.childMember, childId)],
+      });
+
+      const KEPT = {
+        admin: ['ADMIN', 'ADMIN'],
+        member: ['MEMBER', null],
+        childAdmin: [null, 'ADMIN'],
+        childMember: [null, 'MEMBER'],
+      };
+
+      it.each([
+        ['is demoted to MEMBER', async (owner: any, admin: any, id: string) => setRole(owner.token, id, admin.id, 'MEMBER')],
+        ['is removed', async (owner: any, admin: any, id: string) => removeFrom(owner.token, id, admin.id)],
+        ['deletes their account', async (_owner: any, admin: any) => deleteAccount(admin)],
+      ])('keeps their place and role, in the sub-organization too, when the creator %s', async (_what, act) => {
+        const { owner, admin, organization, child } = await orgWithAdmin();
+        const joined = await joinedThrough(admin.token, organization.id, child.id);
+        expect(await rolesOf(joined, organization.id, child.id)).toEqual(KEPT);
+
+        await act(owner, admin, organization.id);
+
+        expect(await rolesOf(joined, organization.id, child.id)).toEqual(KEPT);
+      });
+
+      it('keeps their place when the creator is the owner and deletes their account: an admin takes the seat over', async () => {
+        const { user: owner } = await createAndLoginUser('USER');
+        const organization = await createTestOrganization(owner.token, { displayName: `Orphaned ${randomSuffix()}` });
+        const child = await createTestOrganization(owner.token, { displayName: `Sub ${randomSuffix()}`, _parentId: organization.id });
+        const joined = await joinedThrough(owner.token, organization.id, child.id);
+
+        await deleteAccount(owner);
+
+        expect(await rolesOf(joined, organization.id, child.id)).toEqual({ ...KEPT, admin: ['OWNER', 'OWNER'] });
+      });
+    });
+
+    it('invites users with a role, and refuses OWNER', async () => {
+      const { owner, organization } = await orgWithAdmin();
+      const { user: invitee } = await createAndLoginUser('USER');
+
+      const refused = await request(app)
+        .post(`${BASE_PATH}/orgs/${organization.id}/invitations/invite-users`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ userIds: [invitee.id], role: 'OWNER' });
+      expect(refused.status).toBe(422);
+
+      const invited = await request(app)
+        .post(`${BASE_PATH}/orgs/${organization.id}/invitations/invite-users`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ userIds: [invitee.id], role: 'ADMIN' });
+      expect(invited.status).toBe(201);
+      expect(invited.body).toMatchObject({ role: 'ADMIN', maxUses: 1 });
+
+      const notification: any = await NotificationMongoose.findOne({
+        _userId: invitee.id,
+        kind: 'OrganizationInvitation',
+        'data.invitationCode': invited.body.code,
+      }).lean();
+      expect(notification?.data?.role).toBe('ADMIN');
+      expect(notification?.message).toMatch(/as an admin/);
+
+      expect((await join(invitee.token, invited.body.code)).status).toBe(200);
+      expect(await roleOfMember(invitee.id, organization.id)).toBe('ADMIN');
+    });
+
+    it('invites users as MEMBER when no role is given', async () => {
+      const { owner, organization } = await orgWithAdmin();
+      const { user: invitee } = await createAndLoginUser('USER');
+
+      const invited = await request(app)
+        .post(`${BASE_PATH}/orgs/${organization.id}/invitations/invite-users`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ userIds: [invitee.id] });
+
+      expect(invited.status).toBe(201);
+      expect(invited.body.role).toBe('MEMBER');
+      expect((await join(invitee.token, invited.body.code)).status).toBe(200);
+      expect(await roleOfMember(invitee.id, organization.id)).toBe('MEMBER');
     });
   });
 

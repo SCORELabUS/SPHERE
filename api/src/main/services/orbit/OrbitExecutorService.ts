@@ -292,11 +292,13 @@ class PlanRun {
         const invitation: any = await this.organizationService.inviteUsersToOrganization(
           organizationId,
           fresh.map(user => user.userId),
-          this.actor.id
+          this.actor.id,
+          { role: operation.role ?? 'MEMBER' }
         );
         return {
           organizationId,
           invitationCode: invitation.code,
+          role: invitation.role,
           invited: fresh.map(user => user.username),
           alreadyMembers: alreadyIn.map(user => user.username),
         };
@@ -307,12 +309,14 @@ class PlanRun {
         const invitation: any = await this.organizationService.createInvitation(organizationId, this.actor.id, {
           expiresInDays: operation.expiresInDays,
           maxUses: operation.maxUses ?? undefined,
+          role: operation.role ?? 'MEMBER',
         });
         return {
           organizationId,
           code: invitation.code,
           expiresAt: invitation.expiresAt,
           maxUses: invitation.maxUses ?? null,
+          role: invitation.role,
         };
       }
 

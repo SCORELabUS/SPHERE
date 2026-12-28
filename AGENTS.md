@@ -133,6 +133,13 @@ cd api && npx vitest --run --test-name-pattern "<pattern>"
 - In either preview nothing of the viewer acts: no invitations are loaded, Edit/Leave/avatar, Permissions and Settings are gone, the tabs get no current user and Pricings/Collections get `readOnly`. A member preview shows the member's role badge and tabs (People with Members and Invitations, empty, as members see it; Services read-only through `ServicesTab`'s `viewAsUserId`); a visitor preview's People is Members alone.
 - Switching shows the skeleton and reloads; only the latest load is applied (`loadSeqRef`), and unsaved Services changes are asked about first. Covered by `api/src/test/organization-member-view.test.ts`, `unit-tests/organization-member-view-api-docs.test.ts`, `organization-detail/OrganizationViewAs.test.tsx` and `frontend/test/view-as.test.ts`.
 
+## Organization invitations
+
+- Invitation links and invitations to users (`POST /orgs/:id/invitations`, `/invitations/invite-users`) give a `role`, `MEMBER` (default) or `ADMIN`, stored on the invitation (`organizationInvitations.role`; migration `20261218120000-invitation-roles` fills `MEMBER` in older ones, which also read as `MEMBER` without it). `OWNER` is refused with 422: the owner's seat only changes hands through a transfer. `utils/invitation-role.ts` holds the rules: only an OWNER or ADMIN (a global ADMIN acts as OWNER; API keys with the role their scope leaves) invites, never above their own role.
+- Joining goes through `OrganizationService.addMember`, so an ADMIN also becomes ADMIN of the sub-organizations. An ADMIN invitation's code is never listed to whoever may not create one (members, VIEW keys).
+- An invitation, whatever its role, works while its creator could create it today (`OrganizationService.isInvitationSuspended`): it is suspended (404 on preview and join, `suspended: true` in the list) once they are no longer an OWNER or ADMIN of the organization, direct or inherited, nor a global ADMIN (demoted, gone, removed, or their account deleted, even where a deleted account left a membership behind in a sub-organization), and works again if they get the role back. This is computed on each read, never stored, so nothing needs updating when a role changes; one without `createdBy` (none is known to exist) never works. Whoever already joined keeps their place and role, in the sub-organizations too.
+- ORBIT and the MCP server take `role` on `invitationLinks` and `invitations` (plans stored before it give `MEMBER`), and `list_invitations` returns each role and `suspended`. In the web app, the invite dialog picks the role (`components/invitation-role`), the lists show it with the state (`utils/invitation-role.ts`; a suspended one shows as Disabled, with the reason under it, and can be revoked) and the join page says which role the invitee gets.
+
 ## Organization page tabs
 
 - The organization page (`modules/organization/pages/organization-detail`) has six tabs: Overview, People (Members, Invitations, Permissions), Pricings (Pricings, Collections), Services (beta), Hierarchy and Settings. A tab with more than one section shows them as underlined section tabs with their counts (`components/SectionTabs.tsx`); below `md` the tabs are a dropdown.
@@ -203,7 +210,7 @@ cd api && npx vitest --run --test-name-pattern "<pattern>"
 - /api/src/test/cache.test.ts – tests related to caching mechanisms
 - /api/src/test/oauth.test.ts — MCP OAuth discovery, registration, PKCE, token rotation, revocation, scopes and credential isolation; uses the isolated scratch database.
 - /api/src/test/user.test.ts – tests related to user management, authentication, and authorization
-- /api/src/test/organization.test.ts – tests related to organization management and organization-user interactions
+- /api/src/test/organization.test.ts – tests related to organization management and organization-user interactions, including invitation roles (who gives which role, joining with it, links suspended with their creator, whoever joined keeping their place, links stored without a role and the migration)
 - /api/src/test/collection.test.ts — tests related to collection management and collection-pricing interactions
 - /api/src/test/pricing.test.ts — tests related to pricing management and pricing-analytics
 - /api/src/test/service-tree.test.ts — the organization service tree (beta): beta gating, roles, revisions, validation, interfaces, links, consumption terms and their files (uploads, who reads them, detaching and deleting), free attributes and hiding pricings a member cannot list

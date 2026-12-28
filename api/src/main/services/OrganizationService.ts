@@ -24,6 +24,8 @@ import { LeanUser } from '../types/models/User';
 import { processFileUris } from './FileService';
 import { isSelectableAvatarPath } from '../config/defaultAvatars';
 import { generateSlug } from '../utils/slug-manager';
+import { canGrantInvitationRole, invitationRoleOf, parseInvitationRole } from '../utils/invitation-role';
+import type { InvitationRole } from '../types/database/OrganizationInvitation';
 import { OrganizationIndexByUserOptions } from '../types/services/Organization';
 import ServiceTreeRepository from '../repositories/mongoose/ServiceTreeRepository';
 import { assertOrganizationReadable } from '../policies/organizationVisibility';
@@ -1048,7 +1050,63 @@ class OrganizationService {
     return true;
   }
 
-  async createInvitation(organizationId: string, userId: string, options?: { expiresInDays?: number; maxUses?: number }) {
+  /**
+   * The role `userId` acts with when handing out invitations to an organization,
+   * as the route guard works it out: an owner's for a platform administrator
+   * (member or not), otherwise their own, direct or inherited. A deleted account
+   * has none, even where it left a membership behind in a sub-organization.
+   */
+  private async invitingRoleOf(userId: string, organizationId: string): Promise<OrgRole | null> {
+    const user: any = await this.userRepository.findById(userId);
+    if (!user) return null;
+    if (user.role === 'ADMIN') return 'OWNER';
+    return this.organizationMembershipRepository.findUserRoleInOrganization(userId, organizationId);
+  }
+
+  /**
+   * Checks the role an invitation asks for and that its creator may give it.
+   * `grantorRole` is the creator's role as the request resolved it (API key
+   * scopes included); without it, it is read from their membership.
+   */
+  private async invitationRoleFor(
+    organizationId: string,
+    userId: string,
+    requested: unknown,
+    grantorRole?: OrgRole | null
+  ): Promise<InvitationRole> {
+    const role = parseInvitationRole(requested);
+    const grantor = grantorRole !== undefined ? grantorRole : await this.invitingRoleOf(userId, organizationId);
+    if (!canGrantInvitationRole(grantor, role)) {
+      throw new Error(`PERMISSION ERROR: You cannot invite people to this organization as ${role}`);
+    }
+    return role;
+  }
+
+  /**
+   * An invitation, whatever its role, only works while its creator could create
+   * it today: demoting them to MEMBER, removing them or deleting their account
+   * suspends it, and it works again if they get the role back. Whoever already
+   * joined with it is not affected. One that names no creator never works.
+   *
+   * `creatorRoles` remembers the role of each creator, for a whole listing.
+   */
+  private async isInvitationSuspended(
+    invitation: any,
+    organizationId: string,
+    creatorRoles: Map<string, Promise<OrgRole | null>> = new Map()
+  ): Promise<boolean> {
+    const creatorId = invitation.createdBy?.toString();
+    if (!creatorId) return true;
+    if (!creatorRoles.has(creatorId)) creatorRoles.set(creatorId, this.invitingRoleOf(creatorId, organizationId));
+    return !canGrantInvitationRole(await creatorRoles.get(creatorId)!, invitationRoleOf(invitation));
+  }
+
+  async createInvitation(
+    organizationId: string,
+    userId: string,
+    options?: { expiresInDays?: number; maxUses?: number; role?: unknown; grantorRole?: OrgRole | null }
+  ) {
+    const role = await this.invitationRoleFor(organizationId, userId, options?.role, options?.grantorRole);
     const code = crypto.randomBytes(5).toString('hex');
     const expiresInDays = options?.expiresInDays ?? 7;
     const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
@@ -1057,6 +1115,7 @@ class OrganizationService {
       _organizationId: organizationId,
       code,
       createdBy: userId,
+      role,
       expiresAt,
       maxUses: options?.maxUses ?? null,
       useCount: 0,
@@ -1069,18 +1128,37 @@ class OrganizationService {
         userId,
         kind: 'System',
         title: 'Invitation link created',
-        message: `You created an invitation link for "${orgName}"`,
-        data: { organizationId, code, invitationId: String(invitation._id) },
+        message: role === 'ADMIN'
+          ? `You created an invitation link for "${orgName}" that makes whoever uses it an admin`
+          : `You created an invitation link for "${orgName}"`,
+        data: { organizationId, code, invitationId: String(invitation._id), role },
       });
     } catch {
       // Notification creation should not fail the invitation
     }
 
-    return invitation;
+    return { ...invitation, role, suspended: false };
   }
 
-  async listInvitations(organizationId: string) {
-    return this.organizationInvitationRepository.findByOrganizationId(organizationId);
+  /**
+   * The invitations of an organization. `viewerRole` is the caller's role as the
+   * request resolved it: whoever may not create ADMIN invitations (a member, a
+   * VIEW key) never gets their codes, which would make anyone holding them an
+   * admin. Without it (ORBIT, which checks managers itself) every one is listed.
+   */
+  async listInvitations(organizationId: string, viewerRole?: OrgRole | null) {
+    const stored: any[] = await this.organizationInvitationRepository.findByOrganizationId(organizationId);
+    const invitations = viewerRole === undefined || canGrantInvitationRole(viewerRole, 'ADMIN')
+      ? stored
+      : stored.filter(invitation => invitationRoleOf(invitation) === 'MEMBER');
+    const creatorRoles = new Map<string, Promise<OrgRole | null>>();
+    return Promise.all(
+      invitations.map(async invitation => ({
+        ...invitation,
+        role: invitationRoleOf(invitation),
+        suspended: await this.isInvitationSuspended(invitation, organizationId, creatorRoles),
+      }))
+    );
   }
 
   /**
@@ -1109,35 +1187,38 @@ class OrganizationService {
       throw new Error('NOT FOUND: Invitation has reached the maximum number of uses');
     }
 
-    const organization = await this.organizationRepository.findById(invitation._organizationId?.toString());
+    const organizationId = invitation._organizationId?.toString();
+    const organization = await this.organizationRepository.findById(organizationId);
     if (!organization) {
       throw new Error('NOT FOUND: Organization not found');
     }
 
-    return { invitation, organization };
+    if (await this.isInvitationSuspended(invitation, organizationId)) {
+      throw new Error('NOT FOUND: Invitation is no longer valid');
+    }
+
+    return { invitation: { ...invitation, role: invitationRoleOf(invitation) }, organization };
   }
 
   async joinViaInvitation(code: string, userId: string) {
     const { invitation, organization } = await this.previewInvitation(code);
-    const existing = await this.organizationMembershipRepository.findUserRoleInOrganization(userId, invitation._organizationId?.toString());
 
-    if (existing) {
-      throw new Error('INVALID DATA: User is already a member of this organization');
-    }
-
-    await this.organizationMembershipRepository.create({
-      _userId: userId,
-      _organizationId: invitation._organizationId?.toString(),
-      role: 'MEMBER',
-      joinedAt: new Date(),
-    });
+    // addMember refuses someone already in the organization and carries an
+    // ADMIN down to the sub-organizations, as adding one by hand does.
+    await this.addMember(userId, invitation._organizationId?.toString(), invitation.role);
 
     await this.organizationInvitationRepository.incrementUseCount(invitation.id ?? invitation._id?.toString());
 
     return organization;
   }
 
-  async inviteUsersToOrganization(organizationId: string, invitedUserIds: string[], invitedBy: string) {
+  async inviteUsersToOrganization(
+    organizationId: string,
+    invitedUserIds: string[],
+    invitedBy: string,
+    options?: { role?: unknown; grantorRole?: OrgRole | null }
+  ) {
+    const role = await this.invitationRoleFor(organizationId, invitedBy, options?.role, options?.grantorRole);
     // Create invitation with maxUses = number of invited users
     const code = crypto.randomBytes(5).toString('hex');
     const expiresInDays = 7;
@@ -1147,6 +1228,7 @@ class OrganizationService {
       _organizationId: organizationId,
       code,
       createdBy: invitedBy,
+      role,
       expiresAt,
       maxUses: invitedUserIds.length,
       useCount: 0,
@@ -1167,9 +1249,12 @@ class OrganizationService {
           userId,
           kind: 'OrganizationInvitation',
           title: `You've been invited to join ${orgName}`,
-          message: `${inviterName} has invited you to join "${orgName}". Click to accept the invitation.`,
+          message: role === 'ADMIN'
+            ? `${inviterName} has invited you to join "${orgName}" as an admin. Click to accept the invitation.`
+            : `${inviterName} has invited you to join "${orgName}". Click to accept the invitation.`,
           data: {
             invitationCode: code,
+            role,
             organizationId,
             organizationName: orgName,
             invitedBy: inviterName,
@@ -1181,7 +1266,7 @@ class OrganizationService {
       }
     }
 
-    return invitation;
+    return { ...invitation, role, suspended: false };
   }
 }
 

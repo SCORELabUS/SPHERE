@@ -381,10 +381,12 @@ class OrganizationController {
 
   async createInvitation(req: any, res: any) {
     try {
-      const { expiresInDays, maxUses } = req.body;
+      const { expiresInDays, maxUses, role } = req.body;
       const invitation = await this.organizationService.createInvitation(req.params.organizationId, req.user.id, {
         expiresInDays,
         maxUses,
+        role,
+        grantorRole: req.user.orgRole,
       });
       res.status(201).json(invitation);
     } catch (err: any) {
@@ -395,7 +397,7 @@ class OrganizationController {
 
   async listInvitations(req: any, res: any) {
     try {
-      const invitations = await this.organizationService.listInvitations(req.params.organizationId);
+      const invitations = await this.organizationService.listInvitations(req.params.organizationId, req.user.orgRole ?? null);
       res.json(invitations);
     } catch (err: any) {
       const { status, message } = handleError(err);
@@ -435,14 +437,15 @@ class OrganizationController {
 
   async inviteUsers(req: any, res: any) {
     try {
-      const { userIds } = req.body;
+      const { userIds, role } = req.body;
       if (!Array.isArray(userIds) || userIds.length === 0) {
         return res.status(400).send({ error: 'userIds must be a non-empty array' });
       }
       const invitation = await this.organizationService.inviteUsersToOrganization(
         req.params.organizationId,
         userIds,
-        req.user.id
+        req.user.id,
+        { role, grantorRole: req.user.orgRole }
       );
       res.status(201).json(invitation);
     } catch (err: any) {
