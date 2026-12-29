@@ -20,6 +20,7 @@ RUN --mount=type=cache,id=sphere-client-pnpm,target=/root/.local/share/pnpm/stor
 
 COPY scripts ./scripts
 COPY src ./src
+COPY test/fake-ai-models.ts test/fake-model-cache.ts ./test/
 COPY public ./public
 COPY tsconfig.json vite.config.ts index.html ./
 

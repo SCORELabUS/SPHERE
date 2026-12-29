@@ -22,6 +22,7 @@ RUN pnpm install
 # Copy the rest of the application source code to the container
 COPY ./scripts ./scripts
 COPY ./src ./src
+COPY test/fake-ai-models.ts test/fake-model-cache.ts ./test/
 COPY ./public ./public
 
 # Copy config files to the container
