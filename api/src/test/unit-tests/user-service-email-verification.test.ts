@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   repository: {
@@ -34,7 +34,11 @@ import UserService from '../../main/services/UserService';
 describe('UserService registration verification', () => {
   let service: UserService;
 
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
+    vi.stubEnv('BREVO_API_KEY', 'test-only');
+    vi.stubEnv('BREVO_SENDER_EMAIL', 'sender@example.com');
     vi.clearAllMocks();
     service = new UserService();
   });

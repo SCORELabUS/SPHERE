@@ -7,6 +7,9 @@ import { EmailService } from './email/EmailService';
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 
+export const requiresEmailVerification = () =>
+  Boolean(process.env.BREVO_API_KEY?.trim() && process.env.BREVO_SENDER_EMAIL?.trim());
+
 class EmailVerificationService {
   private userRepository: UserRepository;
   private emailService: EmailService;
@@ -58,6 +61,7 @@ class EmailVerificationService {
   }
 
   async resend(loginField: string): Promise<void> {
+    if (!requiresEmailVerification()) return;
     const normalized = loginField.trim().toLowerCase();
     if (!normalized) return;
 

@@ -14,6 +14,7 @@ import { LeanUser } from '../main/types/models/User';
 import { BASE_PATH, TEST_PASSWORD } from './utils/config/variables';
 import testContainer from './utils/config/testContainer';
 import appContainer from '../main/config/container';
+import AuthProviderService from '../main/services/AuthProviderService';
 import { EmailService } from '../main/services/email/EmailService';
 import OrganizationMongoose from '../main/repositories/mongoose/models/OrganizationMongoose';
 import OrganizationMembershipMongoose from '../main/repositories/mongoose/models/OrganizationMembershipMongoose';
@@ -235,6 +236,26 @@ describe('Users API integration', () => {
   });
 
   describe('POST /api/users/register', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      ['', '', '', false, false],
+      ['id', ' ', '', false, false],
+      ['', 'secret', 'true', false, true],
+      ['id', 'secret', 'false', true, false],
+      ['id', 'secret', 'true', true, true],
+    ] as const)('reports configured sign-in buttons (%s, %s, %s)', async (id, secret, enabled, google, us) => {
+      vi.stubEnv('GOOGLE_CLIENT_ID', id);
+      vi.stubEnv('GOOGLE_CLIENT_SECRET', secret);
+      vi.stubEnv('SSO_US_ENABLED', enabled);
+      const { body } = await request(app).get(`${BASE_PATH}/auth/config`).expect(200);
+      expect(body.providers).toEqual({ google, us });
+      expect(JSON.stringify(body)).not.toContain('secret');
+    });
+
     const randomSuffix = () => Math.random().toString(36).substring(2, 8);
 
     const buildRegisterPayload = (overrides: Record<string, any> = {}) => {
@@ -266,8 +287,35 @@ describe('Users API integration', () => {
       expect(response.body.user.tokenExpiration).toBeUndefined();
       expect(response.body.user.emailVerified).toBe(false);
       expect(response.body.token).toBeUndefined();
-      expect(response.body.emailVerificationRequired).toBe(true);
-      expect(response.body.emailSent).toBe(true);
+      expect(response.body.emailVerificationRequired).toBe(false);
+      expect(response.body.emailSent).toBe(false);
+
+      usersToDelete.add(payload.username);
+      const service = appContainer.resolve<AuthProviderService>('authProviderService');
+      await expect(service.findOrCreateUser({
+        provider: 'google', providerId: randomSuffix(), email: payload.email,
+        emailVerified: true, firstName: 'John', lastName: 'Doe',
+      })).rejects.toMatchObject({ name: 'SsoEmailConflictError' });
+      const saved = await UserMongoose.findOne({ username: payload.username });
+      expect(saved?.identities).toHaveLength(0);
+      expect(saved?.emailVerified).toBe(false);
+    });
+
+    it('keeps verification mandatory after delivery fails until mail is disabled', async () => {
+      vi.stubEnv('BREVO_API_KEY', 'test-only');
+      vi.stubEnv('BREVO_SENDER_EMAIL', 'sender@example.com');
+      const send = vi.spyOn(appContainer.resolve<EmailService>('emailService'), 'sendVerificationEmail')
+        .mockRejectedValue(new Error('provider unavailable'));
+      const payload = buildRegisterPayload();
+      const { body } = await request(app).post(`${BASE_PATH}/users/register`).send(payload).expect(201);
+      expect(send).toHaveBeenCalledOnce();
+      expect(body).toMatchObject({ emailVerificationRequired: true, emailSent: false });
+      const login = () => request(app).post(`${BASE_PATH}/users/login`)
+        .send({ loginField: payload.username, password: TEST_PASSWORD });
+      await login().expect(403);
+      vi.stubEnv('BREVO_SENDER_EMAIL', ' ');
+      await login().expect(200);
+      expect((await UserMongoose.findOne({ username: payload.username }))?.emailVerified).toBe(false);
 
       usersToDelete.add(payload.username);
     });
@@ -1051,18 +1099,7 @@ it('Deletes organization when it becomes empty after user deletion (non-personal
           loginField: registerPayload.username,
           password: TEST_PASSWORD,
         });
-      await UserMongoose.updateOne(
-        { username: registerPayload.username },
-        { $set: { emailVerified: true, emailVerifiedAt: new Date() } }
-      );
-      const verifiedLoginResponse = await request(app)
-        .post(`${BASE_PATH}/users/login`)
-        .send({
-          loginField: registerPayload.username,
-          password: TEST_PASSWORD,
-        });
-      expect(loginResponse.status).toBe(403);
-      expect(verifiedLoginResponse.status).toBe(200);
+      expect(loginResponse.status).toBe(200);
 
       const personalOrg = await OrganizationMongoose.findOne({ name: registerPayload.username.toLowerCase(), isPersonal: true });
       expect(personalOrg).not.toBeNull();
@@ -1073,7 +1110,7 @@ it('Deletes organization when it becomes empty after user deletion (non-personal
 
       const response = await request(app)
         .delete(`${BASE_PATH}/users/${registerPayload.username}`)
-        .set('Authorization', `Bearer ${verifiedLoginResponse.body.token}`);
+        .set('Authorization', `Bearer ${loginResponse.body.token}`);
 
       expect(response.status).toBe(200);
 

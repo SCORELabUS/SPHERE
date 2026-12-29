@@ -5,10 +5,9 @@ import { validateLogin } from '../../utils/validators/login-validators';
 import { loginUser } from '../../api/usersApi';
 import { useAuth } from '../../hooks/useAuth';
 import { useRouter } from '../../../core/hooks/useRouter';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { fadeUp } from '../auth-layout';
-import GoogleLoginButton from '../google-login-button';
-import UvusLoginButton from '../uvus-login-button';
+import ExternalSignIn from '../external-sign-in';
 
 export type LoginFormProps = {
   loginField: string;
@@ -19,6 +18,7 @@ const LoginForm: React.FC = () => {
   const [errors, setErrors] = React.useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
+  const { state } = useLocation();
   const { login } = useAuth();
   const router = useRouter();
 
@@ -62,19 +62,11 @@ const LoginForm: React.FC = () => {
           Welcome back
         </h1>
         <p className="mt-2 text-sm text-tp-steel">
-          Sign in to your account to continue
+          {state?.registered ? 'Account created. Sign in to continue.' : 'Sign in to your account to continue'}
         </p>
       </motion.div>
 
-      {/* SSO first, local login below the divider */}
-      <UvusLoginButton />
-      <GoogleLoginButton />
-
-      <motion.div variants={fadeUp} className="my-5 flex items-center gap-3">
-        <div className="h-px flex-1 bg-tp-input-border" />
-        <span className="text-xs text-tp-muted">or</span>
-        <div className="h-px flex-1 bg-tp-input-border" />
-      </motion.div>
+      <ExternalSignIn />
 
       {/* Error alert */}
       <AnimatePresence>

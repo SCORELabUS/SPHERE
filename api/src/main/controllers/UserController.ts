@@ -136,7 +136,9 @@ class UserController {
         user: result.registeredUser,
         emailVerificationRequired: result.emailVerificationRequired,
         emailSent: result.emailSent,
-        message: result.emailSent
+        message: !result.emailVerificationRequired
+          ? 'Your account was created. You can now sign in.'
+          : result.emailSent
           ? 'Check your inbox to verify your email address.'
           : 'Your account was created, but the verification email could not be sent. Please request another email.',
       });

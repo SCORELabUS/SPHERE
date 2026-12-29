@@ -107,9 +107,9 @@ describe('AuthProviderService identity management', () => {
     expect(repository.findByEmail).not.toHaveBeenCalled();
   });
 
-  it('continues linking by email when the provider verifies its ownership', async () => {
+  it('links by email when both the local account and provider have verified it', async () => {
     repository.findOne.mockResolvedValue(null);
-    repository.findByEmail.mockResolvedValue(user());
+    repository.findByEmail.mockResolvedValue(user({ emailVerified: true }));
     repository.findById.mockResolvedValue(user({ identities: [googleProfile] }));
 
     const result = await service.findOrCreateUser(googleProfile);

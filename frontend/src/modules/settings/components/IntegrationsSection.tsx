@@ -1,3 +1,4 @@
+import { useAuthConfig } from '../../auth/contexts/authConfig';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -40,6 +41,8 @@ const LINK_ERRORS: Record<string, string> = {
 };
 
 export default function IntegrationsSection() {
+  const { providers } = useAuthConfig();
+  const available = PROVIDERS.filter(provider => providers?.[provider.key]);
   const api = useUserSettingsApi();
   const apiRef = useRef(api);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -126,7 +129,7 @@ export default function IntegrationsSection() {
       <div>
         <h2 className="text-lg font-medium text-tp-ink">Sign-in & Security</h2>
         <p className="mt-0.5 text-sm text-tp-steel">
-          Bring your identities together and choose how you access SPHERE.
+          {available.length ? 'Bring your identities together and choose how you access SPHERE.' : 'Manage your password.'}
         </p>
       </div>
 
@@ -146,7 +149,7 @@ export default function IntegrationsSection() {
         </motion.div>
       )}
 
-      <div className="overflow-hidden rounded-[12px] border border-tp-hairline bg-tp-canvas">
+      {available.length > 0 && <div className="overflow-hidden rounded-[12px] border border-tp-hairline bg-tp-canvas">
         <div className="border-b border-tp-hairline px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-[9px] bg-tp-primary/10">
@@ -166,7 +169,7 @@ export default function IntegrationsSection() {
           </div>
         ) : (
           <div className="divide-y divide-tp-hairline">
-            {PROVIDERS.map(provider => {
+            {available.map(provider => {
               const identity = methods?.identities.find(item => item.provider === provider.identityKey);
               const busy = busyProvider === provider.key;
               return (
@@ -184,7 +187,7 @@ export default function IntegrationsSection() {
             })}
           </div>
         )}
-      </div>
+      </div>}
 
       {!loading && methods && (
         <PasswordCard hasPassword={methods.hasPassword} onUpdated={setMethods} />
