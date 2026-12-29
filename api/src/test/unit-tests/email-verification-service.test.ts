@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   repository: {
@@ -40,7 +40,11 @@ const pendingUser = {
 describe('EmailVerificationService', () => {
   let service: EmailVerificationService;
 
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
+    vi.stubEnv('BREVO_API_KEY', 'test-only');
+    vi.stubEnv('BREVO_SENDER_EMAIL', 'sender@example.com');
     vi.clearAllMocks();
     mocks.repository.setEmailVerificationToken.mockResolvedValue(pendingUser);
     service = new EmailVerificationService();

@@ -75,6 +75,12 @@ export function authenticationConfig() {
   const base = (process.env.BASE_URL_PATH || '') + '/api/v1/auth/identity';
   return {
     provider: identityMode() ? 'scoretech' : 'local',
+    ...(!identityMode() && {
+      providers: {
+        google: Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()),
+        us: process.env.SSO_US_ENABLED === 'true',
+      },
+    }),
     identityAvailable: Boolean(configured),
     loginUrl: base + '/login',
     registerUrl: base + '/login?screen=register',

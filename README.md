@@ -64,6 +64,8 @@ The demo runs without the AI services; [AI services](#ai-services) explains how 
 
 [`docker/self-hosted`](docker/self-hosted) runs SPHERE on your server from the published images: copy `.env.example` to `.env`, set your address and three secrets, and start it with `docker compose up -d`.
 
+Since 2.19.2, users can register and sign in without email or database edits. Anyone can claim an unchecked address. For Internet-facing instances, set both `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` to require verification. Google appears with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, UVUS with `SSO_US_ENABLED=true`.
+
 | Guide | Covers |
 | --- | --- |
 | [Deploy your own instance](https://sphere-docs.vercel.app/docs/2.0.1/api/sphere/self-hosting/deploy-your-own-instance) | Configuration, HTTPS, the first account, updates and backups |

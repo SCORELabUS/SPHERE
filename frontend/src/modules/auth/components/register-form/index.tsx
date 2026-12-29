@@ -4,8 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { validateRegister } from '../../utils/validators/register-validators';
 import { registerUser } from '../../api/usersApi';
 import { fadeUp } from '../auth-layout';
-import GoogleLoginButton from '../google-login-button';
-import UvusLoginButton from '../uvus-login-button';
+import ExternalSignIn from '../external-sign-in';
 
 export type RegisterFormProps = {
   firstName: string;
@@ -54,6 +53,10 @@ const RegisterForm: React.FC = () => {
 
     registerUser(formValues, setErrors)
       .then(response => {
+        if (response.emailVerificationRequired === false) {
+          navigate('/authentication', { replace: true, state: { registered: true } });
+          return;
+        }
         navigate('/verify-email', {
           state: {
             loginField: formValues.email,
@@ -79,15 +82,7 @@ const RegisterForm: React.FC = () => {
         </p>
       </motion.div>
 
-      {/* SSO first, local registration below the divider */}
-      <UvusLoginButton />
-      <GoogleLoginButton />
-
-      <motion.div variants={fadeUp} className="my-5 flex items-center gap-3">
-        <div className="h-px flex-1 bg-tp-input-border" />
-        <span className="text-xs text-tp-muted">or</span>
-        <div className="h-px flex-1 bg-tp-input-border" />
-      </motion.div>
+      <ExternalSignIn />
 
       {/* Error alert */}
       <AnimatePresence>

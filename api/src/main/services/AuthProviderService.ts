@@ -51,6 +51,7 @@ class AuthProviderService {
     if (!user && emailVerified && provider !== 'scoretech') {
       const existing = await this.userRepository.findByEmail(email);
       if (existing) {
+        if (existing.emailVerified !== true) throw new SsoEmailConflictError();
         await this.userRepository.updateById(existing.id, {
           $push: { identities: { provider, providerId, email, emailVerified } },
         });
