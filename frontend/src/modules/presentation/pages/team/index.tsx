@@ -70,7 +70,7 @@ export default function TeamPage() {
             </p>
             <Link
               to="/research"
-              className="team-focus mt-6 inline-flex min-h-11 items-center gap-2.5 rounded-lg bg-tp-ink px-4 text-sm font-semibold text-tp-canvas hover:bg-tp-ink-tint sm:mt-8"
+              className="team-focus mt-6 inline-flex min-h-11 items-center gap-2.5 rounded-lg bg-tp-primary px-4 text-sm font-semibold text-tp-on-primary hover:bg-tp-primary-deep sm:mt-8"
             >
               Explore our research <LuArrowRight aria-hidden="true" className="size-4" />
             </Link>
