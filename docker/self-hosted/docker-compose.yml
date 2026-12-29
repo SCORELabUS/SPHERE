@@ -43,7 +43,7 @@ services:
       retries: 10
 
   server:
-    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.19.1}
+    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.19.2}
     restart: unless-stopped
     environment:
       ENVIRONMENT: production
@@ -67,11 +67,15 @@ services:
       COLLECTIONS_FOLDER: static/collections
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_EXPIRATION: 24h
-      # Email. In production, sign-up needs it to send the verification link.
+      # Optional. Both values require email verification even if delivery fails.
+      # Since 2.19.2, users can otherwise sign in with unchecked addresses.
+      # Configure Brevo for Internet-facing instances.
       BREVO_API_KEY: ${BREVO_API_KEY:-}
       BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-}
       BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-SPHERE}
-      # Optional Google sign-in.
+      # Show UVUS only when explicitly enabled, Google only with both credentials.
+      SSO_US_ENABLED: ${SSO_US_ENABLED:-false}
+      SSO_US_CALLBACK_URL: ${SPHERE_URL}/api/v1/users/auth/sso/us/callback
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_CALLBACK_URL: ${SPHERE_URL}/api/v1/users/auth/sso/google/callback
@@ -91,7 +95,7 @@ services:
         condition: service_healthy
 
   client:
-    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.19.1}
+    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.19.2}
     restart: unless-stopped
 
   nginx:
