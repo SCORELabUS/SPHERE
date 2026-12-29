@@ -5,7 +5,7 @@ export const USERS_BASE_PATH = import.meta.env.VITE_API_URL + "/users";
 
 export type RegistrationResponse = {
     user: { username: string; email: string };
-    emailVerificationRequired: true;
+    emailVerificationRequired: boolean;
     emailSent: boolean;
     message: string;
 };

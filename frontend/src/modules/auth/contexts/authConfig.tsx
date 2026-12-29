@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 export interface AuthConfig {
   provider: 'local' | 'scoretech';
+  providers?: { google: boolean; us: boolean };
   identityAvailable: boolean;
   loginUrl: string;
   registerUrl: string;

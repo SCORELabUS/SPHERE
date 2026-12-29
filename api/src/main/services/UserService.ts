@@ -9,7 +9,7 @@ import { processFileUris } from './FileService';
 import bcrypt from 'bcryptjs';
 import { generateUserTokenDTO, generateJwtToken, hashPassword } from '../utils/users/helpers';
 import OrganizationService from './OrganizationService';
-import EmailVerificationService from './EmailVerificationService';
+import EmailVerificationService, { requiresEmailVerification } from './EmailVerificationService';
 import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
 import UserAiModelsRepository from '../repositories/mongoose/UserAiModelsRepository';
 
@@ -132,7 +132,8 @@ class UserService {
       username: registeredUser.username,
     });
 
-    const emailSent = await this.emailVerificationService.sendForUser(registeredUser);
+    const emailVerificationRequired = requiresEmailVerification();
+    const emailSent = emailVerificationRequired && await this.emailVerificationService.sendForUser(registeredUser);
     const {
       password: _password,
       emailVerificationTokenHash: _tokenHash,
@@ -143,7 +144,7 @@ class UserService {
       ...safeUser
     } = registeredUser;
 
-    return { registeredUser: safeUser, emailVerificationRequired: true, emailSent };
+    return { registeredUser: safeUser, emailVerificationRequired, emailSent };
   }
 
   async updateToken(targetUsername: string, reqUser: LeanUser) {
@@ -188,7 +189,7 @@ class UserService {
       throw new Error('INVALID DATA: Invalid credentials');
     }
 
-    if (user.emailVerified === false) {
+    if (user.emailVerified === false && requiresEmailVerification()) {
       throw new Error('PERMISSION ERROR: Verify your email address before signing in');
     }
 
