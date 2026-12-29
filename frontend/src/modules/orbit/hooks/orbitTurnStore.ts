@@ -33,6 +33,8 @@ export type OrbitTurnOutcome =
       ok: false;
       conversationId: string | null;
       error: string;
+      /** Whether one of the user's own AI models did not answer, so another can be picked. */
+      modelFailed: boolean;
       userMessage: OrbitMessage;
       retry: { text: string; attachment: OrbitPendingAttachment | null };
       replaces: string[];

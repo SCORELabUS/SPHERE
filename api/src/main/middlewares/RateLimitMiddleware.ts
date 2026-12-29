@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import container from '../config/container';
+import { aiSessions, isAiGatewayPath } from '../config/aiProviders';
 
 /** Something that counts hits in a window that expires on its own. */
 export interface RateLimitCounter {
@@ -87,6 +88,36 @@ export const pricingPullRequestRateLimiter = createRateLimiter({
   },
 });
 
+/**
+ * Checking an AI provider or trying a model of it calls an address the user typed, so
+ * each user gets a small budget for both: 30 every 5 minutes by default.
+ */
+export const aiModelCheckRateLimiter = createRateLimiter({
+  name: 'ai-model-check',
+  max: numberFromEnv('AI_MODEL_CHECK_RATE_LIMIT_MAX_REQUESTS', defaultMax(30)),
+  windowSeconds: numberFromEnv('AI_MODEL_CHECK_RATE_LIMIT_WINDOW_SECONDS', 300) || 300,
+  keyOf: req => {
+    const user = (req as any).user;
+    return user?.id ? `user:${user.id}` : null;
+  },
+});
+
+/**
+ * The calls other services make to users' own AI models all come from those services'
+ * addresses, so the gateway counts them against the user and feature the session token
+ * names (and leaves the address-wide limit aside): 60 a minute each by default.
+ */
+export const aiGatewayRateLimiter = createRateLimiter({
+  name: 'ai-gateway',
+  max: numberFromEnv('AI_GATEWAY_RATE_LIMIT_MAX_REQUESTS', defaultMax(60)),
+  windowSeconds: numberFromEnv('AI_GATEWAY_RATE_LIMIT_WINDOW_SECONDS', 60) || 60,
+  keyOf: req => {
+    const header = req.headers.authorization || '';
+    const claims = aiSessions.verify(header.startsWith('Bearer ') ? header.slice(7).trim() : '');
+    return claims ? `user:${claims.userId}:${claims.feature}` : null;
+  },
+});
+
 const AUTH_PATH = /\/users\/(login|register|password\/forgot|password\/reset|email-verification\/resend)$/;
 
 /**
@@ -102,7 +133,12 @@ export const apiRateLimiter = createRateLimiter({
   max: numberFromEnv('RATE_LIMIT_MAX_REQUESTS', defaultMax(300)),
   windowSeconds: numberFromEnv('RATE_LIMIT_WINDOW_SECONDS', 10) || 10,
   keyOf: req => {
-    if (req.path.endsWith('/healthcheck')) {
+    // Readiness must answer when Redis, which keeps these counters, does not.
+    if (/\/healthcheck(\/ready)?$/.test(req.path)) {
+      return null;
+    }
+    // Counted per user by aiGatewayRateLimiter: every call comes from a few services' addresses.
+    if (isAiGatewayPath(req.path)) {
       return null;
     }
     const user = (req as any).user;

@@ -25,6 +25,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import type { Collection } from '../../types/collection';
 import CollectionCardSkeleton from '../../../core/components/skeletons/collection-card-skeleton';
 import PrivateAccessFallback from '../../components/private-access-fallback';
+import CollectionImportStatus from '../../../collection-import/components/collection-import-status';
 
 type Tab = 'consumption-terms' | 'pricings' | 'analytics' | 'settings';
 
@@ -56,7 +57,7 @@ const fmtPrice = (v: number) => `$${v.toFixed(2)}`;
 export default function CollectionCardPage() {
   const { organizationId, collectionSlug } = useParams<{ organizationId: string; collectionSlug: string }>();
   const router = useRouter();
-  const { getCollectionByOrganizationAndSlug, downloadCollection, getCollectionPermissions } = usePricingCollectionsApi();
+  const { getCollectionByOrganizationAndSlug, downloadCollection, getCollectionPermissions, deleteCollection } = usePricingCollectionsApi();
   const { getPricings, removePricingFromCollection } = usePricingsApi();
   const { getOrgPricings } = useOrganizationsApi();
   const { authUser } = useAuth();
@@ -67,6 +68,8 @@ export default function CollectionCardPage() {
 
   const termsEnabled = useBetaFeature('consumption-terms');
   const [collection, setCollection] = useState<Collection | null>(null);
+  // The collection whose page this load opened, recorded once among the recent ones.
+  const [visit, setVisit] = useState<{ id: string; name: string; orgId: string; orgName: string } | null>(null);
   const terms = useTermList(
     { org: organizationId, collection: collection?.id },
     termsEnabled && !!organizationId && !!collection?.id
@@ -95,9 +98,20 @@ export default function CollectionCardPage() {
   useEffect(() => {
     if (!organizationId || !collectionSlug) return;
     setIsLoadingCollection(true);
+    setVisit(null);
     getCollectionByOrganizationAndSlug(organizationId, collectionSlug)
       .then(data => {
         setCollection(data);
+        setVisit(
+          data?.id
+            ? {
+                id: data.id,
+                name: data.name ?? collectionSlug,
+                orgId: data.organization?.id ?? organizationId,
+                orgName: data.organization?.name ?? organizationId,
+              }
+            : null
+        );
         getCollectionPermissions(organizationId, collectionSlug)
           .then(perms => setPermissions(perms))
           .catch(() => {});
@@ -113,16 +127,12 @@ export default function CollectionCardPage() {
       .catch(() => setOrgDisplayName(null));
   }, [organizationId]);
 
-  // Track visit for recent items
+  // Track visit for recent items, by the collection's id once it has loaded: one entry however it
+  // was opened (its organization, a search, `/c/:id`), and apart from same-slug ones elsewhere.
   useEffect(() => {
-    if (!authUser.isAuthenticated || !organizationId || !collectionSlug) return;
-    addRecentCollection({
-      id: `${organizationId}/${collectionSlug}`,
-      name: collectionSlug,
-      orgId: organizationId,
-      orgName: collection?.organization?.name ?? organizationId,
-    });
-  }, [organizationId, collectionSlug, collection?.organization?.name, authUser.isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!authUser.isAuthenticated || !visit) return;
+    addRecentCollection(visit);
+  }, [visit, authUser.isAuthenticated, addRecentCollection]);
 
   const fetchPricings = useCallback(async () => {
     if (!collectionSlug) return;
@@ -163,6 +173,26 @@ export default function CollectionCardPage() {
 
   const handleCollectionUpdated = (updated: Collection) => {
     setCollection(updated);
+  };
+
+  // The pricings of its ZIP finished arriving: its numbers, analytics and list are read again, in place.
+  const handleImportFinished = () => {
+    if (!organizationId || !collectionSlug) return;
+    getCollectionByOrganizationAndSlug(organizationId, collectionSlug)
+      .then(data => setCollection(data))
+      .catch(() => {});
+  };
+
+  const handleDeleteUploadedCollection = () => {
+    if (!organizationId || !collection) return;
+    customConfirm(
+      `Delete "${collection.name}" and the pricings added from its ZIP? This action is irreversible.`,
+      { danger: true, confirmLabel: 'Delete collection' }
+    ).then(() => {
+      deleteCollection(organizationId, collection.slug, true, termsEnabled)
+        .then(() => router.push('/collections'))
+        .catch(() => customAlert('The collection could not be deleted. Please, try again later.', 'error'));
+    }).catch(() => {});
   };
 
   const handleSortToggle = () => {
@@ -280,6 +310,16 @@ export default function CollectionCardPage() {
             </button>
           </div>
         </motion.div>
+
+        {collection && organizationId && (
+          <CollectionImportStatus
+            organizationId={organizationId}
+            collection={collection}
+            canDelete={permissions.DELETE}
+            onDelete={handleDeleteUploadedCollection}
+            onFinished={handleImportFinished}
+          />
+        )}
 
         {/* Stats */}
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...transitionDefault, delay: 0.05 }} className={`mb-6 grid grid-cols-2 gap-3 ${termsEnabled ? 'lg:grid-cols-5' : 'sm:grid-cols-4'}`}>

@@ -1,4 +1,5 @@
-import type { OrbitAccess, OrbitOperation, OrbitOrgReference, OrbitPlan, OrbitStepStatus } from '../types/orbit';
+import { reasoningName } from '../../ai-models/utils/ai-models';
+import type { OrbitAccess, OrbitAiModelChoice, OrbitOperation, OrbitOrgReference, OrbitPlan, OrbitStepStatus } from '../types/orbit';
 
 /** One change to the people, access or place of an existing organization. */
 export interface PlanChange {
@@ -20,8 +21,15 @@ export interface PlanTreeNode {
   description: string | null;
   edits: Array<{ displayName?: string; description?: string | null; status: OrbitStepStatus; error: string | null }>;
   members: Array<{ username: string; role: 'ADMIN' | 'MEMBER'; status: OrbitStepStatus }>;
-  invited: Array<{ username: string; status: OrbitStepStatus }>;
-  links: Array<{ expiresInDays: number; maxUses: number | null; code: string | null; status: OrbitStepStatus; error: string | null }>;
+  invited: Array<{ username: string; role: 'ADMIN' | 'MEMBER'; status: OrbitStepStatus }>;
+  links: Array<{
+    expiresInDays: number;
+    maxUses: number | null;
+    role: 'ADMIN' | 'MEMBER';
+    code: string | null;
+    status: OrbitStepStatus;
+    error: string | null;
+  }>;
   changes: PlanChange[];
   /** Status of the steps that add members or invite people here, when one failed or was skipped. */
   problems: string[];
@@ -84,7 +92,8 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
     if (
       operation.type === 'mark_notifications_read' ||
       operation.type === 'update_notification_preferences' ||
-      operation.type === 'update_profile'
+      operation.type === 'update_profile' ||
+      operation.type === 'set_ai_model'
     ) {
       const account = ensure(ACCOUNT_KEY, 'Your account', false);
       if (step.status === 'FAILED' || step.status === 'SKIPPED') {
@@ -124,13 +133,14 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
         break;
       case 'invite_users':
         target.invited.push(
-          ...operation.users.map(user => ({ username: user.username, status: step.status }))
+          ...operation.users.map(user => ({ username: user.username, role: operation.role ?? 'MEMBER', status: step.status }))
         );
         break;
       case 'create_invitation_link':
         target.links.push({
           expiresInDays: operation.expiresInDays,
           maxUses: operation.maxUses,
+          role: operation.role ?? 'MEMBER',
           code: (step.result?.code as string | undefined) ?? null,
           status: step.status,
           error: step.error ?? null,
@@ -299,7 +309,7 @@ export function buildPlanTree(plan: OrbitPlan): PlanTreeNode[] {
 
 type AccountOperation = Extract<
   OrbitOperation,
-  { type: 'mark_notifications_read' | 'update_notification_preferences' | 'update_profile' }
+  { type: 'mark_notifications_read' | 'update_notification_preferences' | 'update_profile' | 'set_ai_model' }
 >;
 
 function accountChanges(operation: AccountOperation): string[] {
@@ -317,7 +327,15 @@ function accountChanges(operation: AccountOperation): string[] {
           ? `${capitalize(change.label)}: “${change.to}”${change.from ? ` (was “${change.from}”)` : ''}`
           : `Clear your ${change.label}`
       );
+    case 'set_ai_model':
+      return [`${operation.feature.label} uses ${aiModelText(operation.to)} (was ${aiModelText(operation.from)})`];
   }
+}
+
+function aiModelText(choice: OrbitAiModelChoice | null): string {
+  if (!choice) return 'SPHERE’s model';
+  const reasoning = choice.reasoning === 'default' ? '' : `, reasoning: ${reasoningName(choice.reasoning).toLowerCase()}`;
+  return `${choice.provider} · ${choice.model}${reasoning}`;
 }
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;

@@ -7,6 +7,8 @@ import { handleError, verifyJwtToken } from '../utils/users/helpers';
 import { ROLE_WEIGHT } from '../types/models/Organization';
 import OAuthService, { oauthChallenge } from '../services/OAuthService';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { isSessionToken } from '../services/ai-providers/session-token';
+import { isAiGatewayPath } from '../config/aiProviders';
 
 /**
  * Authentication middleware.
@@ -26,6 +28,10 @@ const authenticationMiddleware = async (req: Request, res: Response, next: NextF
     const apiKey = apiKeyHeader;
 
     if (token && token !== 'null') {
+      if (isSessionToken(token)) {
+        if (!isAiGatewayPath(req.path)) return res.status(401).json({ error: 'AI model session tokens are restricted to the AI gateway' });
+        return next(); // AiProviderService validates the session token.
+      }
       if (token.startsWith('sph_oid_')) {
         if (req.path !== (process.env.BASE_URL_PATH ?? '') + '/api/v1/oidc/userinfo') return res.status(401).json({ error: 'Identity tokens are restricted to userinfo' });
         return next(); // OidcController validates the opaque identity token.

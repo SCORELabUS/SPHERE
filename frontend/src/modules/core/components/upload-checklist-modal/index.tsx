@@ -129,9 +129,28 @@ function CheckMessage({ check }: { check: Check }) {
   );
 }
 
+function CheckProgress({ label, done, total }: { label: string; done: number; total: number }) {
+  const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  return (
+    <div
+      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-tp-hairline-soft"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={done}
+    >
+      <div className="h-full rounded-full bg-tp-primary transition-[width] duration-500 ease-out" style={{ width: `${percent}%` }} />
+    </div>
+  );
+}
+
 function CheckRow({ check }: { check: Check }) {
   const quiet = check.status === 'pending' || check.status === 'skipped';
-  const aside = check.status === 'passed' ? check.detail : check.status === 'pending' ? undefined : STATUS_TEXT[check.status];
+  const progress = check.status === 'running' ? check.progress : undefined;
+  const aside = progress
+    ? `${progress.done} of ${progress.total}`
+    : check.status === 'passed' ? check.detail : check.status === 'pending' ? undefined : STATUS_TEXT[check.status];
   return (
     <li className="flex gap-3 py-1.5" data-check={check.id} data-status={check.status} tabIndex={check.status === 'failed' ? -1 : undefined}>
       <span className="pt-px">
@@ -158,6 +177,7 @@ function CheckRow({ check }: { check: Check }) {
             </span>
           )}
         </div>
+        {progress && <CheckProgress label={check.label} done={progress.done} total={progress.total} />}
         <CheckMessage check={check} />
       </div>
     </li>
@@ -205,6 +225,8 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
   const total = state.checks.length;
   const settled = state.checks.filter(check => SETTLED.includes(check.status)).length;
   const running = state.phase === 'running';
+  // The rest goes on in SPHERE: the checklist can be left meanwhile.
+  const background = running ? state.background : undefined;
   const groups = (['file', 'sphere'] as CheckGroup[])
     .map(group => ({ group, checks: state.checks.filter(check => check.group === group) }))
     .filter(entry => entry.checks.length > 0);
@@ -220,9 +242,11 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
   const question = state.phase === 'attention' ? state.question : undefined;
   const footerText = question
     ? question.text
-    : running
-      ? `Checking${state.subject ? ` ${state.subject}` : ''}…`
-      : state.summary;
+    : background
+      ? background.note
+      : running
+        ? `Checking${state.subject ? ` ${state.subject}` : ''}…`
+        : state.summary;
   const actions: ReactNode = question ? (
     <div className="flex shrink-0 flex-wrap justify-end gap-2">
       <button
@@ -234,6 +258,12 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
       </button>
       <button type="button" onClick={() => answer(true)} className={primaryButton} autoFocus>
         {question.confirmLabel}
+      </button>
+    </div>
+  ) : background ? (
+    <div className="flex shrink-0 justify-end">
+      <button type="button" onClick={close} className={secondaryButton} autoFocus>
+        {background.label}
       </button>
     </div>
   ) : running ? null : (
@@ -249,7 +279,7 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
-      className={`fixed inset-0 z-200 flex items-start justify-center overflow-y-auto bg-black/60 p-3 pt-[8dvh] backdrop-blur-sm sm:p-4 sm:pt-[10dvh] ${running ? 'cursor-wait' : 'cursor-pointer'}`}
+      className={`fixed inset-0 z-200 flex items-start justify-center overflow-y-auto bg-black/60 p-3 pt-[8dvh] backdrop-blur-sm sm:p-4 sm:pt-[10dvh] ${running && !background ? 'cursor-wait' : 'cursor-pointer'}`}
       // React events cross portals: a click here must not also reach the modal it was opened from.
       onClick={event => {
         event.stopPropagation();
@@ -282,11 +312,11 @@ export default function UploadChecklistModal({ checklist }: UploadChecklistModal
               {progressText}
             </p>
           </div>
-          {!running && (
+          {(!running || background) && (
             <button
               type="button"
               onClick={close}
-              aria-label={state.phase === 'attention' ? 'Cancel' : 'Close'}
+              aria-label={background ? background.label : state.phase === 'attention' ? 'Cancel' : 'Close'}
               className="-mr-2 -mt-1 cursor-pointer rounded-lg p-2 text-tp-steel transition-colors hover:bg-tp-surface hover:text-tp-ink"
             >
               <FiX className="h-5 w-5" />

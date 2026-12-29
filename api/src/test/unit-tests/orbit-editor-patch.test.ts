@@ -108,6 +108,15 @@ describe('ORBIT editor patches', () => {
       expect(() => applyJsonPatch(list, [{ op: 'remove', path: '/linked/5' }])).toThrow(/past the end/);
     });
 
+    it('reads ".inf" as an unlimited value, which JSON cannot write, and tells it from none', () => {
+      const plan = parseJsonPatch([{ op: 'add', path: '/plans/MAX', value: { price: 20, usageLimits: { seats: { value: '.inf' } } } }]);
+      const out = writePatchedYaml(PRICING, applyJsonPatch(parseYaml(PRICING), plan));
+      expect(out).toContain('  MAX:\n    price: 20\n    usageLimits:\n      seats:\n        value: .inf\n');
+      const [raise] = parseJsonPatch([{ op: 'replace', path: '/seats', value: '.Inf' }]);
+      expect(writePatchedYaml('seats: null\n', applyJsonPatch({ seats: null }, [raise]))).toBe('seats: .inf\n');
+      expect(parseJsonPatch([{ op: 'add', path: '/description', value: 'Ends in .inf' }])[0]).toMatchObject({ value: 'Ends in .inf' });
+    });
+
     it('fails a test operation whose value differs', () => {
       expect(() => applyJsonPatch(data, [{ op: 'test', path: '/currency', value: 'USD' }])).toThrow(/failed/);
     });
@@ -173,14 +182,14 @@ describe('ORBIT editor patches', () => {
       expect(parseYaml(out)).toEqual(next);
     });
 
-    it('moves reordered entries with their own text, leaving what sits between them in place', () => {
+    it('moves reordered entries with their own text and the comment above them, leaving blank lines in place', () => {
       const spaced = PRICING.replace('  GOLD:\n', '\n  # Paid plans\n  GOLD:\n');
       const next = applyOrder(parseYaml(spaced), { plans: ['GOLD', 'BASIC'] });
       const out = writePatchedYaml(spaced, next);
       expect(parseYaml(out)).toEqual(next);
       expect(out.split('\n').sort()).toEqual(spaced.split('\n').sort());
       expect(out.slice(out.indexOf('plans:\n'))).toBe(
-        'plans:\n  GOLD:\n    price: 10.0\n    features:\n      calendar:\n        value: true\n\n  # Paid plans\n  BASIC:\n    price: 0.0 # free forever\n    features:\n'
+        'plans:\n  # Paid plans\n  GOLD:\n    price: 10.0\n    features:\n      calendar:\n        value: true\n\n  BASIC:\n    price: 0.0 # free forever\n    features:\n'
       );
     });
 

@@ -7,7 +7,9 @@ import EntityPermissionRepository from '../../repositories/mongoose/EntityPermis
 import PricingRepository from '../../repositories/mongoose/PricingRepository';
 import PricingCollectionRepository from '../../repositories/mongoose/PricingCollectionRepository';
 import { LeanOrbitConversation, LeanOrbitPlan, OrbitAccess } from '../../types/models/Orbit';
-import { LlmTool } from './OrbitLlmClient';
+import type OrbitLlmClient from './OrbitLlmClient';
+import type { LlmTool } from './OrbitLlmClient';
+import { AiModelError } from '../ai-providers/openai-compatible';
 import OrbitPlanService, { accessOf, matchResource } from './OrbitPlanService';
 import OrbitImportService from './OrbitImportService';
 import { canManage, OrbitActor, resolveOrgRole } from './orbitAccess';
@@ -15,6 +17,7 @@ import { PRICING_TOOL_LABELS, PRICING_TOOLS, requesterOf, runPricingTool } from 
 import { assertOrganizationReadable } from '../../policies/organizationVisibility';
 import type PermissionService from '../PermissionService';
 import { ACCOUNT_TOOL_LABELS, ACCOUNT_TOOLS, runAccountTool } from './orbitAccountTools';
+import { AI_MODELS_TOOL_LABELS, AI_MODELS_TOOL_NAME, runAiModelsTool } from './orbitAiModels';
 import { PRICING_DESIGN_TOOL_LABELS, PRICING_DESIGN_TOOL_NAME, runPricingDesignTool } from './orbitDesignTools';
 
 const MAX_TOOL_RESULT_CHARS = 12_000;
@@ -88,7 +91,7 @@ export const ORBIT_TOOLS: LlmTool[] = [
     type: 'function',
     function: {
       name: 'list_invitations',
-      description: 'Pending invitation links of an organization, with the code used to revoke them. The user must be an OWNER or ADMIN of it.',
+      description: 'Pending invitation links of an organization, with the role each gives and the code used to revoke them. A suspended link, of either role, does not work: its creator is no longer an OWNER or ADMIN of the organization. Whoever already joined with it stays. The user must be an OWNER or ADMIN of it.',
       parameters: {
         type: 'object',
         properties: { organizationId: { type: 'string' } },
@@ -240,6 +243,11 @@ export const ORBIT_TOOLS: LlmTool[] = [
               properties: {
                 ...orgTarget,
                 users: { type: 'array', items: { type: 'string' }, description: 'Emails or usernames.' },
+                role: {
+                  type: 'string',
+                  enum: ['MEMBER', 'ADMIN'],
+                  description: 'Role they join with (default MEMBER). Never OWNER.',
+                },
               },
               required: ['users'],
               additionalProperties: false,
@@ -254,6 +262,11 @@ export const ORBIT_TOOLS: LlmTool[] = [
                 ...orgTarget,
                 expiresInDays: { type: 'integer', description: 'Days until it expires (default 7).' },
                 maxUses: { type: 'integer', description: 'Omit for unlimited uses.' },
+                role: {
+                  type: 'string',
+                  enum: ['MEMBER', 'ADMIN'],
+                  description: 'Role whoever uses the link joins with (default MEMBER). Never OWNER. An ADMIN link makes anyone holding it an admin: suggest few uses.',
+                },
               },
               additionalProperties: false,
             },
@@ -531,6 +544,8 @@ export interface OrbitToolContext {
   /** The API key of the assistant, which alone may confirm the plan through MCP. */
   apiKeyId?: string;
   credentialId?: string;
+  /** The model of the turn, for a tool that asks it something (reading a file). */
+  llm?: OrbitLlmClient;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -548,6 +563,7 @@ const TOOL_LABELS: Record<string, string> = {
   consumption_terms: 'Reading consumption terms',
   ...ACCOUNT_TOOL_LABELS,
   ...PRICING_DESIGN_TOOL_LABELS,
+  ...AI_MODELS_TOOL_LABELS,
   propose_plan: 'Drafting the plan',
   import_attachment: 'Reading your file',
 };
@@ -609,7 +625,7 @@ class OrbitToolRunner {
     } catch (err: any) {
       const message = String(err?.message ?? err);
       // The model being unreachable is the request failing, not the tool.
-      if (message.toLowerCase().startsWith('orbit unavailable')) throw err;
+      if (err instanceof AiModelError || message.toLowerCase().startsWith('orbit unavailable')) throw err;
       return { ok: false, error: message };
     }
   }
@@ -697,6 +713,8 @@ class OrbitToolRunner {
             expiresAt: invitation.expiresAt ?? null,
             maxUses: invitation.maxUses ?? null,
             useCount: invitation.useCount ?? 0,
+            role: invitation.role ?? 'MEMBER',
+            suspended: Boolean(invitation.suspended),
           })),
         };
       }
@@ -807,6 +825,7 @@ class OrbitToolRunner {
           parentOrganizationId: typeof args.parentOrganizationId === 'string' ? args.parentOrganizationId : null,
           instructions: typeof args.instructions === 'string' ? args.instructions : null,
           onProgress: context.onStatus,
+          llm: context.llm,
         });
         context.onStatus?.('Checking the plan against your permissions');
         const result = await this.planService.propose(actor, context.conversation.id, imported.draft, {
@@ -828,6 +847,9 @@ class OrbitToolRunner {
 
       case PRICING_DESIGN_TOOL_NAME:
         return runPricingDesignTool(args, actor, context.conversation);
+
+      case AI_MODELS_TOOL_NAME:
+        return runAiModelsTool(actor);
 
       default: {
         const result = (await runPricingTool(name, args, actor)) ?? (await runAccountTool(name, args, actor));

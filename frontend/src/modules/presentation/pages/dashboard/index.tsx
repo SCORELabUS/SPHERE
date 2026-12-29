@@ -6,6 +6,7 @@ import { usePricingsApi } from '../../../pricing/api/pricingsApi';
 import { usePricingCollectionsApi } from '../../../profile/api/pricingCollectionsApi';
 import { useRouter } from '../../../core/hooks/useRouter';
 import { useRecentItems } from '../../../core/hooks/useRecentItems';
+import { pickRecentCollections, pickRecentPricings } from '../../../core/utils/recentItems';
 import PricingCard from '../../../pricing/components/pricing-card';
 import CollectionCard from '../../../pricing/components/collection-card';
 import OrganizationCard from '../../../organization/components/organization-card';
@@ -15,6 +16,7 @@ import { useFavoritesApi, type FavoritePricing } from '../../../pricing/api/favo
 import FavoritesEmptyState from '../../../pricing/components/favorites-empty-state';
 
 interface PricingEntry {
+  pricingId?: string;
   name: string;
   slug: string;
   version: string;
@@ -49,9 +51,11 @@ export default function DashboardPage() {
   const router = useRouter();
   const { recentPricings, recentCollections, recentOrganizations } = useRecentItems();
 
-  const [accessiblePricings, setAccessiblePricings] = useState<PricingEntry[]>([]);
+  // The visited pricings the user may still list, asked for by their pricingId.
+  const [visitedPricings, setVisitedPricings] = useState<PricingEntry[]>([]);
   const [totalAccessiblePricings, setTotalAccessiblePricings] = useState<number>(0);
-  const [accessibleCollections, setAccessibleCollections] = useState<CollectionEntry[]>([]);
+  // The visited collections the user may still list, asked for by their id.
+  const [visitedCollections, setVisitedCollections] = useState<CollectionEntry[]>([]);
   const [totalAccessibleCollections, setTotalAccessibleCollections] = useState<number>(0);
   const [favorites, setFavorites] = useState<FavoritePricing[]>([]);
   const [totalFavorites, setTotalFavorites] = useState(0);
@@ -60,46 +64,43 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!authUser.isAuthenticated) return;
 
+    // Not looked up in the first page of the user's pricings or collections: one
+    // past it (most of a large organization's) would never show as recent.
+    const visitedIds = recentPricings.map(item => item.id);
+    const visitedCollectionIds = recentCollections.map(item => item.id);
     Promise.all([
       getPermissionBasedUserPricings().catch(() => ({ pricings: [] })),
+      visitedIds.length > 0
+        ? getPermissionBasedUserPricings({ pricingIds: visitedIds.join(','), limit: visitedIds.length }).catch(() => ({ pricings: [] }))
+        : Promise.resolve({ pricings: [] }),
       getPermissionBasedUserCollections().catch(() => ({ collections: [] })),
+      visitedCollectionIds.length > 0
+        ? getPermissionBasedUserCollections({
+            collectionIds: visitedCollectionIds.join(','),
+            limit: visitedCollectionIds.length,
+          }).catch(() => ({ collections: [] }))
+        : Promise.resolve({ collections: [] }),
       getFavorites({ limit: FAVORITES_LIMIT }).catch(() => ({ pricings: [] as FavoritePricing[], total: 0 })),
-    ]).then(([pricingsData, collectionsData, favoritesData]) => {
+    ]).then(([pricingsData, visitedData, collectionsData, visitedCollectionsData, favoritesData]) => {
       setFavorites(favoritesData.pricings);
       setTotalFavorites(favoritesData.total);
-      setAccessiblePricings(pricingsData.pricings ?? []);
+      setVisitedPricings(visitedData.pricings ?? []);
       setTotalAccessiblePricings(pricingsData.total ?? 0);
-      setAccessibleCollections(collectionsData.collections ?? []);
+      setVisitedCollections(visitedCollectionsData.collections ?? []);
       setTotalAccessibleCollections(collectionsData.total ?? 0);
       setIsLoading(false);
     });
   }, [authUser.isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const recentPricingsData = useMemo(() => {
-    const accessible = new Map(
-      accessiblePricings.map(p => [`${p.organization.id}/${p.slug}`, p])
-    );
-    return recentPricings
-      .filter(item => accessible.has(item.id))
-      .slice(0, RECENT_LIMIT)
-      .map(item => {
-        const pricing = accessible.get(item.id)!;
-        return { ...pricing, visitedAt: item.visitedAt };
-      });
-  }, [recentPricings, accessiblePricings]);
+  const recentPricingsData = useMemo(
+    () => pickRecentPricings(recentPricings, visitedPricings, RECENT_LIMIT),
+    [recentPricings, visitedPricings]
+  );
 
-  const recentCollectionsData = useMemo(() => {
-    const accessible = new Map(
-      accessibleCollections.map(c => [`${c.organization.id}/${c.slug || c.name}`, c])
-    );
-    return recentCollections
-      .filter(item => accessible.has(item.id))
-      .slice(0, RECENT_LIMIT)
-      .map(item => {
-        const collection = accessible.get(item.id)!;
-        return { ...collection, visitedAt: item.visitedAt };
-      });
-  }, [recentCollections, accessibleCollections]);
+  const recentCollectionsData = useMemo(
+    () => pickRecentCollections(recentCollections, visitedCollections, RECENT_LIMIT),
+    [recentCollections, visitedCollections]
+  );
 
   const recentOrganizationsData = useMemo(() => {
     const orgMap = new Map<string, { id: string; name: string; displayName: string; avatar: string | null; avatarBgColor?: string; avatarFgColor?: string; isPersonal: boolean }>();
@@ -349,7 +350,7 @@ export default function DashboardPage() {
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {recentPricingsData.map(pricing => (
-                  <PricingCard key={`${pricing.organization.id}-${pricing.name}`} data={pricing} />
+                  <PricingCard key={pricing.pricingId} data={pricing} />
                 ))}
               </div>
             )}
@@ -386,7 +387,7 @@ export default function DashboardPage() {
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {recentCollectionsData.map(collection => (
-                  <CollectionCard key={`${collection.organization.id}-${collection.slug}`} collection={collection} />
+                  <CollectionCard key={collection.id} collection={collection} />
                 ))}
               </div>
             )}

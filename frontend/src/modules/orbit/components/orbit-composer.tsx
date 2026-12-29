@@ -1,7 +1,13 @@
 import { useBetaFeature } from '../../beta/hooks/useBetaFeatures';
 import { forwardRef, useCallback, useImperativeHandle, useRef, useState, type ChangeEvent } from 'react';
 import { MdAttachFile, MdClose, MdInsertDriveFile } from 'react-icons/md';
+import AiModelPicker from '../../ai-models/components/ai-model-picker';
+import BetaBadge from '../../beta/components/beta-badge';
+import { ORBIT_FEATURE } from '../../ai-models/utils/ai-models';
 import HarveyChatInput from '../../core/components/harvey-chat/harvey-chat-input';
+import VoiceInputButton, { VoiceInputBar } from '../../core/components/voice-input';
+import { useDictation } from '../../core/hooks/useDictation';
+import { useVoiceSettings } from '../../core/hooks/useVoiceSettings';
 import type { OrbitChat, OrbitPendingAttachment } from '../hooks/useOrbitChat';
 
 const ACCEPTED_EXTENSIONS = ['.csv', '.tsv', '.txt', '.yml', '.yaml'];
@@ -26,6 +32,8 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
   ref
 ) {
   const beta = useBetaFeature('consumption-terms');
+  const voiceBeta = useBetaFeature('orbit-voice-input');
+  const voice = useVoiceSettings().enabled && voiceBeta;
   const extensions = beta ? [...ACCEPTED_EXTENSIONS, '.md', '.markdown'] : ACCEPTED_EXTENSIONS;
   const [value, setValue] = useState('');
   const [attachment, setAttachment] = useState<OrbitPendingAttachment | null>(null);
@@ -72,6 +80,15 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
     [attachFile]
   );
 
+  // What is dictated goes after what is typed, to review and send by hand.
+  const focusEnd = useCallback(() => {
+    const textarea = wrapperRef.current?.querySelector('textarea');
+    textarea?.focus();
+    // The caret goes to the end once React has written the text.
+    setTimeout(() => textarea?.setSelectionRange(textarea.value.length, textarea.value.length), 0);
+  }, []);
+  const dictation = useDictation({ value, onChange: setValue, onDone: focusEnd, enabled: voice });
+
   useImperativeHandle(ref, () => ({
     pickFile: () => fileInputRef.current?.click(),
     attachFile: file => void attachFile(file),
@@ -92,8 +109,11 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
         onChange={setValue}
         onSend={handleSend}
         disabled={disabled}
-        busy={chat.isSending}
+        // While dictating, the box shows what is heard: it is not edited or sent until the text is in.
+        busy={chat.isSending || dictation.active}
+        readOnly={dictation.active}
         showHint={false}
+        below={<AiModelPicker feature={ORBIT_FEATURE} disabled={chat.isSending} className="mt-1" />}
         allowEmpty={attachment !== null}
         placeholder={
           attachment
@@ -140,6 +160,8 @@ const OrbitComposer = forwardRef<OrbitComposerHandle, Props>(function OrbitCompo
             <MdAttachFile size={18} />
           </button>
         }
+        trailing={voice ? <VoiceInputButton voice={dictation.voice} disabled={disabled} /> : null}
+        footer={voice ? <VoiceInputBar voice={dictation.voice} badge={<BetaBadge />} /> : null}
       />
     </div>
   );

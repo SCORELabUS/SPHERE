@@ -1,5 +1,8 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useFeatureModel } from '../../ai-models/hooks/useAiModels';
+import { ORBIT_FEATURE } from '../../ai-models/utils/ai-models';
 import { useOrbitApi } from '../../orbit/api/orbitApi';
+import { HOURLY_LIMIT_REACHED, OrbitRequestError } from '../../orbit/utils/errors';
 import type { OrbitEditorHistoryMessage, OrbitEditorReply, OrbitSuggestionBasis, OrbitSuggestionReply } from '../../orbit/types/orbit';
 import {
   EditorOrbitContext,
@@ -44,7 +47,9 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
   const [availability, setAvailability] = useState<EditorOrbitAvailability>('unknown');
   const [messages, setMessages] = useState<EditorOrbitMessage[]>([]);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; modelProblem: 'model' | 'limit' | null } | null>(null);
+  const setError = useCallback((message: string | null) => setFailure(message === null ? null : { message, modelProblem: null }), []);
+  const { inUseKey: modelInUse } = useFeatureModel(ORBIT_FEATURE);
 
   // Read inside callbacks that outlive a render (a reply arrives seconds later).
   const valueRef = useRef(editorValue);
@@ -64,6 +69,18 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
       // Unknown, not unavailable: the message itself will say what is wrong.
       .catch(() => setAvailability('unknown'));
   }, [enabled, open, getStatus]);
+
+  // Another model may be available where the last one was not.
+  const askedForModelRef = useRef(modelInUse);
+  useEffect(() => {
+    if (modelInUse === null || askedForModelRef.current === modelInUse) return;
+    const first = askedForModelRef.current === null;
+    askedForModelRef.current = modelInUse;
+    if (first || !statusAskedRef.current) return;
+    getStatus()
+      .then(status => askedForModelRef.current === modelInUse && setAvailability(status.available ? 'available' : 'unavailable'))
+      .catch(() => undefined);
+  }, [getStatus, modelInUse]);
 
   const setStatus = useCallback((messageId: string, status: EditorProposalStatus) => {
     setMessages(current =>
@@ -165,13 +182,15 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
         if (request !== requestRef.current) return false;
         // The message never got an answer: it leaves the thread and goes back to the composer.
         setMessages(current => current.filter(item => item.id !== question.id));
-        setError((err as Error).message || 'ORBIT could not answer');
+        const reason = (err as Error).message || 'ORBIT could not answer';
+        const modelFailed = err instanceof OrbitRequestError && err.modelFailed;
+        setFailure({ message: reason, modelProblem: modelFailed ? 'model' : HOURLY_LIMIT_REACHED.test(reason) ? 'limit' : null });
         return false;
       } finally {
         if (request === requestRef.current) setSending(false);
       }
     },
-    []
+    [setError]
   );
 
   const send = useCallback(
@@ -186,7 +205,7 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
         sendEditorMessage({ yaml: base, message, history, problems: problemsFrom(lintPricing2Yaml(base).diagnostics) })
       );
     },
-    [sending, blockedReason, converse, sendEditorMessage]
+    [sending, blockedReason, converse, sendEditorMessage, setError]
   );
 
   const suggest = useCallback(
@@ -209,7 +228,7 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
         })
       );
     },
-    [sending, suggestionBlockedReason, converse, suggestEditorPricing]
+    [sending, suggestionBlockedReason, converse, suggestEditorPricing, setError]
   );
 
   const reset = useCallback(() => {
@@ -217,7 +236,7 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
     setMessages([]);
     setSending(false);
     setError(null);
-  }, []);
+  }, [setError]);
 
   const accept = useCallback(() => {
     if (!pending) return;
@@ -228,7 +247,7 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
     const outcome = acceptProposal(valueRef.current, pending.proposal);
     setStatus(pending.messageId, outcome.status);
     if (outcome.status === 'accepted') setEditorValue(outcome.value);
-  }, [pending, visualChangesPending, setStatus, setEditorValue]);
+  }, [pending, visualChangesPending, setStatus, setEditorValue, setError]);
 
   const reject = useCallback(() => {
     if (!pending) return;
@@ -260,8 +279,9 @@ export function useEditorOrbitState(enabled: boolean, suggestionsEnabled = false
     availability,
     messages,
     sending,
-    error,
-    dismissError: useCallback(() => setError(null), []),
+    error: failure?.message ?? null,
+    modelProblem: failure?.modelProblem ?? null,
+    dismissError: useCallback(() => setError(null), [setError]),
     blockedReason,
     send,
     canSuggest,

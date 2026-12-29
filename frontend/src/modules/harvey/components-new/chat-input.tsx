@@ -1,3 +1,5 @@
+import AiModelPicker from '../../ai-models/components/ai-model-picker';
+import { HARVEY_FEATURE } from '../../ai-models/utils/ai-models';
 import { useState, useRef, useEffect, type FormEvent, type ChangeEvent } from 'react';
 
 interface Props {
@@ -83,8 +85,8 @@ export default function ChatInput({ question, isSubmitting, isDisabled, isSubmit
           className="w-full resize-none box-border bg-transparent px-4 py-3 text-sm text-tp-ink placeholder-tp-muted focus:outline-none read-only:cursor-default disabled:opacity-50 overflow-hidden"
         />
 
-        <div className="flex items-center justify-between border-t border-tp-hairline px-3 py-2">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center justify-between gap-2 border-t border-tp-hairline px-3 py-2">
+          <div className="flex min-w-0 items-center gap-1">
             <label className={`rounded-md p-1.5 text-tp-steel transition-colors ${
               isInputLocked
                 ? 'cursor-not-allowed opacity-40'
@@ -113,12 +115,13 @@ export default function ChatInput({ question, isSubmitting, isDisabled, isSubmit
                 </svg>
               </button>
             )}
+            {!isInputLocked && <AiModelPicker feature={HARVEY_FEATURE} disabled={isSubmitting} />}
           </div>
 
           <button
             type="submit"
             disabled={isSubmitDisabled || isSubmitting}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-tp-primary px-3 py-1.5 text-xs font-medium text-tp-on-primary transition-colors hover:bg-tp-primary-deep disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-tp-primary px-3 py-1.5 text-xs font-medium text-tp-on-primary transition-colors hover:bg-tp-primary-deep disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isSubmitting ? (
               <>

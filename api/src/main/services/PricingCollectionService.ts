@@ -1,6 +1,6 @@
 import {detachTerms} from './artifacts/detach';
 import {authorize} from './artifacts/access';
-import {prepareMembers,attachMembers,importTerms} from './artifacts/collections';
+import {prepareMembers,attachMembers} from './artifacts/collections';
 import {artifacts} from './artifacts/model';
 import {hasBetaFeatures} from '../middlewares/BetaFeaturesMiddleware';
 import container from '../config/container';
@@ -8,10 +8,6 @@ import PricingCollectionRepository from '../repositories/mongoose/PricingCollect
 import PricingRepository from '../repositories/mongoose/PricingRepository';
 import { RetrievedCollection } from '../types/database/PricingCollection';
 import { CollectionIndexQueryParams } from '../types/services/PricingCollection';
-import { decompressZip } from '../utils/zip-manager';
-import { PricingService as PricingAnalytics } from 'pricing4ts/server';
-import { PricingDataError, readPricingForPublish } from '../utils/pricing-publish-validation';
-import { finalizePricingFile } from '../utils/pricing-files';
 import fs from 'fs';
 import path from 'path';
 import { analyticsMetric, calculateAnalyticsForPricings, withAnalytics } from '../utils/pricing-collections-utils';
@@ -308,137 +304,6 @@ class PricingCollectionService {
       pricingIds.push(String(pricing.pricingId));
     }
     return pricingIds;
-  }
-
-  async bulkCreate(file: any, newCollectionData: any, organizationId: string, reqUser: LeanUser) {
-    const orgRole = await this.permissionService.resolveOrgRole(reqUser.id, organizationId);
-    const batchCtx = await this.permissionService.buildBatchContext(
-      reqUser.id,
-      organizationId,
-      orgRole,
-      reqUser.role === 'ADMIN'
-    );
-    const createResult = this.permissionEngine.evaluate({
-      userId: reqUser.id,
-      organizationId,
-      entityType: 'collection',
-      action: 'CREATE',
-      userOrgRole: orgRole,
-      isGlobalAdmin: reqUser.role === 'ADMIN',
-      orgPermissions: batchCtx.orgPermissions.get('collection'),
-    });
-    if (!createResult.allowed) {
-      throw new Error(`PERMISSION ERROR: ${createResult.reason}`);
-    }
-
-    let collection: RetrievedCollection | undefined;
-    let importPath: string | undefined;
-    try {
-      newCollectionData._organizationId = organizationId;
-      newCollectionData.slug = generateSlug(newCollectionData.name);
-      const conflict = 'CONFLICT: A collection with this name already exists. Please choose another name.';
-      if (await this.pricingCollectionRepository.findRefByFolder(organizationId, newCollectionData.slug)) {
-        throw new Error(conflict);
-      }
-
-      // A failed or concurrent upload must never write to a previous import's files.
-      const collectionPath = this._getExtractPath(organizationId, newCollectionData.slug);
-      await fs.promises.mkdir(collectionPath, { recursive: true });
-      importPath = await fs.promises.mkdtemp(path.join(collectionPath, 'import-'));
-      const documents = new Map<string, string>();
-      const extractedFiles = await decompressZip(
-        file.path,
-        importPath,
-        hasBetaFeatures(reqUser) ? documents : undefined
-      );
-      try {
-        collection = await this.pricingCollectionRepository.create(newCollectionData);
-      } catch (error) {
-        if ((error as { code?: number }).code === 11000) throw new Error(conflict);
-        throw error;
-      }
-
-      const pricingDatas = [];
-      const pricingsWithErrors = [];
-      for (const pricing of extractedFiles) {
-        try {
-          const { pricing: uploadedPricing, issues } = readPricingForPublish(pricing);
-          if (issues.length > 0) throw new PricingDataError(issues);
-          const pricingAnalytics = new PricingAnalytics(uploadedPricing);
-
-          const normalizedPath = pricing.replace(/\\/g, '/');
-          const staticIndex = normalizedPath.indexOf('static/');
-
-          if (staticIndex === -1) {
-            throw new Error('INVALID DATA: Invalid pricing path - it must contain "static/".');
-          }
-
-          const yamlPath = normalizedPath.slice(staticIndex);
-
-          const pricingData = {
-            name:
-              uploadedPricing.saasName.split(' ')[0].charAt(0).toUpperCase() +
-              uploadedPricing.saasName.split(' ')[0].slice(1).toLowerCase(),
-            version: uploadedPricing.version,
-            // The stored collection comes without `_id` (toObject transform).
-            _collectionId: collection.id,
-            _organizationId: organizationId,
-            currency: uploadedPricing.currency,
-            createdAt: new Date(uploadedPricing.createdAt),
-            url: '',
-            yaml: yamlPath,
-            analytics: await pricingAnalytics.getAnalytics(),
-          };
-          pricingDatas.push(pricingData);
-        } catch (err) {
-          pricingsWithErrors.push({
-            // `<folder>/<file>` inside the ZIP, also where paths use backslashes (Windows).
-            name: pricing.split(/[\\/]/).slice(-2).join('/'),
-            // The message, as documented: an Error object would reach the client as `{}`.
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-
-      if(pricingDatas.length) await this.pricingRepository.create(pricingDatas);
-
-      // Each file is final once parsed: stored compressed from here on.
-      for (const pricingData of pricingDatas) {
-        await finalizePricingFile(pricingData.yaml);
-      }
-
-      await this.updateCollectionAnalytics(collection.id);
-
-      if (orgRole === 'MEMBER') {
-        try {
-          await this.permissionService.grantEntityPermission(
-            reqUser.id,
-            organizationId,
-            'collection',
-            newCollectionData.slug,
-            { GET: true, PUT: true, DELETE: true, CREATE: true }
-          );
-        } catch {
-          // Permission grant failure should not block collection creation
-        }
-      }
-
-      await importTerms(documents, organizationId, collection.id, reqUser, pricingsWithErrors);
-      return [collection, pricingsWithErrors];
-    } catch (err) {
-      try {
-        if (collection) await this.pricingCollectionRepository.destroyWithPricings(collection.id);
-        if (importPath) await fs.promises.rm(importPath, { recursive: true, force: true });
-      } catch (cleanupError) {
-        console.error('Error cleaning up a failed collection import:', cleanupError);
-      }
-      if (err instanceof Error && err.message.startsWith('CONFLICT:')) throw err;
-      throw await this._handleCollectionCreationError(err as Error, undefined, newCollectionData, organizationId);
-    } finally {
-      await fs.promises.rm(file.path, { force: true }).catch(error => {
-        console.error('Error removing an uploaded collection ZIP:', error);
-      });
-    }
   }
 
   async generateCollectionAnalytics(collectionName: string, organizationId: string) {
@@ -748,7 +613,7 @@ class PricingCollectionService {
     } catch (cleanupErr) {
       // If cleanup fails, log it but continue to throw the original error
 
-      console.error('Error during cleanup after bulkCreate failure:', cleanupErr);
+      console.error('Error during cleanup after a collection creation failure:', cleanupErr);
     }
 
     const errMsg = (err as any)?.message || String(err);

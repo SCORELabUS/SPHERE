@@ -145,6 +145,14 @@ tags:
       instance, in a paper under double-blind review). Who may edit a pricing creates, lists and
       revokes its links; anyone holding a token reads what it shows, and the answer is the same
       for every caller.
+  - name: AI models
+    description: |
+      The language models a user brings (beta): the OpenAI-compatible providers they connect, each
+      with its key, and the model each of SPHERE's AI features uses, SPHERE's own by default.
+  - name: AI gateway
+    description: |
+      How the services that run a feature outside SPHERE (HARVEY, A-MINT) reach the model its user
+      chose (beta): through SPHERE, with a session token. The user's key never leaves SPHERE.
   - name: Public Synchronization
     description: |
       Permanent links and the read-only API that external tools (e.g. SPACE) use to
@@ -667,6 +675,53 @@ paths:
                   message:
                     type: string
                     example: Service is up and running!
+
+  /healthcheck/ready:
+    get:
+      summary: Service readiness check
+      description: |
+        Tells whether the API can serve requests, that is, whether MongoDB and Redis answer.
+        `/healthcheck` only tells that the process is running. The answer does not say which
+        dependency failed. A check is reused for 5 seconds and takes at most about 2 seconds.
+
+        **Authentication**: Public (no API key required)
+
+      security: []
+      tags:
+        - Healthcheck
+      responses:
+        '200':
+          description: MongoDB and Redis answer
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ready]
+        '503':
+          description: MongoDB or Redis does not answer
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unavailable]
 
   /users/login:
     post:
@@ -1476,6 +1531,7 @@ paths:
                 CollectionShared: { email: false, inbox: true }
                 PricingUpdated: { email: false, inbox: false }
                 PricingPullRequest: { email: true, inbox: true }
+                CollectionImport: { email: true, inbox: true }
       responses:
         '200':
           description: Notification preferences updated successfully
@@ -1538,6 +1594,520 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /users/me/settings/ai-models:
+    get:
+      summary: Read the user's AI providers and the model each feature uses (beta)
+      description: |
+        The providers the user connected and, for each of SPHERE's features that run on a
+        language model, what it needs from one, its usage limit with SPHERE's and what it uses:
+        SPHERE's model (`assignment` null, or with `own: false` and the choice to go back to) or
+        one of the user's.
+
+        API keys are never returned: only whether a provider has one, its last four characters
+        and whether the server can still read it. `available` is false when the server cannot
+        store keys (`LLM_PROVIDER_ENCRYPTION_KEY` is not set).
+
+        **Authentication**: SPHERE web session only (API keys and OAuth tokens get 401).
+
+        **Beta**: needs Settings → Beta features (`ai-models`); 403 otherwise.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The providers and features
+          headers:
+            Cache-Control:
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+
+  /users/me/settings/ai-models/providers:
+    post:
+      summary: Connect an AI provider (beta)
+      description: |
+        Saves a connection to an OpenAI-compatible API, at most 20. One is enough for as many of
+        its models as the user needs; no feature uses it until it is assigned one.
+
+        The base URL must be an http(s) URL without credentials, query or fragment; https is
+        required outside development. It is refused when its host is, or resolves to, a
+        loopback, private, link-local (cloud metadata included), shared, multicast or otherwise
+        reserved address, unless the administrator lists it in `LLM_PROVIDER_ALLOWED_HOSTS`.
+
+        The key is stored encrypted (AES-256-GCM) and never returned.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AiProviderInput'
+                - type: object
+                  required: [baseUrl]
+            example:
+              name: Claude
+              type: anthropic
+              baseUrl: https://api.anthropic.com/v1
+              apiKey: sk-ant-...
+      responses:
+        '201':
+          description: The settings, with the new provider last and its id
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AiSettings'
+                  - type: object
+                    required: [providerId]
+                    properties:
+                      providerId: {type: string}
+        '400':
+          description: |
+            Invalid field: `INVALID_URL`, `INSECURE_SCHEME`, `CREDENTIALS_IN_URL`, `BLOCKED_ADDRESS`,
+            `UNRESOLVABLE_HOST`, `INVALID_NAME`, `INVALID_TYPE` or `INVALID_API_KEY`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '409':
+          description: The user already has 20 providers (`TOO_MANY_PROVIDERS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '503':
+          description: The server cannot store keys (`UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+
+  /users/me/settings/ai-models/providers/check:
+    post:
+      summary: Try an AI provider, saved or not (beta)
+      description: |
+        Asks the provider for its models (`GET <baseUrl>/models`), which tells whether it answers
+        and takes the key. Nothing is stored. With `providerId`, what is left out is that
+        provider's: its address, and its key, which is only used at the same origin. The answer
+        lists the models or, with a fixed message, says why it failed; what the provider answered
+        is never returned. Not every provider has such a list (`no_model_list`): a model can
+        always be typed.
+
+        Limited per user together with the test of a model
+        (`AI_MODEL_CHECK_RATE_LIMIT_MAX_REQUESTS`, 30 every
+        `AI_MODEL_CHECK_RATE_LIMIT_WINDOW_SECONDS`, 300 seconds).
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                providerId:
+                  type: string
+                  nullable: true
+                  description: One of the user's providers, to use its key.
+                baseUrl: {type: string, maxLength: 2048}
+                apiKey:
+                  type: string
+                  nullable: true
+                  description: Null is no key; left out, the saved provider's.
+      responses:
+        '200':
+          description: The models it offers, or why it failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiProviderCheck'
+        '400':
+          description: Invalid API key (`INVALID_API_KEY`), or the saved one belongs to another address (`API_KEY_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '429':
+          description: Too many tests
+
+  /users/me/settings/ai-models/providers/{providerId}:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: {type: string}
+        description: Id of one of the user's providers
+    put:
+      summary: Edit an AI provider (beta)
+      description: |
+        Changes the fields sent and keeps the rest, the key included: without `apiKey` the stored
+        key stays, `null` or `""` removes it and a string replaces it. A stored key never moves to
+        another origin: changing it without a key for the new address answers 400
+        `API_KEY_REQUIRED`. A new key or address ends the session tokens issued for the provider;
+        a new name or list of models does not. Models in use always stay in `models`.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiProviderInput'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '400':
+          description: Invalid field (as when connecting one, or `INVALID_MODELS`), or `API_KEY_REQUIRED`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '409':
+          description: The provider changed while it was being saved (`PROVIDER_CHANGED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '503':
+          description: The server cannot store keys (`UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+    delete:
+      summary: Remove an AI provider (beta)
+      description: |
+        Deletes the provider and its key, and ends its session tokens. The features that used it
+        go back to SPHERE's model.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The settings without it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+
+  /users/me/settings/ai-models/assignments:
+    put:
+      summary: Choose the model a feature uses (beta)
+      description: |
+        Gives one feature a model of one of the user's providers, or SPHERE's with
+        `providerId: null`, which keeps the choice to go back to. The other features stay as they
+        are. Left out, `model` is the one the feature had of the same provider, and `reasoning`
+        the one it had when the provider takes it.
+
+        `reasoning` is `default` (whatever the feature asks for) or a level the provider
+        documents; it is written in each provider's words, and dropped, answering with the model's
+        default, when the model refuses it. What a feature is already answering finishes with the
+        model it started with. SPHERE never switches by itself, not even when a model fails.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAssignmentInput'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSettings'
+        '400':
+          description: "`UNKNOWN_FEATURE`, `INVALID_MODEL` or `INVALID_REASONING`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+
+  /users/me/settings/ai-models/assignments/test:
+    post:
+      summary: Try a model for a feature before using it (beta)
+      description: |
+        Sends the model a minimal completion and, when it answers, tries what the feature needs
+        from it (a tool call, a JSON answer) with the reasoning given. Nothing is stored. Shares its
+        limit with the check of a provider.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAssignmentInput'
+      responses:
+        '200':
+          description: What works, or why it failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelTrial'
+        '400':
+          description: "`UNKNOWN_FEATURE`, `INVALID_MODEL` or `INVALID_REASONING`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+        '404':
+          description: The user has no such provider (`PROVIDER_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '429':
+          description: Too many tests
+
+  /users/me/settings/ai-models/sessions:
+    post:
+      summary: Get session tokens for features that run in other services (beta)
+      description: |
+        A token per feature that uses a model of the user's, null for one that uses SPHERE's. The
+        browser hands it to the service that runs the feature (to HARVEY, `X-Harvey-Provider-Token`
+        and `X-Amint-Provider-Token`), which uses it as the API key of the gateway.
+
+        It is not the provider's key. It names the user, the feature, the provider and its
+        revision, the model and the reasoning, only opens the gateway of its feature, and lasts 15
+        minutes for HARVEY and 90 for A-MINT, whose extractions are long. It ends before that when
+        the provider's key or address changes, the provider is removed or beta features are
+        turned off.
+      tags:
+        - AI models
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [features]
+              properties:
+                features:
+                  type: array
+                  minItems: 1
+                  items: {type: string, enum: [sphere/harvey, sphere/a-mint]}
+      responses:
+        '200':
+          description: A token or null per feature
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSessions'
+        '400':
+          description: "`INVALID_FEATURES`, `UNKNOWN_FEATURE` or `NO_GATEWAY` (the feature runs in SPHERE)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelRequestError'
+        '401':
+          $ref: '#/components/responses/AiModelWebSessionRequired'
+        '403':
+          $ref: '#/components/responses/AiModelBetaRequired'
+
+  /ai-gateway/{product}/{feature}/session:
+    parameters:
+      - name: product
+        in: path
+        required: true
+        schema: {type: string, enum: [sphere]}
+      - name: feature
+        in: path
+        required: true
+        schema: {type: string, enum: [harvey, a-mint]}
+        description: The feature the token was issued for
+    get:
+      summary: Check a session token before starting
+      description: |
+        For a service that wants to know whether the token still works before long work, and to
+        cache what it makes: `scope` is the same for every session of the user with that model and
+        reasoning, and tells nothing about them.
+      tags:
+        - AI gateway
+      security:
+        - AiSessionToken: []
+      responses:
+        '200':
+          description: The token opens this gateway
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [feature, scope, expiresAt]
+                properties:
+                  feature: {type: string, example: sphere/a-mint}
+                  scope: {type: string}
+                  expiresAt: {type: string, format: date-time}
+        '401':
+          description: Missing, invalid or ended token, or one of another feature (`invalid_token`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '429':
+          description: Too many calls for this user and feature
+
+  /ai-gateway/{product}/{feature}/chat/completions:
+    parameters:
+      - name: product
+        in: path
+        required: true
+        schema: {type: string, enum: [sphere]}
+      - name: feature
+        in: path
+        required: true
+        schema: {type: string, enum: [harvey, a-mint]}
+        description: The feature the token was issued for
+    post:
+      summary: Chat completion with the model a user chose for a feature
+      description: |
+        An OpenAI-compatible chat completions endpoint, so any SDK works with it as its base URL
+        (`/api/v1/ai-gateway/<product>/<feature>`) and the session token as its API key. SPHERE
+        checks the token, that the provider is still saved and unchanged, and the user's beta
+        setting, and sends the completion to the provider with the user's key, model and
+        reasoning, at the address it checked (redirects refused, `LLM_PROVIDER_TIMEOUT_SECONDS`,
+        180 by default and 540 for A-MINT, and 4 MiB answers at most). Only the usual completion
+        fields are forwarded; `model` is always the user's and streaming is refused. Optional
+        fields a provider refuses (`reasoning_effort`, `max_completion_tokens`...) are dropped and
+        the request sent again. It never falls back to SPHERE's model.
+
+        Limited per user and feature (`AI_GATEWAY_RATE_LIMIT_MAX_REQUESTS`, 60 every
+        `AI_GATEWAY_RATE_LIMIT_WINDOW_SECONDS`, 60 seconds), not per address.
+      tags:
+        - AI gateway
+      security:
+        - AiSessionToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: {type: object}
+                reasoning_effort: {type: string}
+                temperature: {type: number}
+                max_tokens: {type: integer}
+                max_completion_tokens: {type: integer}
+                response_format: {type: object}
+              additionalProperties: true
+      responses:
+        '200':
+          description: The provider's completion, as it answered it
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          description: "No messages, too many, or `stream: true` (`invalid_request`)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '401':
+          description: Missing, invalid or ended token, or one of another feature (`invalid_token`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '424':
+          description: |
+            The user's model did not answer: `provider_<reason>`, with the reasons of
+            `AiModelFailureReason`. The message names the model and is one of SPHERE's, never
+            the provider's text. SDKs do not retry a 424.
+          headers:
+            Retry-After:
+              schema: {type: integer}
+              description: The wait a provider that is limiting requests asked for, in seconds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiGatewayError'
+        '429':
+          description: Too many calls for this user and feature
 
   /users/me/settings/avatar:
     post:
@@ -2237,7 +2807,7 @@ paths:
 
         **Supported Filters**: `name`, `sortBy`, `sort`, `min-subscription`,
         `max-subscription`, `min-minPrice`, `max-minPrice`, `min-maxPrice`, `max-maxPrice`,
-        `selectedOrganizations`, `collection`.
+        `selectedOrganizations`, `collection`, `pricingIds`.
 
       tags:
         - Users
@@ -2262,6 +2832,7 @@ paths:
             type: string
             example: "ieee-tsc-2025"
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -2311,7 +2882,7 @@ paths:
         - Non-ADMIN users can only query their own collections (`{username}` must match their username or be `me`).
         - Results are scoped to collections the user can access according to role and entity permissions.
 
-        **Supported Filters**: `name`, `organizationIds`, `sortBy`, `sort`.
+        **Supported Filters**: `name`, `organizationIds`, `collectionIds`, `sortBy`, `sort`.
 
         The `organizationIds` query parameter accepts a comma-separated list of
         organization IDs. For non-admin users, only organization IDs the user
@@ -2334,6 +2905,7 @@ paths:
             example: me
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/OrganizationIds'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/SortByCollections'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/Limit'
@@ -2817,9 +3389,17 @@ paths:
         3. The invitation must not have reached its maximum number of uses (`useCount < maxUses`
            or `maxUses` is `null`)
         4. The associated organization must still exist
+        5. The invitation, whatever its `role`, must not be suspended: whoever created it must
+           still be able to create it, as an `OWNER` or `ADMIN` of the organization (directly or
+           inherited from an ancestor) or a global ADMIN. It stops working when its creator is
+           demoted to `MEMBER`, leaves or is removed, or deletes their account, and works again
+           if they get the role back
 
         If any of these checks fail, a **404** is returned with an appropriate error message
-        (e.g. "Invitation expired", "Invitation has reached the maximum number of uses").
+        (e.g. "Invitation expired", "Invitation has reached the maximum number of uses",
+        "Invitation is no longer valid").
+
+        The invitation's `role` is the role the user would join with.
 
       tags:
         - Organizations
@@ -2838,8 +3418,9 @@ paths:
           description: Authentication required — no valid token or API key provided
         '404':
           description: |
-            Invitation not found, expired, has reached max uses, or the associated
-            organization no longer exists
+            Invitation not found, expired, has reached max uses, suspended (its
+            creator no longer manages the organization), or the associated organization no
+            longer exists
         default:
           description: Unexpected error
           content:
@@ -2852,8 +3433,9 @@ paths:
       summary: Join an organization via invitation
       description: |
         Accepts an invitation code and adds the authenticated user to the corresponding
-        organization. The user always joins with the **MEMBER** role (hardcoded, not
-        configurable via this endpoint).
+        organization with the invitation's `role`: `MEMBER` or `ADMIN`, chosen when the
+        invitation was created. Invitations created before invitations carried a role give
+        `MEMBER`.
 
         **Authentication**: User token
 
@@ -2861,17 +3443,21 @@ paths:
         Any authenticated user (ADMIN or USER) can join via an invitation code.
 
         **Process** (in order):
-        1. Validates the invitation code (existence, expiry, max uses — same as the preview endpoint)
+        1. Validates the invitation code (existence, expiry, max uses, not suspended — same as the preview endpoint)
         2. Checks that the user is not already a member of the organization
-        3. Creates an `OrganizationMembership` with role `MEMBER` and `joinedAt` set to the current timestamp
+        3. Creates an `OrganizationMembership` with the invitation's role and `joinedAt` set to the
+           current timestamp. An `ADMIN` also becomes `ADMIN` of every sub-organization, as when
+           an admin is added through `POST /orgs/{organizationId}/members`
         4. Atomically increments the invitation's `useCount` by 1
         5. Returns the organization object
 
         **Constraints**:
         - User must not already be a member of the organization (returns **422** if they are)
-        - Invitation must be valid (not expired, not at max uses, organization must exist)
-        - The role assigned is always `MEMBER` — to change the role, an OWNER or ADMIN
+        - Invitation must be valid (not expired, not at max uses, not suspended, organization must exist)
+        - The role assigned is the invitation's — to change it later, an OWNER or ADMIN
           must use `PUT /orgs/{organizationId}/members/{userId}`
+        - The membership does not depend on the invitation afterwards: suspending or revoking it,
+          or removing its creator, changes neither the place nor the role of whoever joined
 
       tags:
         - Organizations
@@ -2890,8 +3476,9 @@ paths:
           description: Authentication required — no valid token or API key provided
         '404':
           description: |
-            Invitation not found, expired, has reached max uses, or the associated
-            organization no longer exists
+            Invitation not found, expired, has reached max uses, suspended (its
+            creator no longer manages the organization), or the associated organization no
+            longer exists
         '422':
           description: User is already a member of this organization
           content:
@@ -3395,6 +3982,7 @@ paths:
         - $ref: '#/components/parameters/MemberViewUserId'
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -3429,6 +4017,7 @@ paths:
         - $ref: '#/components/parameters/OrganizationId'
         - $ref: '#/components/parameters/MemberViewUserId'
         - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -3729,7 +4318,7 @@ paths:
       description: |
         Adds a user to the organization with a specified role. This is the administrative
         way to add members (as opposed to `POST /orgs/join/{code}` which is self-service
-        via invitation codes and always assigns the `MEMBER` role).
+        via invitation codes and assigns the role the invitation was created with).
 
         **Authentication**: User token
 
@@ -3747,8 +4336,8 @@ paths:
         - A unique compound index on `{ userId, organizationId }` also prevents duplicates
           at the database level.
 
-        **Note**: Unlike `POST /orgs/join/{code}`, this endpoint allows assigning any role
-        (not just `MEMBER`), making it suitable for administrative member management.
+        **Note**: Unlike `POST /orgs/join/{code}`, this endpoint picks the member, making it
+        suitable for administrative member management.
 
       tags:
         - Organizations
@@ -4037,12 +4626,23 @@ paths:
         - `id`: The invitation's unique identifier
         - `code`: The shareable invitation code (10-character hex string)
         - `createdBy`: The user ID of who created the invitation
+        - `role`: The role whoever accepts it joins with (`MEMBER` or `ADMIN`; `MEMBER` for
+          invitations created before invitations carried a role)
+        - `suspended`: `true` for an invitation, whatever its role, whose creator is no longer an
+          `OWNER` or `ADMIN` of the organization (nor a global ADMIN), because they were demoted,
+          left, were removed or deleted their account. It cannot be accepted until they get the
+          role back, and can be revoked like any other
         - `expiresAt`: Expiration timestamp (`null` if no expiration)
         - `maxUses`: Maximum allowed uses (`null` if unlimited)
         - `useCount`: How many times the invitation has been used
         - `createdAt` / `updatedAt`: Audit timestamps
 
         Returns an empty array if no invitations exist for the organization.
+
+        `ADMIN` invitations are only listed to whoever may create them (an `OWNER` or `ADMIN`
+        of the organization, a global ADMIN, or an API key whose scope leaves that role):
+        their code makes anyone holding it an admin. Anyone else who reads the list gets the
+        `MEMBER` invitations only.
 
       tags:
         - Organizations
@@ -4092,9 +4692,15 @@ paths:
           The expiration is calculated from the current timestamp. Must be a positive integer.
         - `maxUses` (integer, default: `null`): Maximum number of times this invitation can
           be accepted. `null` or omitted means unlimited uses.
+        - `role` (`MEMBER` or `ADMIN`, default: `MEMBER`): The role whoever accepts the
+          invitation joins with. `OWNER` is refused with **422**: an organization has a single
+          owner, handed over with `PUT /orgs/{organizationId}/owner`. Nobody invites above their
+          own role: an `OWNER` or `ADMIN` (or a global ADMIN) may create both; an API key acts
+          with the role its scope leaves (a `MANAGEMENT` key at most as `ADMIN`).
 
         **Response**: Returns the created invitation object including the generated `code`
-        field. Share this code with users who should join the organization.
+        field. Share this code with users who should join the organization. An `ADMIN`
+        invitation makes anyone holding the code an admin, so keep its `maxUses` low.
 
         **Note**: The invitation code is generated using `crypto.randomBytes(5).toString('hex')`
         and has a unique index in the database. While collisions are extremely unlikely, the
@@ -4115,6 +4721,7 @@ paths:
             example:
               expiresInDays: 7
               maxUses: 10
+              role: MEMBER
       responses:
         '201':
           description: Invitation created successfully — returns the invitation object with the generated `code`
@@ -4131,7 +4738,9 @@ paths:
         '404':
           description: Organization not found — no organization exists with the given ID
         '422':
-          description: Validation failed — e.g. invalid `expiresInDays` or `maxUses` values
+          description: |
+            Validation failed — e.g. invalid `expiresInDays` or `maxUses` values, or a `role`
+            other than `MEMBER` or `ADMIN` (`OWNER` included)
           content:
             application/json:
               schema:
@@ -4157,10 +4766,10 @@ paths:
         - **ADMIN** (global): Can revoke invitations for any organization.
         - **USER**: Must have the `OWNER` or `ADMIN` role within the organization.
 
-        **Note**: The `organizationId` path parameter is used for organization context
-        resolution (auth and permission checks), but the actual deletion targets the
-        invitation by its own `invitationId`. The invitation is permanently removed from
-        the database.
+        **Note**: Only invitations of the organization in the path are revoked: permissions
+        are checked on that organization, so an `invitationId` of another organization
+        answers `404` like a missing one and is left untouched. The invitation is
+        permanently removed from the database.
 
       tags:
         - Organizations
@@ -4187,7 +4796,10 @@ paths:
             Insufficient permissions — the user must have OWNER or ADMIN role within
             the organization (or be a global ADMIN)
         '404':
-          description: Invitation not found — no invitation exists with the given ID
+          description: |
+            Invitation not found — no invitation of this organization has the given ID
+            (including invitations of other organizations and malformed IDs), or the
+            organization does not exist
         default:
           description: Unexpected error
           content:
@@ -4234,6 +4846,7 @@ paths:
             type: string
             example: "ieee-tsc-2025"
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -4375,6 +4988,7 @@ paths:
         - $ref: '#/components/parameters/MaxMaxPrice'
         - $ref: '#/components/parameters/CollectionQuery'
         - $ref: '#/components/parameters/ExcludePricingsInCollection'
+        - $ref: '#/components/parameters/PricingIds'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -5389,6 +6003,92 @@ paths:
         '404':
           description: Pricing not found, or not visible to the caller
 
+  /collection-imports:
+    get:
+      summary: List the authenticated user's collection uploads
+      description: |
+        The collection uploads (ZIPs whose pricings are added in the background, see
+        `POST /collections/{organizationId}/bulk`) the caller started, the newest first, at
+        most 20. Only their own: nobody else's are listed. An API key only lists the uploads of
+        organizations it reaches. Finished uploads are kept for
+        `COLLECTION_IMPORT_RETENTION_DAYS` (30) days.
+
+        **Authentication**: Required
+      tags:
+        - Collections
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: active
+          in: query
+          required: false
+          description: '`true` lists only the uploads still waiting or being processed.'
+          schema:
+            type: boolean
+            default: false
+        - name: collectionId
+          in: query
+          required: false
+          description: Only the uploads of this collection.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The caller's collection uploads
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imports]
+                properties:
+                  imports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CollectionImport'
+        '401':
+          description: Missing or invalid token
+
+  /collection-imports/{importId}:
+    get:
+      summary: Get one of the authenticated user's collection uploads
+      description: |
+        Where a collection upload stands: its status, how many of its pricing files have been
+        handled, and the files that could not be added, with why. Anyone else's upload answers
+        `404`, like a missing one.
+
+        **Authentication**: Required
+      tags:
+        - Collections
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: importId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The upload
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectionImport'
+        '401':
+          description: Missing or invalid token
+        '404':
+          description: No upload of the caller has this id
+
   /pricing-favorites:
     get:
       summary: List the authenticated user's favorite pricings
@@ -6289,6 +6989,7 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Name'
+        - $ref: '#/components/parameters/CollectionIds'
         - $ref: '#/components/parameters/SortByCollections'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/SelectedOwners'
@@ -6329,6 +7030,7 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Username'
+        - $ref: '#/components/parameters/CollectionIds'
       responses:
         '200':
           description: Operation Completed
@@ -6392,15 +7094,40 @@ paths:
 
   /collections/{organizationId}/bulk:
     post:
-      summary: Creates a collection from a list of pricings.
+      summary: Creates a collection from a ZIP of pricings.
       description: |
-        Creates a new collection for a given user from a list of existing pricings.
+        Creates a collection in the organization from a ZIP of YAML pricings (and, in beta,
+        Markdown consumption terms).
+
+        The request checks the permission, the limits and the ZIP, extracts it and creates the
+        collection; its pricings are then read, analysed and added in the background, one file
+        after another, in a thread of the API (a collection upload, `GET /collection-imports/{importId}`).
+        Errors of the request itself (permission, name, ZIP, limits) answer at once.
+
+        - With `Prefer: respond-async` the answer is `202` as soon as the collection exists, with
+          the upload (`import`) and the collection, `Location` pointing to the upload and
+          `Preference-Applied: respond-async`. The collection carries `importing` (its progress)
+          until every file is handled, and the uploader gets a `CollectionImport` notification at
+          the end (inbox and email, as their preferences say).
+        - Without it, the request waits until the pricings are added and answers `201` with
+          `pricingsWithErrors`, as it always did.
+
+        A file that cannot be added (invalid, its analysis fails or takes longer than
+        `COLLECTION_IMPORT_FILE_TIMEOUT_SECONDS` (120), or another file of the ZIP has the same
+        name and version) is reported in `pricingsWithErrors` and the others are still added. If
+        the API restarts meanwhile, the upload goes on with the files it had not handled yet.
 
         **Authentication**: User API Key
 
-        **Permission**: 
-        - USER: can create collections for their own account.
-        - ADMIN: can create collections for any user.
+        **Permission**: CREATE on collections of the organization (OWNER and ADMIN have it; a
+        MEMBER needs it granted, and is then granted GET, PUT, DELETE and CREATE on the new
+        collection). The uploader must still be able to edit (PUT) the collection while its
+        pricings are added, or the upload stops.
+
+        **Limits**: at most `COLLECTION_IMPORT_MAX_ACTIVE_PER_USER` (2) unfinished uploads per
+        user and `COLLECTION_IMPORT_MAX_QUEUED` (20) in the whole server (`429`), at most
+        `COLLECTION_IMPORT_MAX_FILES` (500) pricing files and `COLLECTION_IMPORT_MAX_EXTRACTED_MB`
+        (50) MB of them once extracted (`422`), and a ZIP of up to 2 MB.
 
       tags:
         - Collections
@@ -6408,11 +7135,18 @@ paths:
         - ApiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Username'
+        - name: Prefer
+          in: header
+          required: false
+          description: '`respond-async` answers `202` at once instead of waiting for the pricings (RFC 7240).'
+          schema:
+            type: string
+            example: respond-async
       requestBody:
         $ref: '#/components/requestBodies/CollectionBulkCreate'
       responses:
         '201':
-          description: Collection Created
+          description: Collection created and its pricings added (the request did not ask to respond asynchronously).
           content:
             application/json:
               schema:
@@ -6422,26 +7156,48 @@ paths:
                     $ref: '#/components/schemas/PricingCollection'
                   pricingsWithErrors:
                     type: array
-                    description: The YAML files of the ZIP that could not be added, with why.
+                    description: The files of the ZIP that could not be added, with why.
                     items:
-                      type: object
-                      properties:
-                        name:
-                          type: string
-                          description: The file, as `<folder>/<file>` inside the ZIP.
-                        error:
-                          type: string
-                          description: Why it could not be added (the parser's or SPHERE's message).
+                      $ref: '#/components/schemas/CollectionImportError'
+        '202':
+          description: Collection created; its pricings are being added in the background.
+          headers:
+            Location:
+              description: The upload, `/api/v1/collection-imports/{importId}`.
+              schema:
+                type: string
+            Preference-Applied:
+              schema:
+                type: string
+                enum: [respond-async]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [import, collection]
+                properties:
+                  import:
+                    $ref: '#/components/schemas/CollectionImport'
+                  collection:
+                    $ref: '#/components/schemas/PricingCollection'
+        '401':
+          description: Missing or invalid token
         '403':
           description: Insufficient permissions
         '404':
-          description: User not found
+          description: Organization not found
         '409':
           description: The organization already has a collection with this name.
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          description: The user, or the server, has too many unfinished collection uploads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
-          description: Unexpected error
+          description: Unexpected error (when waiting, also an upload that stopped, with why)
           content:
             application/json:
               schema:
@@ -7322,6 +8078,9 @@ paths:
         Internally generates an invitation link with `maxUses` set to the number of invited users.
         Each invited user receives a notification with the invitation link.
 
+        `role` (`MEMBER` or `ADMIN`, default `MEMBER`) is the role they join with, under the
+        same rules as `POST /orgs/{organizationId}/invitations`: `OWNER` is refused with **422**.
+
         **Authentication**: User token
 
         **Permission**: Only OWNER or ADMIN of the organization.
@@ -7345,6 +8104,8 @@ paths:
                     type: string
                   description: Array of user IDs to invite
                   minItems: 1
+                role:
+                  $ref: '#/components/schemas/InvitationRole'
               required:
                 - userIds
       responses:
@@ -7366,6 +8127,12 @@ paths:
           description: Insufficient permissions (requires OWNER or ADMIN)
         '404':
           description: Organization not found
+        '422':
+          description: The `role` is not `MEMBER` or `ADMIN`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           description: Unexpected error
           content:
@@ -7381,7 +8148,8 @@ paths:
     get:
       summary: Whether ORBIT is available
       description: |
-        Tells the client whether this server has a language model configured for ORBIT.
+        Tells the client whether ORBIT has a language model for this user: one of their own (see
+        `/users/me/settings/ai-models`), or the one this server is configured with.
 
         **Authentication**: User token
 
@@ -7546,7 +8314,8 @@ paths:
         the hourly limit, the 429 tells the user when they can write again and that they can keep working from
         their own Claude with the SPHERE plugin (https://github.com/SCORELabUS/sphere-orbit-plugin, or
         `ORBIT_SKILL_URL`), which uses the MCP server (`/orbit/mcp`),
-        which does not count towards it.
+        which does not count towards it. Messages answered by the user's own AI model count only towards the 30
+        every 10 minutes: they spend nothing of SPHERE's.
 
         A conversation is stored as a single document, so it has a size limit: once it holds about 12 MB, or 4 MB
         of files, new messages are refused with 409 and the user is asked to start a new conversation.
@@ -7560,7 +8329,8 @@ paths:
         - `delta`: `{ text }` a piece of the answer as it is written
         - `reset`: the text streamed so far was a preamble to tool calls and should be discarded
         - `done`: `{ messages, plan }`, the same body as the JSON response
-        - `error`: `{ error, status }` if the turn fails after the stream started
+        - `error`: `{ error, status }` if the turn fails after the stream started, with `code` (`AI_MODEL_FAILED`)
+          and `reason` when it was the user's own AI model that did not answer
 
         Errors found before the turn starts (unknown conversation, invalid message, rate limit) are answered with
         their status code and a JSON body even when streaming was requested.
@@ -7638,6 +8408,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '424':
+          description: |
+            The user's own AI model did not answer (see `/users/me/settings/ai-models`). ORBIT never
+            asks another model instead: the user is told why and may switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrbitModelError'
         '429':
           description: Too many messages from this user, or from all users together
           content:
@@ -7664,13 +8442,27 @@ paths:
         document once. The model answers with a JSON Patch (RFC 6902) on the document, or with find-and-replace
         edits when the document is not valid YAML yet; SPHERE applies it to the user's text, keeping everything
         that did not change (comments, quotes, line breaks), and validates the result with pricing4ts from text.
+        New plans and add-ons are placed by price, and new features in the order below, without moving the others;
+        their tags are declared in the root `tags` list.
+
+        When the user asks to group or order the features, similar ones share a tag and all of them go in SPHERE's
+        order: without a tag first and then each tag, and inside each group the ones with a usage limit, then booleans,
+        then numbers and texts last, each from the feature most plans include to the one the fewest do. ORBIT does not
+        go past 4 plans before asking whether the user really needs more, and getting a yes in a later message.
+
+        A change that leaves a feature in no plan and no add-on, so that no customer could have it, gets the model one
+        more call to place it. If it does not, the change is proposed as it is and the `reply` names the feature and
+        asks where it goes. Features the pricing already had in that state are not touched unless the user asks; the
+        `reply` of the first change names them and offers to place them.
+
         A change that cannot be applied, or that makes a valid pricing invalid, gets the model one more call with the
         error; if that fails too, the answer has no proposal and a `notice` says why. A document that was already
         invalid may keep its problem, and the `notice` says so.
 
         Messages count towards the same limits as ORBIT's chat (10 an hour and 30 every 10 minutes per user,
         `ORBIT_MAX_MESSAGES_PER_MINUTE` for everyone); the second call does not count, and a message the model
-        never answered is given back. `ORBIT_EDITOR_REASONING_EFFORT` (default `low`; `default` leaves it to the
+        never answered is given back. With the user's own AI model, only the 30 every 10 minutes apply.
+        `ORBIT_EDITOR_REASONING_EFFORT` (default `low`; `default` leaves it to the
         provider) and `ORBIT_EDITOR_MAX_OUTPUT_TOKENS` (default 3000) tune what each call may spend.
 
         **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
@@ -7757,6 +8549,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '424':
+          description: |
+            The user's own AI model did not answer (see `/users/me/settings/ai-models`). ORBIT never
+            asks another model instead: the user is told why and may switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrbitModelError'
         '429':
           description: Too many messages from this user, or from all users together
           content:
@@ -7780,6 +8580,12 @@ paths:
         the answer has at most one **proposal** (the whole document), which the editor shows as a diff to accept or
         reject; nothing is stored or published.
 
+        Every feature of the proposal goes in SPHERE's order (see `/orbit/editor/messages`), and from 8 features on the
+        ones alike share a tag; the tags the pricing already had stay as they were. A suggestion has at most 4 plans
+        until the user, asked by ORBIT in an earlier message of `history`, says they need more, and takes no plan away
+        from a pricing with more than 4 without asking. Every feature it adds is in some plan or add-on; if the model
+        leaves one out twice, the `reply` names it and asks where it goes, and the `feature-coverage` check warns.
+
         Suggestions follow the SaaS pricing design method of García-Fernández et al., "Towards Effective SaaS Pricing
         Design: A Case Study of CCSIM" (WESOACS 2024): features with the essential and key ones, 3 to 4 plans (or
         add-ons only when the segments share no feature), each plan keeping what the one below has and adding a key
@@ -7795,7 +8601,8 @@ paths:
         proposal and a `notice` says why.
 
         A suggestion counts as one message towards ORBIT's limits (shared with the chat and the editor), and a
-        suggestion the model never answered is given back. `ORBIT_SUGGESTION_REASONING_EFFORT` (default `medium`;
+        suggestion the model never answered is given back. With the user's own AI model, only the 30 messages every 10
+        minutes apply. `ORBIT_SUGGESTION_REASONING_EFFORT` (default `medium`;
         `default` leaves it to the provider) and `ORBIT_SUGGESTION_MAX_OUTPUT_TOKENS` (default 6000) tune each call.
 
         **Authentication**: User token from a web session; API keys and OAuth tokens get 401.
@@ -7899,6 +8706,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '424':
+          description: |
+            The user's own AI model did not answer (see `/users/me/settings/ai-models`). ORBIT never
+            asks another model instead: the user is told why and may switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrbitModelError'
         '429':
           description: Too many messages from this user, or from all users together
           content:
@@ -9158,6 +9973,7 @@ components:
             - `mark_notifications_read`: `{ all, count, notifications: [{ id, title }] }`, where `notifications` is empty when `all` is true
             - `update_notification_preferences`: `{ changes: [{ kind, label, from: { email, inbox }, to: { email, inbox } }] }`
             - `update_profile`: `{ changes: [{ field, label, from, to }] }`, `field` being `displayName`, `bio`, `linkedin`, `instagram`, `facebook` or `x`; an empty `to` clears it
+            - `set_ai_model`: `{ feature: { id, label }, from, to }`, each `{ providerId, provider, model, reasoning }` or null for SPHERE's model (beta, `ai-models`)
             - `delete_pricing_versions`: `{ organization, pricing: { slug, label }, versions, remaining }`
             - `delete_pricing`: `{ organization, pricing: { slug, label }, versions, followers, collection }`
             - `delete_collection`: `{ organization, collection: { slug, label }, withPricings, pricings: [{ slug, label }] }`
@@ -9185,6 +10001,7 @@ components:
                 - mark_notifications_read
                 - update_notification_preferences
                 - update_profile
+                - set_ai_model
                 - delete_pricing_versions
                 - delete_pricing
                 - delete_collection
@@ -9267,9 +10084,38 @@ components:
             type: string
         unreachableFeatures:
           type: array
-          description: Features no plan or add-on gives
+          description: |
+            Features no plan or add-on includes, private ones counted: off by default and never turned on. A usage limit
+            linked to a feature does not include it.
           items:
             type: string
+        tags:
+          type: array
+          description: The tags that group the features, in the order users see them, with how many features each has
+          items:
+            type: object
+            properties:
+              tag:
+                type: string
+              features:
+                type: integer
+        featureOrder:
+          type: array
+          nullable: true
+          description: |
+            Every feature in the recommended order, by tag (null for the ones without one, which go first): with a usage
+            limit, then booleans, then numbers and texts last, each from the most plans to the fewest. Null when the pricing
+            already follows it.
+          items:
+            type: object
+            properties:
+              tag:
+                type: string
+                nullable: true
+              features:
+                type: array
+                items:
+                  type: string
         configurationSpace:
           type: object
           description: Valid subscriptions (one plan, or none without plans, plus add-ons with their dependencies), counted exactly up to 16 add-ons and bounded by plans × 2^add-ons past it
@@ -9285,7 +10131,7 @@ components:
             properties:
               id:
                 type: string
-                enum: [plan-structure, common-features, tier-inclusion, tier-value, add-on-value, subscription-consistency, billing]
+                enum: [plan-structure, common-features, tier-inclusion, tier-value, add-on-value, subscription-consistency, billing, feature-coverage, feature-tags, feature-order]
               title:
                 type: string
                 example: Each plan keeps what the one below has
@@ -10217,6 +11063,260 @@ components:
               plans: { type: integer, nullable: true, description: Plans of the version listed, when known }
               addOns: { type: integer, nullable: true, description: Add-ons of the version listed, when known }
 
+    AiProvider:
+      type: object
+      required: [id, name, type, baseUrl, apiKey, models, reasoning, updatedAt]
+      properties:
+        id: {type: string}
+        name: {type: string, example: Claude}
+        type:
+          type: string
+          description: The preset it was added from in the web app, or `custom`. It only labels the provider.
+          example: anthropic
+        baseUrl: {type: string, example: https://api.anthropic.com/v1}
+        apiKey:
+          nullable: true
+          type: object
+          description: Null when the provider has no key.
+          required: [last4, readable]
+          properties:
+            last4:
+              type: string
+              nullable: true
+              description: The end of the key; null for keys under 12 characters.
+              example: x9Qz
+            readable:
+              type: boolean
+              description: False when the server's encryption key changed since it was stored.
+        models:
+          type: array
+          description: Its models picked so far, the latest first (at most 12), which the chats offer.
+          items: {type: string, example: claude-sonnet-5-6}
+        reasoning:
+          type: array
+          description: The reasoning levels it documents, all of them for an unknown provider; each model takes some.
+          items:
+            $ref: '#/components/schemas/AiReasoningLevel'
+        updatedAt: {type: string, format: date-time}
+    AiProviderInput:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 60
+          description: How the user knows it; its host when left out.
+        type:
+          type: string
+          pattern: '^[a-z0-9-]{1,40}$'
+          default: custom
+        baseUrl:
+          type: string
+          maxLength: 2048
+          description: Base URL of an OpenAI-compatible API (SPHERE calls `<baseUrl>/chat/completions`).
+        apiKey:
+          type: string
+          nullable: true
+          maxLength: 4096
+          description: Null or empty is no key; when editing, left out keeps the stored one.
+        models:
+          type: array
+          maxItems: 12
+          items: {type: string, maxLength: 200}
+          description: Only when editing. The models to keep at hand; the ones in use stay anyway.
+    AiReasoningLevel:
+      type: string
+      enum: [none, minimal, low, medium, high, xhigh, max]
+    AiReasoning:
+      type: string
+      description: How much a model thinks before it answers. `default` leaves it to the feature that asks.
+      enum: [default, none, minimal, low, medium, high, xhigh, max]
+    AiFeature:
+      type: object
+      description: One of SPHERE's features that run on a language model
+      required: [id, name, description, needs, limit, assignment]
+      properties:
+        id: {type: string, enum: [sphere/orbit, sphere/harvey, sphere/a-mint]}
+        name: {type: string, example: A-MINT}
+        description: {type: string}
+        needs:
+          type: array
+          description: What it needs from a model besides answering.
+          items: {type: string, enum: [tools, json]}
+        limit:
+          type: string
+          nullable: true
+          description: The usage limit with SPHERE's model; null when it has none.
+          example: 10 messages an hour
+        assignment:
+          nullable: true
+          type: object
+          description: Null until the user picks a model for it, which is SPHERE's.
+          required: [own, providerId, model, reasoning]
+          properties:
+            own:
+              type: boolean
+              description: False while it uses SPHERE's model; the rest is then the choice to go back to.
+            providerId: {type: string}
+            model: {type: string, example: claude-sonnet-5-6}
+            reasoning:
+              $ref: '#/components/schemas/AiReasoning'
+    AiSettings:
+      type: object
+      required: [available, providers, features, maxProviders]
+      properties:
+        available:
+          type: boolean
+          description: Whether this server can store keys (`LLM_PROVIDER_ENCRYPTION_KEY` set).
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiProvider'
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiFeature'
+        maxProviders: {type: integer, example: 20}
+    AiAssignmentInput:
+      type: object
+      required: [feature, providerId]
+      properties:
+        feature: {type: string, enum: [sphere/orbit, sphere/harvey, sphere/a-mint]}
+        providerId:
+          type: string
+          nullable: true
+          description: One of the user's providers, or null for SPHERE's model.
+        model:
+          type: string
+          maxLength: 200
+          description: The model as the provider names it.
+        reasoning:
+          $ref: '#/components/schemas/AiReasoning'
+      example:
+        feature: sphere/a-mint
+        providerId: 665f1c2ab7d9e30012345678
+        model: gpt-6.2-sol
+        reasoning: high
+    AiModelFailureReason:
+      type: string
+      description: Why a user's own model did not answer
+      enum:
+        - unauthorized
+        - no_credit
+        - rate_limited
+        - model_not_found
+        - too_long
+        - tools_unsupported
+        - bad_request
+        - provider_error
+        - timeout
+        - unreachable
+        - blocked_address
+        - invalid_response
+        - key_unreadable
+    AiModelCheckFailure:
+      type: object
+      required: [ok, reason, message]
+      properties:
+        ok: {type: boolean, enum: [false]}
+        reason:
+          description: A failure of the provider, or a problem of the base URL
+          anyOf:
+            - $ref: '#/components/schemas/AiModelFailureReason'
+            - type: string
+              enum: [no_model_list, invalid_url, insecure_scheme, credentials_in_url, blocked_address, unresolvable_host]
+        message:
+          type: string
+          description: A fixed message for the reason; never the provider's own text.
+    AiProviderCheck:
+      oneOf:
+        - type: object
+          required: [ok, latencyMs, models]
+          properties:
+            ok: {type: boolean, enum: [true]}
+            latencyMs: {type: integer}
+            models:
+              type: array
+              items:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string, example: claude-sonnet-5-6}
+                  name: {type: string, example: Claude Sonnet 5.6}
+                  tools:
+                    type: boolean
+                    description: Whether it calls tools, when the provider says so.
+                  reasoning:
+                    type: array
+                    description: The levels it takes, when the provider says so; empty for a model without them.
+                    items:
+                      $ref: '#/components/schemas/AiReasoningLevel'
+        - $ref: '#/components/schemas/AiModelCheckFailure'
+    AiModelTrial:
+      oneOf:
+        - type: object
+          required: [ok, latencyMs]
+          properties:
+            ok: {type: boolean, enum: [true]}
+            latencyMs: {type: integer}
+            tools:
+              type: boolean
+              nullable: true
+              description: Whether it called the tool it was asked to, for a feature that needs it; null when it could not be told.
+            json:
+              type: boolean
+              nullable: true
+              description: Whether it answered in JSON, for a feature that needs it; null when it could not be told.
+            reasoning:
+              type: string
+              description: |
+                What becomes of the reasoning picked (not sent for `default`): used, left out to
+                call tools (`without_tools`) or not taken by the model (`refused`).
+              enum: [used, without_tools, refused]
+        - $ref: '#/components/schemas/AiModelCheckFailure'
+    AiModelRequestError:
+      type: object
+      required: [error, code]
+      properties:
+        error: {type: string}
+        code: {type: string}
+    OrbitModelError:
+      type: object
+      description: The user's own AI model did not answer ORBIT
+      required: [error, code, reason]
+      properties:
+        error:
+          type: string
+          example: 'Your model "Claude · claude-sonnet-5-6" did not answer: the provider says the account has no credit or quota left.'
+        code: {type: string, enum: [AI_MODEL_FAILED]}
+        reason:
+          $ref: '#/components/schemas/AiModelFailureReason'
+    AiSessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: object
+          additionalProperties:
+            nullable: true
+            type: object
+            required: [token, expiresAt]
+            properties:
+              token: {type: string, example: sph_ait_eyJ1Ijoi...}
+              expiresAt: {type: string, format: date-time}
+          example:
+            sphere/harvey: null
+            sphere/a-mint: {token: sph_ait_eyJ1Ijoi..., expiresAt: '2026-12-25T13:30:00.000Z'}
+    AiGatewayError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type, code]
+          properties:
+            message: {type: string}
+            type: {type: string, enum: [sphere_provider_error]}
+            code: {type: string}
     Error:
       type: object
       properties:
@@ -11181,7 +12281,87 @@ components:
               $ref: '#/components/schemas/ParameterEvolution'
             evolutionOfConfigurationSpaceSize:
               $ref: '#/components/schemas/ParameterEvolution'
+        importing:
+          type: object
+          description: Only while the pricings of an uploaded ZIP are being added (`CollectionImport`).
+          properties:
+            importId:
+              type: string
+            processed:
+              type: integer
+            total:
+              type: integer
     
+    CollectionImportError:
+      type: object
+      required: [name, error]
+      properties:
+        name:
+          type: string
+          description: The file, as `<folder>/<file>` inside the ZIP.
+          example: invalid/invalid.yml
+        error:
+          type: string
+          description: Why it could not be added (the parser's or SPHERE's message).
+
+    CollectionImport:
+      type: object
+      description: |
+        A collection uploaded as a ZIP whose pricings are added in the background. `pending`
+        waits its turn (uploads are processed one at a time in the server by default,
+        `COLLECTION_IMPORT_CONCURRENCY`), `processing` adds them one file after another, `done`
+        handled every file (some may be in `pricingsWithErrors`), and `failed` stopped before
+        the end (the collection was deleted, the uploader can no longer edit it, or the API was
+        restarted more than `COLLECTION_IMPORT_MAX_ATTEMPTS` (3) times during it), with `error`.
+      required: [id, status, organizationId, collection, total, processed, added, pricingsWithErrors, error, createdAt, startedAt, finishedAt]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [pending, processing, done, failed]
+        organizationId:
+          type: string
+        collection:
+          type: object
+          nullable: true
+          description: The collection, with its current name and slug; null once deleted.
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            slug:
+              type: string
+        total:
+          type: integer
+          description: Pricing files in the ZIP.
+        processed:
+          type: integer
+          description: Pricing files handled so far (added or not).
+        added:
+          type: integer
+          description: Pricing files added to the collection.
+        pricingsWithErrors:
+          type: array
+          items:
+            $ref: '#/components/schemas/CollectionImportError'
+        error:
+          type: string
+          nullable: true
+          description: Why the upload stopped, when it failed.
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+
     PricingCollectionWithPricings:
       type: object
       properties:
@@ -11499,10 +12679,11 @@ components:
       description: |
         Represents an invitation to join an organization. Invitations are created by
         OWNER or ADMIN members and generate a unique code that can be shared with users.
-        Users join via `POST /orgs/join/{code}` and are always assigned the `MEMBER` role.
+        Users join via `POST /orgs/join/{code}` with the invitation's `role`.
       required:
         - id
         - code
+        - role
         - useCount
         - createdAt
       properties:
@@ -11517,6 +12698,17 @@ components:
             `crypto.randomBytes(5).toString('hex')`. This is the code users provide
             to join the organization.
           example: "a1b2c3d4e5"
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        suspended:
+          type: boolean
+          description: |
+            Only in `GET /orgs/{organizationId}/invitations` (and `false` in creation answers):
+            `true` for an invitation, whatever its role, whose creator is no longer an `OWNER` or
+            `ADMIN` of the organization, nor a global ADMIN. It cannot be accepted while
+            suspended, and works again if they get the role back. Whoever joined with it before
+            keeps their place and role.
+          example: false
         expiresAt:
           type: string
           format: date-time
@@ -11541,6 +12733,15 @@ components:
           example: 3
         createdAt:
           $ref: '#/components/schemas/Date'
+
+    InvitationRole:
+      type: string
+      enum: [MEMBER, ADMIN]
+      default: MEMBER
+      description: |
+        The role whoever accepts an invitation joins with. Never `OWNER`: an organization has a
+        single owner. Invitations created before invitations carried a role give `MEMBER`.
+      example: MEMBER
 
     OrganizationInvitationPreview:
       type: object
@@ -11601,7 +12802,7 @@ components:
           example: "68050bd09890322c57842f80"
         kind:
           type: string
-          enum: [OrganizationInvitation, System, CollectionShared, PricingUpdated, PricingPullRequest]
+          enum: [OrganizationInvitation, System, CollectionShared, PricingUpdated, PricingPullRequest, CollectionImport]
           description: The type of notification
           example: "OrganizationInvitation"
         title:
@@ -12321,6 +13522,8 @@ components:
                   longer be used.
                 minimum: 1
                 example: 10
+              role:
+                $ref: '#/components/schemas/InvitationRole'
 
     SetPermissionRequest:
       description: Request to set entity permissions for a user
@@ -12377,6 +13580,21 @@ components:
                   pattern: '^[a-f0-9]{24}$'
 
   responses:
+    AiModelWebSessionRequired:
+      description: Not signed in, or signed in with an API key or OAuth token (`WEB_SESSION_REQUIRED`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AiModelRequestError'
+          example:
+            error: A SPHERE web session is required
+            code: WEB_SESSION_REQUIRED
+    AiModelBetaRequired:
+      description: Beta features are off for this user
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     PricingPullRequestWebSessionRequired:
       description: Not signed in, or signed in with an API key or OAuth token (`WEB_SESSION_REQUIRED`)
       content:
@@ -12891,6 +14109,26 @@ components:
         type: string
         example: "my-collection"
 
+    PricingIds:
+      name: pricingIds
+      description: Only the pricings with these ids (`pricingId`), separated by commas, at most 100. They are listed as the rest of the listing would list them, so a pricing the caller may not list is left out without an error. The web app sends the pricings its user visited lately, for the dashboard's Recent Pricings.
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}(,[a-fA-F0-9]{24})*$'
+        example: "6abbe6cd48e777a09bba4fe4,6ac25fc2d986298543c6ef42"
+
+    CollectionIds:
+      name: collectionIds
+      description: Only the collections with these ids, separated by commas, at most 100. They are listed as the rest of the listing would list them, so a collection the caller may not list is left out without an error. The web app sends the collections its user visited lately, for the dashboard's Recent Collections.
+      in: query
+      required: false
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}(,[a-fA-F0-9]{24})*$'
+        example: "6787d0facaeb2b25748bc12a,6abbe8a1cf3ea8cf8bcc4210"
+
     ExcludePricingsInCollection:
       name: excludePricingsInCollection
       description: If set to "true", only pricings that are NOT in any collection will be returned. Pricings in inaccessible collections are never listed. Cannot be used together with the `collection` parameter.
@@ -13020,6 +14258,10 @@ components:
         example: Authorization, x-api-key
 
   securitySchemes:
+    AiSessionToken:
+      type: http
+      scheme: bearer
+      description: Session token of a feature from `POST /users/me/settings/ai-models/sessions` (`sph_ait_...`), accepted only by the gateway of that feature
     OidcIdentityBearer:
       type: http
       scheme: bearer

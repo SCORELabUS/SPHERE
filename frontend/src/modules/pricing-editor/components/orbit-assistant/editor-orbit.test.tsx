@@ -3,6 +3,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OrbitEditorReply, OrbitPricingReview, OrbitSuggestionReply } from '../../../orbit/types/orbit';
 import { DEFAULT_EDITOR_PREFERENCES } from '../../hooks/useEditorPreferences';
+import { AiModelsContext } from '../../../ai-models/contexts/aiModelsContext';
+import { OrbitRequestError } from '../../../orbit/utils/errors';
+import { ALPHA, BETA, features, settings, uses } from '../../../../../test/fake-ai-models';
 
 // Stable across renders, as the real hooks are.
 const state = vi.hoisted(() => ({
@@ -10,6 +13,10 @@ const state = vi.hoisted(() => ({
   beta: true,
   // Suggest a pricing has its own beta entry: off unless a test turns it on.
   suggestions: false,
+  // So does voice input, on unless a test turns it off.
+  voice: true,
+  // Whether a dictation is writing into the message box.
+  dictating: false,
   orbit: {
     getStatus: (() => Promise.resolve({ available: true })) as () => Promise<{ available: boolean }>,
     sendEditorMessage: (() => Promise.resolve({ reply: '', proposal: null, notice: null })) as (input: unknown) => Promise<unknown>,
@@ -20,7 +27,8 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../../../auth/hooks/useAuth', () => ({ useAuth: () => ({ authUser: state.authUser }) }));
 vi.mock('../../../beta/hooks/useBetaFeatures', () => ({
-  useBetaFeature: (feature: string) => (feature === 'orbit-pricing-suggestions' ? state.suggestions : state.beta),
+  useBetaFeature: (feature: string) =>
+    feature === 'orbit-pricing-suggestions' ? state.suggestions : feature === 'orbit-voice-input' ? state.beta && state.voice : state.beta,
 }));
 vi.mock('../../../orbit/api/orbitApi', () => ({ useOrbitApi: () => state.orbit }));
 vi.mock('../../../core/hooks/useTheme', () => ({ useMode: () => ({ mode: 'light' }) }));
@@ -37,14 +45,52 @@ vi.mock('../../../core/components/harvey-chat/harvey-chat-message', () => ({
   ),
 }));
 vi.mock('../../../core/components/harvey-chat/harvey-chat-input', () => ({
-  default: (props: { value: string; onChange: (v: string) => void; onSend: (v: string) => void; disabled?: boolean; busy?: boolean }) => (
+  default: (props: {
+    value: string;
+    onChange: (v: string) => void;
+    onSend: (v: string) => void;
+    disabled?: boolean;
+    busy?: boolean;
+    readOnly?: boolean;
+    trailing?: React.ReactNode;
+    footer?: React.ReactNode;
+  }) => (
     <div data-composer>
-      <textarea value={props.value} disabled={props.disabled} onChange={event => props.onChange(event.target.value)} />
+      <textarea
+        value={props.value}
+        disabled={props.disabled}
+        readOnly={props.readOnly}
+        onChange={event => props.onChange(event.target.value)}
+      />
+      {props.trailing}
       <button type="button" className="cursor-pointer" disabled={props.disabled || props.busy} onClick={() => props.onSend(props.value)}>
         Send
       </button>
+      <div data-footer>{props.footer}</div>
     </div>
   ),
+}));
+
+// Dictation, which hears one sentence when the microphone is clicked; it is tested on its own in core.
+vi.mock('../../../core/hooks/useDictation', async () => {
+  const { appendTranscript } = await import('../../../core/utils/voice-input');
+  return {
+    useDictation: (options: { value: string; onChange: (value: string) => void; onDone?: () => void }) => ({
+      active: state.dictating,
+      voice: {
+        start: () => {
+          options.onChange(appendTranscript(options.value, 'añade un plan PRO a 19,99'));
+          options.onDone?.();
+        },
+      },
+    }),
+  };
+});
+vi.mock('../../../core/components/voice-input', () => ({
+  default: (props: { voice: { start: () => void }; disabled?: boolean }) => (
+    <button type="button" className="cursor-pointer" aria-label="Dictate a message" disabled={props.disabled} onClick={props.voice.start} />
+  ),
+  VoiceInputBar: (props: { badge?: React.ReactNode }) => <div data-voice-bar>{props.badge}</div>,
 }));
 
 // The components reach for window, which the node environment lacks.
@@ -52,6 +98,7 @@ vi.stubGlobal('window', new EventTarget());
 
 const { DiffEditor } = await import('@monaco-editor/react');
 const { EditorValueContext } = await import('../../contexts/editorValueContext');
+const { saveVoiceSettings } = await import('../../../core/utils/voice-settings');
 const { EditorOrbitButton, EditorOrbitPanel, EditorOrbitProvider, OrbitButtonSpace, OrbitProposalReview, alertsClearOfOrbit } = await import('./index');
 
 type Node = ReactTestRenderer['root'];
@@ -147,6 +194,9 @@ afterEach(() => {
   state.authUser = { isAuthenticated: true };
   state.beta = true;
   state.suggestions = false;
+  state.voice = true;
+  state.dictating = false;
+  saveVoiceSettings({ enabled: true });
   state.orbit.getStatus = () => Promise.resolve({ available: true });
 });
 
@@ -183,6 +233,47 @@ describe('ORBIT in the pricing editor', () => {
     expect(bubbles(root)[0].props.className).toContain('cursor-pointer');
   });
 
+  it('offers another model when the user\'s does not answer, and asks it the same once picked', async () => {
+    const assign = vi.fn<(draft: unknown) => Promise<void>>(async () => undefined);
+    const models = {
+      enabled: true,
+      settings: settings({ providers: [ALPHA, BETA], features: features({ orbit: uses(ALPHA) }) }),
+      loadError: null,
+      switching: null,
+      assign,
+      apply: () => undefined,
+      reload: async () => undefined,
+    };
+    const sendEditorMessage = vi.fn<(input: unknown) => Promise<OrbitEditorReply>>(async () => {
+      if (assign.mock.calls.length === 0) {
+        throw new OrbitRequestError('Your model "Alpha" did not answer: the provider rejected the API key.', 'AI_MODEL_FAILED');
+      }
+      return { reply: 'From Beta', proposal: null, notice: null };
+    });
+    state.orbit.sendEditorMessage = sendEditorMessage;
+    let view: ReactTestRenderer;
+    await act(async () => {
+      view = create(
+        <AiModelsContext.Provider value={models}>
+          <Harness initial={PRICING} />
+        </AiModelsContext.Provider>
+      );
+    });
+    const root = view!.root;
+    await openPanel(root);
+    expect(textOf(root)).toContain('outside your hourly ORBIT limit');
+    await ask(root, 'Explain it');
+    expect(textOf(root)).toContain('the provider rejected the API key');
+    expect(sendEditorMessage).toHaveBeenCalledTimes(1);
+
+    await act(async () => void (await button(root, 'Beta · openai/gpt-oss-120b').props.onClick()));
+    expect(assign).toHaveBeenCalledWith({ feature: 'sphere/orbit', providerId: 'beta', model: 'openai/gpt-oss-120b' });
+    expect(sendEditorMessage).toHaveBeenCalledTimes(2);
+    expect(sendEditorMessage.mock.calls[1]).toMatchObject([{ message: 'Explain it' }]);
+    expect(textOf(root)).toContain('From Beta');
+    expect(root.findByType('textarea').props.value).toBe('');
+  });
+
   it('keeps the editor\'s alerts clear of the button and of the open panel', () => {
     expect(alertsClearOfOrbit({ enabled: false, open: false })).toBe('');
     expect(alertsClearOfOrbit({ enabled: true, open: false })).toBe('pb-24');
@@ -211,6 +302,51 @@ describe('ORBIT in the pricing editor', () => {
     expect(root.findAllByType(DiffEditor)).toHaveLength(0);
 
     for (const clickable of root.findAllByType('button')) expect(clickable.props.className).toContain('cursor-pointer');
+  });
+
+  it('writes what is dictated into the message box, to review and send by hand', async () => {
+    const sendEditorMessage = replyWith({ reply: 'Added PRO.', proposal: null, notice: null });
+    state.orbit.sendEditorMessage = sendEditorMessage;
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => {
+      root.findByType('textarea').props.onChange({ target: { value: 'Hola,' } });
+    });
+
+    const dictate = root.find(node => node.type === 'button' && node.props['aria-label'] === 'Dictate a message');
+    await act(async () => dictate.props.onClick());
+
+    expect(root.findByType('textarea').props.value).toBe('Hola, añade un plan PRO a 19,99');
+    expect(sendEditorMessage).not.toHaveBeenCalled();
+    await act(async () => {
+      await button(root, 'Send').props.onClick();
+    });
+    expect(sendEditorMessage).toHaveBeenCalledTimes(1);
+    expect(((sendEditorMessage.mock.calls[0] as unknown[])[0] as { message: string }).message).toBe('Hola, añade un plan PRO a 19,99');
+    // The dictation's bar sits inside the box, under the text.
+    const footer = root.find(node => node.props['data-footer'] !== undefined);
+    expect(footer.findAll(node => node.props['data-voice-bar'] !== undefined)).toHaveLength(1);
+  });
+
+  it('neither lets the box be edited nor sent while it is being dictated', async () => {
+    state.dictating = true;
+    const root = await renderEditor();
+    await openPanel(root);
+
+    expect(root.findByType('textarea').props.readOnly).toBe(true);
+    expect(button(root, 'Send').props.disabled).toBe(true);
+  });
+
+  it.each([
+    ['without its beta feature', () => (state.voice = false)],
+    ['when voice input is turned off in this browser', () => saveVoiceSettings({ enabled: false })],
+  ])('offers no microphone %s', async (_when, turnOff) => {
+    turnOff();
+    const root = await renderEditor();
+    await openPanel(root);
+
+    expect(root.findAll(node => node.type === 'button' && node.props['aria-label'] === 'Dictate a message')).toHaveLength(0);
+    expect(root.findAll(node => node.props['data-voice-bar'] !== undefined)).toHaveLength(0);
   });
 
   it('shows a proposal as a diff and only changes the editor when it is accepted', async () => {
@@ -459,6 +595,7 @@ describe('Suggest a pricing in the editor', () => {
 
     // The checks of the proposal, worst first, with what changed since the pricing in the editor.
     const card = root.find(node => node.props['data-orbit-review'] !== undefined);
+    expect(card.props.open).toBe(false);
     expect(textOf(card)).toContain('2 tips');
     expect(textOf(card)).toContain('2 plans · 0 add-ons · 2 possible subscriptions');
     expect(card.findAll(node => node.props['data-check'] !== undefined).map(node => [node.props['data-check'], node.props['data-status']])).toEqual([
@@ -474,6 +611,63 @@ describe('Suggest a pricing in the editor', () => {
     expect(editor.value).toBe(WITH_PRO);
 
     for (const clickable of root.findAllByType('button')) expect(clickable.props.className).toContain('cursor-pointer');
+  });
+
+  it('shows the checks of the tags and the order of the features, and how many tags there are', async () => {
+    state.suggestions = true;
+    const grouped = {
+      ...review({ 'plan-structure': 'warn', 'feature-tags': 'pass', 'feature-order': 'pass' }, { 'plan-structure': '6 plans may overwhelm customers.' }),
+      tags: [
+        { tag: 'Data', features: 3 },
+        { tag: 'Security', features: 2 },
+      ],
+      featureOrder: null,
+    };
+    const before = review(
+      { 'plan-structure': 'warn', 'feature-tags': 'tip', 'feature-order': 'tip' },
+      { 'feature-order': 'sso (boolean, 1 plan) comes before notes (usage limit, 2 plans).' }
+    );
+    state.orbit.suggestEditorPricing = vi.fn(async () => suggestion({ review: { before, after: grouped } }));
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => welcomeSuggest(root)[0].props.onClick());
+    await fillSuggestion(root, { description: 'A clinic app.' });
+    await submitSuggestion(root);
+
+    const card = root.find(node => node.props['data-orbit-review'] !== undefined);
+    expect(textOf(card)).toContain('2 plans · 0 add-ons · 2 tags · 2 possible subscriptions');
+    const check = (id: string) => card.find(node => node.props['data-check'] === id);
+    expect(check('feature-order').props['data-status']).toBe('pass');
+    expect(textOf(check('feature-order'))).toContain('(was: tip)');
+    expect(textOf(check('feature-tags'))).toContain('(was: tip)');
+    expect(textOf(check('plan-structure'))).toContain('6 plans may overwhelm customers.');
+  });
+
+  it('opens the checks when the proposal has features no customer can have, and names them', async () => {
+    state.suggestions = true;
+    const missing = 'No plan or add-on includes pdfExport, excelExport, so no customer can have them.';
+    state.orbit.suggestEditorPricing = vi.fn(async () =>
+      suggestion({ review: { before: null, after: review({ 'feature-coverage': 'warn', billing: 'pass' }, { 'feature-coverage': missing }) } })
+    );
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => welcomeSuggest(root)[0].props.onClick());
+    await fillSuggestion(root, { description: 'A clinic app.' });
+    await submitSuggestion(root);
+
+    const card = root.find(node => node.props['data-orbit-review'] !== undefined);
+    expect(card.props.open).toBe(true);
+    expect(textOf(card)).toContain('1 warning');
+    expect(textOf(card.find(node => node.props['data-check'] === 'feature-coverage'))).toContain(missing);
+  });
+
+  it('offers to group and order the features, in words the user can change before sending them', async () => {
+    const root = await renderEditor();
+    await openPanel(root);
+    await act(async () => buttons(root, 'Order the features')[0].props.onClick());
+    expect(root.findAll(node => node.type === 'textarea').map(node => node.props.value)).toContain(
+      'Group the features that go together with tags and put them all in the recommended order.'
+    );
   });
 
   it('starts from scratch when the editor is empty, and keeps the form when the request fails', async () => {

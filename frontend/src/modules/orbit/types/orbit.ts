@@ -1,3 +1,5 @@
+import type { Reasoning } from '../../ai-models/utils/ai-models';
+
 export type OrbitPlanStatus =
   | 'PENDING'
   | 'EXECUTING'
@@ -14,6 +16,13 @@ export type OrbitOrgReference = { id: string; label: string } | { ref: string; l
 export type OrbitAccess = 'GET' | 'PUT' | 'DELETE' | 'CREATE';
 
 type OrbitPerson = { userId: string; username: string; identifier: string };
+
+export interface OrbitAiModelChoice {
+  providerId: string;
+  provider: string;
+  model: string;
+  reasoning: Reasoning;
+}
 
 export type OrbitOperation =
   | {
@@ -44,12 +53,16 @@ export type OrbitOperation =
       type: 'invite_users';
       organization: OrbitOrgReference;
       users: Array<{ userId: string; username: string; identifier: string }>;
+      /** Missing in plans made before invitations carried a role: MEMBER. */
+      role?: 'ADMIN' | 'MEMBER';
     }
   | {
       type: 'create_invitation_link';
       organization: OrbitOrgReference;
       expiresInDays: number;
       maxUses: number | null;
+      /** Missing in plans made before invitation links carried a role: MEMBER. */
+      role?: 'ADMIN' | 'MEMBER';
     }
   | {
       type: 'change_member_roles';
@@ -71,6 +84,13 @@ export type OrbitOperation =
       organization: { id: string; label: string };
       from: { id: string; label: string } | null;
       to: { id: string; label: string } | null;
+    }
+  | {
+      type: 'set_ai_model';
+      feature: { id: string; label: string };
+      /** Null is SPHERE's own model. */
+      from: OrbitAiModelChoice | null;
+      to: OrbitAiModelChoice | null;
     }
   | {
       type: 'transfer_ownership';
@@ -255,7 +275,7 @@ export type OrbitTurnEvent =
   | { type: 'delta'; text: string }
   | { type: 'reset' }
   | { type: 'done'; messages: OrbitMessage[]; plan: OrbitPlan | null }
-  | { type: 'error'; error: string };
+  | { type: 'error'; error: string; code?: string };
 
 /** A problem the editor's linter found, sent with an editor message so ORBIT can explain or fix it. */
 export interface OrbitEditorProblem {
@@ -307,6 +327,10 @@ export interface OrbitPricingReview {
   keyFeatures: Array<{ feature: string; from: string }>;
   growingLimits: string[];
   unreachableFeatures: string[];
+  /** The groups of features, in the order users see them (left out by an API older than the web app). */
+  tags?: Array<{ tag: string; features: number }>;
+  /** Every feature in the recommended order, by tag; null when they already follow it. */
+  featureOrder?: Array<{ tag: string | null; features: string[] }> | null;
   configurationSpace: { size: number; exact: boolean };
   checks: OrbitReviewCheck[];
 }

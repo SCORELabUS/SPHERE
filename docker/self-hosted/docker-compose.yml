@@ -43,7 +43,7 @@ services:
       retries: 10
 
   server:
-    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.18.2}
+    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.19.0}
     restart: unless-stopped
     environment:
       ENVIRONMENT: production
@@ -79,6 +79,9 @@ services:
       ORBIT_OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ORBIT_OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
       ORBIT_OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      # Users' own AI models for ORBIT, HARVEY and A-MINT (beta, see .env.example).
+      LLM_PROVIDER_ENCRYPTION_KEY: ${LLM_PROVIDER_ENCRYPTION_KEY:-}
+      LLM_PROVIDER_ALLOWED_HOSTS: ${LLM_PROVIDER_ALLOWED_HOSTS:-}
     volumes:
       - sphere-statics:/usr/src/server/public
     depends_on:
@@ -88,7 +91,7 @@ services:
         condition: service_healthy
 
   client:
-    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.18.2}
+    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.19.0}
     restart: unless-stopped
 
   nginx:
@@ -158,6 +161,8 @@ services:
       - AMINT_LLM_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
       - AMINT_LLM_MODEL=${AMINT_LLM_MODEL:-gpt-5.2}
       - AMINT_LLM_BETTER_MODEL=${AMINT_LLM_BETTER_MODEL:-gpt-5.2}
+      # Users' own AI models (beta): A-MINT calls them through SPHERE's gateway.
+      - SPHERE_LLM_GATEWAY_URL=http://server:8080/api/v1/ai-gateway/sphere/a-mint
       - LOG_LEVEL=INFO
       - HTTP_HOST=0.0.0.0
       - HTTP_PORT=8085
@@ -179,6 +184,8 @@ services:
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6-luna}
       # Any OpenAI-compatible API, e.g. a self-hosted model
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      # Users' own AI models (beta): HARVEY calls them through SPHERE's gateway.
+      - SPHERE_LLM_GATEWAY_URL=http://server:8080/api/v1/ai-gateway/sphere/harvey
       - AMINT_BASE_URL=http://a-mint:8000
       - ANALYSIS_BASE_URL=http://analysis-engine:3000
       - CACHE_BACKEND=memory

@@ -19,16 +19,23 @@ import UploadChecklistModal from '../../../core/components/upload-checklist-moda
 import { useUploadChecklist } from '../../../core/hooks/useUploadChecklist';
 import { COLLECTION_ZIP_CHECKS, runCollectionZipUpload } from '../../../core/utils/upload-checklist-run';
 import type { BulkPricingError } from '../../../core/utils/upload-checks';
+import { useCollectionImports } from '../../../collection-import/hooks/useCollectionImports';
+import type { CollectionImport } from '../../../collection-import/types';
 
 export type CreateCollectionFormFieldProps = {
   value: string;
   onChange: (value: string) => void;
 };
 
-/** SPHERE's answer to a collection created from a ZIP. */
+/**
+ * SPHERE's answer to a collection created from a ZIP: at once with its upload
+ * (`import`), whose end fills in `pricingsWithErrors` and `stopped`.
+ */
 interface BulkCollectionAnswer {
-  collection?: { slug?: string };
+  collection?: { id?: string; slug?: string };
+  import?: CollectionImport;
   pricingsWithErrors?: BulkPricingError[];
+  stopped?: string;
 }
 
 export default function CreateCollectionForm() {
@@ -45,6 +52,7 @@ export default function CreateCollectionForm() {
   const termsEnabled = useBetaFeature('consumption-terms');
   const [termIds, setTermIds] = useState<string[]>([]);
   const checklist = useUploadChecklist();
+  const collectionImports = useCollectionImports();
   const { getOrgPermissions } = useOrganizationsApi();
   const { authUser } = useAuth();
   const router = useRouter();
@@ -125,9 +133,33 @@ export default function CreateCollectionForm() {
         subject: fileToUpload.name,
         checks: COLLECTION_ZIP_CHECKS,
       });
+      // Leaving while SPHERE adds the pricings opens the new collection, where they show as they arrive.
+      let uploadedSlug: string | undefined;
       void runCollectionZipUpload<BulkCollectionAnswer>(run, {
         file: fileToUpload,
-        upload: () => createBulkCollection(formData, organizationId),
+        upload: async () => {
+          const answer: BulkCollectionAnswer = await createBulkCollection(formData, organizationId);
+          uploadedSlug = answer.collection?.slug;
+          return answer;
+        },
+        // SPHERE adds the pricings in the background, followed (and shown in the corner) wherever the user goes.
+        follow: (answer, progress) => {
+          if (!answer.import) return null;
+          const following = collectionImports.follow(answer.import, job => progress(job.processed, job.total));
+          return {
+            done: following.done.then(job => ({
+              ...answer,
+              pricingsWithErrors: job.pricingsWithErrors,
+              stopped: job.status === 'failed' ? job.error ?? 'The upload stopped.' : undefined,
+            })),
+            cancel: following.cancel,
+          };
+        },
+        background: {
+          label: 'Keep browsing',
+          note: 'SPHERE is adding the pricings. You can keep using SPHERE: the progress stays in the corner and you will be told when it ends.',
+          onLeave: () => router.push(uploadedSlug ? `/collections/${organizationId}/${uploadedSlug}` : '/me/collections'),
+        },
         // By the slug SPHERE gave the new collection: its name is not always its slug.
         discard: async created => {
           const answer = await deleteCollection(

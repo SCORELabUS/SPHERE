@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useAuth } from '../../auth/hooks/useAuth';
+import { OrbitRequestError } from '../utils/errors';
 import type {
   OrbitAttachmentInput,
   OrbitConversation,
@@ -16,6 +17,11 @@ import type {
 } from '../types/orbit';
 
 const ORBIT_BASE_PATH = import.meta.env.VITE_API_URL + '/orbit';
+
+async function requestError(response: Response, fallback: string): Promise<OrbitRequestError> {
+  const body = await response.json().catch(() => ({}));
+  return new OrbitRequestError(typeof body?.error === 'string' && body.error ? body.error : fallback, body?.code);
+}
 
 async function readError(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => ({}));
@@ -118,7 +124,7 @@ export function useOrbitApi() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content, ...(attachment ? { attachment } : {}) }),
       });
-      if (!response.ok) throw new Error(await readError(response, 'ORBIT could not answer'));
+      if (!response.ok) throw await requestError(response, 'ORBIT could not answer');
       return response.json();
     },
     [fetchWithInterceptor]
@@ -140,19 +146,19 @@ export function useOrbitApi() {
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify({ content, ...(attachment ? { attachment } : {}) }),
       });
-      if (!response.ok) throw new Error(await readError(response, 'ORBIT could not answer'));
+      if (!response.ok) throw await requestError(response, 'ORBIT could not answer');
 
-      const outcome: { result: { messages: OrbitMessage[]; plan: OrbitPlan | null } | null; error: string | null } = {
+      const outcome: { result: { messages: OrbitMessage[]; plan: OrbitPlan | null } | null; error: OrbitRequestError | null } = {
         result: null,
         error: null,
       };
       await readEventStream<OrbitTurnEvent>(response, event => {
         if (event.type === 'done') outcome.result = { messages: event.messages, plan: event.plan };
-        if (event.type === 'error') outcome.error = event.error;
+        if (event.type === 'error') outcome.error = new OrbitRequestError(event.error, event.code);
         onEvent(event);
       });
       if (outcome.result) return outcome.result;
-      throw new Error(outcome.error ?? 'The connection with ORBIT was cut before it answered');
+      throw outcome.error ?? new Error('The connection with ORBIT was cut before it answered');
     },
     [fetchWithInterceptor]
   );
@@ -214,7 +220,7 @@ export function useOrbitApi() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       });
-      if (!response.ok) throw new Error(await readError(response, 'ORBIT could not answer'));
+      if (!response.ok) throw await requestError(response, 'ORBIT could not answer');
       return response.json();
     },
     [fetchWithInterceptor]
@@ -227,7 +233,7 @@ export function useOrbitApi() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       });
-      if (!response.ok) throw new Error(await readError(response, 'ORBIT could not suggest a pricing'));
+      if (!response.ok) throw await requestError(response, 'ORBIT could not suggest a pricing');
       return response.json();
     },
     [fetchWithInterceptor]

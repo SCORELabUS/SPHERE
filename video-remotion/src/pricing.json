@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "plans": [
+    {
+      "name": "Basic",
+      "price": 0,
+      "limit": 3,
+      "dailySummary": false,
+      "darkMode": false,
+      "advancedAnalytics": false,
+      "customPomodoroDuration": false
+    },
+    {
+      "name": "Advanced",
+      "price": 3.99,
+      "limit": 10,
+      "dailySummary": true,
+      "darkMode": true,
+      "advancedAnalytics": false,
+      "customPomodoroDuration": false
+    },
+    {
+      "name": "Premium",
+      "price": 9.99,
+      "limit": 15,
+      "dailySummary": true,
+      "darkMode": true,
+      "advancedAnalytics": true,
+      "customPomodoroDuration": true
+    }
+  ],
+  "nextVersion": "1.1.0",
+  "updatedBasic": {
+    "name": "Basic",
+    "price": 0,
+    "limit": 5,
+    "dailySummary": true,
+    "darkMode": false,
+    "advancedAnalytics": false,
+    "customPomodoroDuration": false
+  }
+}

@@ -1,0 +1,87 @@
+SPHERE × SPACE   /   Voice-over script
+English · 90 seconds · 30 fps
+
+Direction
+Sound curious at first, then assured. Give the questions room to land.
+Read only the lines beneath the time ranges. Finish each line before the next cue.
+Pronounce SPHERE and SPACE as the English words. Read TomatoMeter as “Tomato Meter”.
+
+01   THE PROBLEM
+
+00:00.000 – 00:05.000
+What would it take to give Ana two more sessions a day?
+
+00:05.000 – 00:10.000
+Her daily limit lives in two places. The frontend and the backend.
+
+00:10.000 – 00:15.000
+Every new plan adds more conditions. What if you miss just one?
+
+00:15.000 – 00:18.000
+Ana still hits the same paywall.
+
+00:18.000 – 00:20.000
+Another deployment?
+
+02   THE SOLUTION
+
+00:20.000 – 00:25.000
+With SPHERE and SPACE, you change the plan. Your app adapts.
+
+00:25.000 – 00:28.500
+In SPHERE, raise Basic’s daily limit from three to five.
+
+00:28.500 – 00:32.500
+Turn on Daily Summary and publish the new pricing version.
+
+00:32.500 – 00:36.500
+On its next check, SPACE detects and validates the update.
+
+00:36.500 – 00:40.000
+It migrates the contracts and carries usage forward.
+
+00:40.000 – 00:45.000
+TomatoMeter gets the update. Its interface and server now enforce the same rule.
+
+03   THE DEMO
+
+00:45.000 – 00:49.500
+Here’s Ana’s account. She’s used all three sessions for today.
+
+00:49.500 – 00:53.000
+Still on Basic. Now she has two more.
+
+00:53.000 – 00:59.000
+And her daily summary shows when she did her best work.
+
+00:59.000 – 01:02.500
+Ana switches to Advanced. Ten sessions a day.
+
+01:02.500 – 01:06.000
+She can turn on dark mode, too.
+
+01:06.000 – 01:09.500
+Premium gives her fifteen sessions and advanced analytics.
+
+01:09.500 – 01:11.500
+She picks forty minutes.
+
+01:11.500 – 01:15.000
+And her fourth session is underway.
+
+04   THE IMPACT
+
+01:15.000 – 01:18.000
+Less technical debt. No extra deployment.
+
+01:18.000 – 01:21.000
+Access changes with the plan.
+
+01:21.000 – 01:24.000
+One click to upgrade.
+
+01:24.000 – 01:28.000
+Make your app adapt. Try SPHERE.
+
+01:28.000 – 01:30.000
+[Music only. Hold the end frame.]

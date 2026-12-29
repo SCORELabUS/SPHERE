@@ -39,6 +39,16 @@ export interface ChecklistDone {
   onDone?: () => void;
 }
 
+/**
+ * A check SPHERE goes on with after the checklist is left: while it runs, the
+ * checklist can be left with `label`, and `note` says what happens then.
+ */
+export interface ChecklistBackground {
+  label: string;
+  note: string;
+  onLeave?: () => void;
+}
+
 export interface ChecklistState {
   runId: number;
   title: string;
@@ -49,6 +59,8 @@ export interface ChecklistState {
   summary?: string;
   question?: ChecklistQuestion;
   done?: ChecklistDone;
+  /** Set while the rest goes on in SPHERE, so the user may leave the checklist meanwhile. */
+  background?: ChecklistBackground;
 }
 
 export type ChecklistUpdate = (
@@ -70,10 +82,29 @@ export class ChecklistRun {
   private pendingAnswer: ((answer: boolean) => void) | null = null;
   private readonly update: ChecklistUpdate;
   private readonly pace: () => Promise<void>;
+  private leave: () => void = () => undefined;
+  /** Whether the user left the checklist while SPHERE went on in the background. */
+  detached = false;
+  /** Resolves when the user leaves the checklist while SPHERE goes on. */
+  readonly left: Promise<void>;
 
   constructor(update: ChecklistUpdate, pace: () => Promise<void> = () => Promise.resolve()) {
     this.update = update;
     this.pace = pace;
+    this.left = new Promise(resolve => {
+      this.leave = resolve;
+    });
+  }
+
+  /** The user left the checklist; the flow stops showing anything. */
+  detach() {
+    this.detached = true;
+    this.leave();
+  }
+
+  /** Lets the user leave the checklist while the rest goes on in SPHERE (or no longer, with `undefined`). */
+  setBackground(background: ChecklistBackground | undefined) {
+    this.patch(state => ({ ...state, background }));
   }
 
   start(init: { title: string; subject?: string; checks: CheckDefinition[] }) {
@@ -99,7 +130,7 @@ export class ChecklistRun {
     this.update(state => (state && state.runId === this.id ? recipe(state) : state));
   }
 
-  set(id: string, patch: Partial<Pick<Check, 'status' | 'detail' | 'message' | 'items'>>) {
+  set(id: string, patch: Partial<Pick<Check, 'status' | 'detail' | 'message' | 'items' | 'progress'>>) {
     if (!this.statuses.has(id)) return;
     if (patch.status) this.statuses.set(id, patch.status);
     this.patch(state => ({
@@ -114,6 +145,7 @@ export class ChecklistRun {
       detail: result.detail,
       message: result.message,
       items: result.items,
+      progress: undefined,
     });
   }
 
@@ -180,6 +212,7 @@ export class ChecklistRun {
       summary,
       done,
       question: undefined,
+      background: undefined,
       checks: state.checks.map(check =>
         check.status === 'pending' || check.status === 'running' ? { ...check, status: 'skipped' } : check
       ),
@@ -305,9 +338,29 @@ export async function runPricingUpload<T>(run: ChecklistRun, options: PricingUpl
 
 // ------------------------------------------------------- collection ZIP
 
-export interface CollectionZipOptions<T extends { pricingsWithErrors?: BulkPricingError[] }> {
+/** What a collection upload ends with: the files left out, and why it stopped if it did. */
+export interface CollectionZipAnswer {
+  pricingsWithErrors?: BulkPricingError[];
+  /** Set when SPHERE stopped before adding every pricing (the collection keeps those it added). */
+  stopped?: string;
+}
+
+/** An upload SPHERE goes on with in the background: its end, and how to stop waiting for it. */
+export interface CollectionZipFollow<T> {
+  done: Promise<T>;
+  cancel: () => void;
+}
+
+export interface CollectionZipOptions<T extends CollectionZipAnswer> {
   file: { name: string; size: number };
   upload: () => Promise<T>;
+  /**
+   * For an answer whose pricings SPHERE adds in the background: follows them,
+   * reporting how many were handled, until the end. `null` when nothing is left to wait for.
+   */
+  follow?: (value: T, progress: (processed: number, total: number) => void) => CollectionZipFollow<T> | null;
+  /** While following, the checklist can be left with this (the upload goes on). */
+  background?: ChecklistBackground;
   /** Called when the user would rather not keep a collection that misses some pricings. */
   discard: (value: T) => Promise<void>;
   /** What leaving the checklist does once the collection exists (or was deleted). */
@@ -315,12 +368,12 @@ export interface CollectionZipOptions<T extends { pricingsWithErrors?: BulkPrici
 }
 
 export type CollectionZipOutcome<T> =
-  | { ok: true; value: T; kept: boolean }
+  | { ok: true; value: T; kept: boolean; inBackground?: boolean }
   | { ok: false; stage: 'file' | 'sphere' | 'discard'; error: string; cause?: unknown };
 
 export const COLLECTION_ZIP_CHECKS: CheckDefinition[] = [ZIP_FILE_CHECK, ...COLLECTION_ZIP_SPHERE_CHECKS];
 
-export async function runCollectionZipUpload<T extends { pricingsWithErrors?: BulkPricingError[] }>(
+export async function runCollectionZipUpload<T extends CollectionZipAnswer>(
   run: ChecklistRun,
   options: CollectionZipOptions<T>
 ): Promise<CollectionZipOutcome<T>> {
@@ -340,7 +393,29 @@ export async function runCollectionZipUpload<T extends { pricingsWithErrors?: Bu
     return { ok: false, stage: 'sphere', error: errorMessage(error), cause: error };
   }
 
+  const following = options.follow?.(value, (processed, total) =>
+    run.set('pricings', { status: 'running', progress: { done: processed, total } })
+  );
+  if (following) {
+    // The collection exists; its pricings are added in SPHERE, which may take minutes.
+    await run.reveal(collectionZipSphereResults(null).filter(result => result.id !== 'pricings'));
+    run.set('pricings', { status: 'running' });
+    if (options.background) run.setBackground(options.background);
+    const ended = await Promise.race([following.done, run.left.then(() => null)]);
+    if (ended === null || run.detached) {
+      following.cancel();
+      return { ok: true, value, kept: true, inBackground: true };
+    }
+    run.setBackground(undefined);
+    value = ended;
+  }
+
   const missing = value.pricingsWithErrors ?? [];
+  if (value.stopped) {
+    await run.reveal(collectionZipSphereResults(null, missing, value.stopped));
+    run.finish('failed', 'The collection keeps the pricings added before the upload stopped.', options.done);
+    return { ok: true, value, kept: true };
+  }
   await run.reveal(collectionZipSphereResults(null, missing));
   if (missing.length === 0) {
     run.finish('passed', 'The collection was created with every pricing of the ZIP.', options.done);

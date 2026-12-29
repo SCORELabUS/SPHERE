@@ -122,10 +122,16 @@ export function usePricingCollectionsApi() {
       });
   }, [fetchWithInterceptor, basicHeaders]);
   
+  /**
+   * Creates a collection from a ZIP. SPHERE answers at once (202) with the
+   * collection and its upload (`import`), and adds the pricings in the
+   * background; an API that ignores `Prefer` answers 201 at the end, with
+   * `pricingsWithErrors`.
+   */
   const createBulkCollection = useCallback(async (formData: FormData, organizationId: string) => {
     return fetchWithInterceptor(`${COLLECTIONS_BASE_PATH}/${organizationId}/bulk`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), Prefer: 'respond-async' },
       body: formData,
     })
       .then(async response => {

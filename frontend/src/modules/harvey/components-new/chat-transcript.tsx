@@ -3,15 +3,18 @@ import { AnimatePresence } from 'framer-motion';
 import type { ChatMessage, PromptPreset } from '../types/types';
 import ChatMessageComponent from './chat-message';
 import WelcomeScreen from './welcome-screen';
+import AiModelSwitch from '../../ai-models/components/ai-model-switch';
 
 interface Props {
   messages: ChatMessage[];
   isLoading: boolean;
   promptPresets: PromptPreset[];
   onPresetSelect: (preset: PromptPreset) => void;
+  /** Asks again a question that failed, once the user picked another model. */
+  onAskAgain?: (failed: ChatMessage) => void;
 }
 
-export default function ChatTranscript({ messages, isLoading, promptPresets, onPresetSelect }: Props) {
+export default function ChatTranscript({ messages, isLoading, promptPresets, onPresetSelect, onAskAgain }: Props) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -26,11 +29,12 @@ export default function ChatTranscript({ messages, isLoading, promptPresets, onP
     <div className="flex-1 overflow-y-auto px-4 py-6" aria-live="polite" aria-busy={isLoading}>
       <div className="mx-auto max-w-200 space-y-6">
         <AnimatePresence mode="popLayout">
-          {messages.map((message) => (
-            <ChatMessageComponent
-              key={message.id}
-              message={message}
-            />
+          {messages.map((message, index) => (
+            <ChatMessageComponent key={message.id} message={message}>
+              {message.unanswered && onAskAgain && !isLoading && index === messages.length - 1 && (
+                <AiModelSwitch feature={message.unanswered.feature} onSwitched={() => onAskAgain(message)} />
+              )}
+            </ChatMessageComponent>
           ))}
         </AnimatePresence>
 

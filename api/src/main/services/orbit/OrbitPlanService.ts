@@ -31,6 +31,7 @@ import {
 import { canManage, isRenameAllowed, OrbitActor, resolveOrgRole } from './orbitAccess';
 import { ORBIT_PRICING_LIMITS, PricingStepBuilder } from './orbitPricingSteps';
 import { AccountStepBuilder } from './orbitAccountSteps';
+import { buildAiModelSteps, describeChoice } from './orbitAiModels';
 import { DeletionStepBuilder, deletionConfirmationPhrase, ORBIT_DELETION_LIMITS } from './orbitDeletionSteps';
 
 /**
@@ -228,7 +229,9 @@ class OrbitPlanService {
     const newCollections = asArray(draft.newCollections);
     const collectionChanges = asArray(draft.collectionChanges);
     const notificationPreferences = asArray(draft.notificationPreferences);
-    const accountChanges = (draft.notificationsRead ? 1 : 0) + notificationPreferences.length + (draft.profile ? 1 : 0);
+    const aiModels = asArray(draft.aiModels);
+    const accountChanges =
+      (draft.notificationsRead ? 1 : 0) + notificationPreferences.length + (draft.profile ? 1 : 0) + aiModels.length;
     const organizationDeletions = asArray(draft.organizationDeletions);
     const pricingDeletions = asArray(draft.pricingDeletions);
     const collectionDeletions = asArray(draft.collectionDeletions);
@@ -392,6 +395,7 @@ class OrbitPlanService {
     const profileSteps = await accountSteps.profile(draft.profile, errors, warnings);
     const preferenceSteps = await accountSteps.notificationPreferences(notificationPreferences, errors, warnings);
     const readSteps = await accountSteps.notificationsRead(draft.notificationsRead, errors, warnings);
+    const aiModelSteps = await buildAiModelSteps(actor, aiModels, errors, warnings);
 
     if (errors.length > 0) return { ok: false, errors: unique(errors), warnings: unique(warnings) };
 
@@ -417,6 +421,7 @@ class OrbitPlanService {
       ...profileSteps,
       ...preferenceSteps,
       ...readSteps,
+      ...aiModelSteps,
     ];
     if (operations.length === 0) {
       return {
@@ -726,14 +731,20 @@ class OrbitPlanService {
     errors: string[],
     warnings: string[]
   ): Promise<OrbitOperation[]> {
-    const groups = new Map<string, { organization: OrbitOrgReference; users: Map<string, OrbitPlanInvitee> }>();
+    const groups = new Map<
+      string,
+      { organization: OrbitOrgReference; role: OrbitAssignableRole; users: Map<string, OrbitPlanInvitee> }
+    >();
 
     for (const invitation of invitations) {
       const organization = await context.resolveTarget(invitation, 'invite users to', errors);
       if (!organization) continue;
+      const role = invitationRoleOf(invitation?.role, `the invitation to "${organization.label}"`, errors);
+      if (!role) continue;
 
-      const key = referenceKey(organization);
-      const group = groups.get(key) ?? { organization, users: new Map() };
+      // One invitation per organization and role: each gives a single role.
+      const key = `${referenceKey(organization)}:${role}`;
+      const group = groups.get(key) ?? { organization, role, users: new Map() };
       groups.set(key, group);
 
       for (const identifier of asArray(invitation?.users)) {
@@ -754,6 +765,7 @@ class OrbitPlanService {
         type: 'invite_users' as const,
         organization: group.organization,
         users: [...group.users.values()],
+        role: group.role,
       }));
   }
 
@@ -766,6 +778,8 @@ class OrbitPlanService {
     for (const link of links) {
       const organization = await context.resolveTarget(link, 'create invitation links for', errors);
       if (!organization) continue;
+      const role = invitationRoleOf(link?.role, `an invitation link for "${organization.label}"`, errors);
+      if (!role) continue;
 
       const expiresInDays = link?.expiresInDays ?? DEFAULT_LINK_EXPIRY_DAYS;
       if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > MAX_LINK_EXPIRY_DAYS) {
@@ -777,7 +791,7 @@ class OrbitPlanService {
         errors.push(`An invitation link allows 1 to ${MAX_LINK_USES} uses, or leave it unlimited (got ${link?.maxUses}).`);
         continue;
       }
-      operations.push({ type: 'create_invitation_link', organization, expiresInDays, maxUses });
+      operations.push({ type: 'create_invitation_link', organization, expiresInDays, maxUses, role });
     }
     return operations;
   }
@@ -1499,6 +1513,22 @@ export function labelOf(organization: any): string {
   return organization?.displayName || organization?.name || 'organization';
 }
 
+/**
+ * The role an invitation or link of a plan gives: MEMBER when it names none.
+ * Records an error and answers null for OWNER or anything that is not a role.
+ */
+function invitationRoleOf(value: unknown, what: string, errors: string[]): OrbitAssignableRole | null {
+  if (value === undefined || value === null || value === '') return 'MEMBER';
+  const role = String(value).trim().toUpperCase();
+  if (role === 'ADMIN' || role === 'MEMBER') return role;
+  if (role === 'OWNER') {
+    errors.push(`${what.charAt(0).toUpperCase()}${what.slice(1)} cannot make anyone OWNER: an organization has a single owner. Use ADMIN or MEMBER.`);
+  } else {
+    errors.push(`"${String(value)}" is not a role for ${what}; use ADMIN or MEMBER.`);
+  }
+  return null;
+}
+
 function referenceKey(reference: OrbitOrgReference): string {
   return 'id' in reference ? `id:${reference.id}` : `ref:${reference.ref}`;
 }
@@ -1550,11 +1580,14 @@ function describeOperation(operation: OrbitOperation): string {
       const parts = [admins ? `${admins} ADMIN` : '', plain ? `${plain} MEMBER` : ''].filter(Boolean).join(', ');
       return `Add ${plural(operation.members.length, 'member')} to "${operation.organization.label}" (${parts})`;
     }
-    case 'invite_users':
-      return `Invite ${plural(operation.users.length, 'user')} to "${operation.organization.label}"`;
+    case 'invite_users': {
+      const as = operation.role === 'ADMIN' ? ' as ADMIN' : '';
+      return `Invite ${plural(operation.users.length, 'user')} to "${operation.organization.label}"${as}`;
+    }
     case 'create_invitation_link': {
       const uses = operation.maxUses === null ? 'unlimited uses' : plural(operation.maxUses, 'use');
-      return `Create an invitation link for "${operation.organization.label}" (expires in ${plural(operation.expiresInDays, 'day')}, ${uses})`;
+      const kind = operation.role === 'ADMIN' ? 'an ADMIN invitation link' : 'an invitation link';
+      return `Create ${kind} for "${operation.organization.label}" (expires in ${plural(operation.expiresInDays, 'day')}, ${uses})`;
     }
     case 'change_member_roles': {
       if (operation.changes.length === 1) {
@@ -1619,6 +1652,8 @@ function describeOperation(operation: OrbitOperation): string {
       const shown = change.to.length > 60 ? `${change.to.slice(0, 57)}...` : change.to;
       return `Set your ${change.label} to "${shown}"`;
     }
+    case 'set_ai_model':
+      return `${operation.feature.label}: use ${describeChoice(operation.to)} instead of ${describeChoice(operation.from)}`;
     case 'delete_pricing_versions':
       return operation.versions.length === 1
         ? `Delete version ${operation.versions[0]} of "${operation.pricing.label}" in "${operation.organization.label}"`
@@ -1679,6 +1714,8 @@ function summarizeSteps(steps: OrbitPlanStep[]): string {
   if (visibility) parts.push(`change the visibility of ${plural(visibility, 'pricing')}`);
   if (count('update_profile').length) parts.push('update your public profile');
   if (count('update_notification_preferences').length) parts.push('change your notification settings');
+  const aiModels = count('set_ai_model').length;
+  if (aiModels) parts.push(`change the AI model of ${plural(aiModels, 'feature')}`);
   const marked = count('mark_notifications_read').reduce((total, step) => total + (step.operation as any).count, 0);
   if (marked) parts.push(`mark ${plural(marked, 'notification')} as read`);
   const deletedVersions = count('delete_pricing_versions').reduce((total, step) => total + (step.operation as any).versions.length, 0);

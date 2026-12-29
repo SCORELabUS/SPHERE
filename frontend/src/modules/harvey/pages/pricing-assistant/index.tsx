@@ -19,7 +19,6 @@ import { PROMPT_PRESETS } from '../../prompts';
 import { USE_CASES } from '../../use-cases';
 import { PricingContext } from '../../context/pricingContext';
 import {
-  chatWithAgent,
   createContextBodyPayload,
   deleteYamlPricing,
   diffPricingContextWithDetectedUrls,
@@ -34,6 +33,7 @@ import {
   sseUrlTransformEvent,
 } from '../../sse';
 import { UseCases } from '../../use-cases';
+import { OwnModelError, useHarveyModel } from '../../hooks/useHarveyModel';
 
 function PricingAssistantPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -45,6 +45,7 @@ function PricingAssistantPage() {
   const [showMobileContext, setShowMobileContext] = useState(false);
   const [playground, setPlayground] = useState(false);
   const sessionVersionRef = useRef(0);
+  const harveyModel = useHarveyModel();
 
   useEffect(() => {
     const urlTransformEvent = playground
@@ -281,9 +282,22 @@ function PricingAssistantPage() {
 
     const trimmedQuestion = question.trim();
     if (!trimmedQuestion) return;
+    setQuestion('');
+    await ask(trimmedQuestion);
+  };
+
+  /** Asks again what a model did not answer, in place of the attempt that failed. */
+  const askAgain = (failed: ChatMessage) => {
+    if (!failed.unanswered || isLoading) return;
+    const { question: unanswered, messageId } = failed.unanswered;
+    setMessages(prev => prev.filter(message => message.id !== messageId && message.id !== failed.id));
+    void ask(unanswered);
+  };
+
+  const ask = async (trimmedQuestion: string) => {
     const sessionVersion = sessionVersionRef.current;
 
-    const newlyDetected = diffPricingContextWithDetectedUrls(contextItems, detectedPricingUrls);
+    const newlyDetected = diffPricingContextWithDetectedUrls(contextItems, extractPricingUrls(trimmedQuestion));
     let newUrls: PricingContextUrlWithId[] = [];
     if (newlyDetected.length > 0) {
       const newItems = addContextItems(
@@ -308,7 +322,6 @@ function PricingAssistantPage() {
       createdAt: new Date().toISOString(),
     };
     setMessages(prev => [...prev, userMessage]);
-    setQuestion('');
     setIsLoading(true);
     setContextItems(prev =>
       prev.map(item => (item.kind === 'url' ? { ...item, transform: 'pending' } : item))
@@ -319,7 +332,7 @@ function PricingAssistantPage() {
         question: trimmedQuestion,
         ...createContextBodyPayload([...getUrlItems(), ...newUrls], getUniqueYamlFiles()),
       };
-      const data = await chatWithAgent(requestBody);
+      const data = await harveyModel.ask(requestBody);
       if (sessionVersion !== sessionVersionRef.current) return;
 
       const assistantMessage: ChatMessage = {
@@ -356,8 +369,9 @@ function PricingAssistantPage() {
       const assistantMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'assistant',
-        content: `Error: ${(error as Error).message}`,
+        content: error instanceof OwnModelError ? error.message : `Error: ${(error as Error).message}`,
         createdAt: new Date().toISOString(),
+        ...(error instanceof OwnModelError ? { unanswered: { question: trimmedQuestion, messageId: userMessage.id, feature: error.feature } } : {}),
       };
       setMessages(prev => [...prev, assistantMessage]);
     } finally {
@@ -418,6 +432,7 @@ function PricingAssistantPage() {
                   isLoading={isLoading}
                   promptPresets={playground ? USE_CASES : PROMPT_PRESETS}
                   onPresetSelect={handlePromptSelect}
+                  onAskAgain={askAgain}
                 />
 
                 <ChatInput

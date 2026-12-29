@@ -3,7 +3,7 @@ import IdentityAccountSection from '../components/IdentityAccountSection';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { AnimatePresence, motion } from 'framer-motion';
-import { FiUser, FiGlobe, FiLink2, FiBell, FiCreditCard, FiAlertTriangle, FiChevronDown, FiShield, FiZap } from 'react-icons/fi';
+import { FiUser, FiGlobe, FiLink2, FiBell, FiCreditCard, FiAlertTriangle, FiChevronDown, FiShield, FiZap, FiCpu } from 'react-icons/fi';
 import { useSearchParams } from 'react-router-dom';
 import { type UserSettings } from '../api/userSettingsApi';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -16,6 +16,8 @@ import DangerZoneSection from '../components/DangerZoneSection';
 import UnsavedChangesDialog from '../components/UnsavedChangesDialog';
 import IntegrationsSection from '../components/IntegrationsSection';
 import BetaFeaturesSection from '../components/BetaFeaturesSection';
+import AiModelsSection from '../components/AiModelsSection';
+import { useBetaFeature } from '../../beta/hooks/useBetaFeatures';
 import ConnectedApplications from '../../oauth/components/ConnectedApplications';
 import { fadeInUp, transitionDefault } from '../../core/utils/motion-variants';
 
@@ -26,12 +28,16 @@ const ALL_SECTIONS = [
   { id: 'integrations', label: 'Sign-in & Security', icon: FiShield },
   { id: 'applications', label: 'Connected applications', icon: FiLink2 },
   { id: 'notifications', label: 'Notifications', icon: FiBell },
+  { id: 'ai-models', label: 'AI models', icon: FiCpu },
   { id: 'payments', label: 'Payments', icon: FiCreditCard },
   { id: 'beta', label: 'Beta features', icon: FiZap },
   { id: 'danger', label: 'Danger Zone', icon: FiAlertTriangle },
 ] as const;
 
 type SectionId = (typeof ALL_SECTIONS)[number]['id'];
+
+/** `?section=voice-input` opens AI models at its voice input block. */
+const VOICE_INPUT = 'voice-input';
 
 function buildUserSettings(authUser: any): UserSettings | null {
   if (!authUser?.user) return null;
@@ -51,11 +57,15 @@ export default function SettingsPage() {
   const [searchParams] = useSearchParams();
   const authConfig = useAuthConfig();
   const centralized = authConfig.provider === 'scoretech';
+  const aiModelsBeta = useBetaFeature('ai-models');
   const SECTIONS = ALL_SECTIONS.filter(
-    ({ id }) => !centralized || !['profile', 'social', 'integrations'].includes(id)
+    ({ id }) =>
+      (!centralized || !['profile', 'social', 'integrations'].includes(id)) &&
+      (id !== 'ai-models' || aiModelsBeta)
   );
   const { authUser, updateUser, updateUserSettings } = useAuth();
-  const requestedSection = searchParams.get('section');
+  const atVoiceInput = searchParams.get('section') === VOICE_INPUT;
+  const requestedSection = atVoiceInput ? 'ai-models' : searchParams.get('section');
   const initialSection = SECTIONS.some(section => section.id === requestedSection)
     ? requestedSection as SectionId
     : 'account';
@@ -113,6 +123,7 @@ export default function SettingsPage() {
   const socialDirtyChange = useCallback((d: boolean) => markDirty('social', d), [markDirty]);
   const applicationsDirtyChange = useCallback((d: boolean) => markDirty('applications', d), [markDirty]);
   const notificationsDirtyChange = useCallback((d: boolean) => markDirty('notifications', d), [markDirty]);
+  const aiModelsDirtyChange = useCallback((d: boolean) => markDirty('ai-models', d), [markDirty]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -269,6 +280,7 @@ export default function SettingsPage() {
                 {activeSection === 'notifications' && (
                   <NotificationsSection settings={settings} onUpdate={updateSettings} onDirtyChange={notificationsDirtyChange} />
                 )}
+                {activeSection === 'ai-models' && <AiModelsSection onDirtyChange={aiModelsDirtyChange} atVoiceInput={atVoiceInput} />}
                 {activeSection === 'payments' && <PaymentsSection settings={settings} />}
                 {activeSection === 'beta' && <BetaFeaturesSection settings={settings} onUpdate={updateSettings} />}
                 {activeSection === 'danger' && <DangerZoneSection />}

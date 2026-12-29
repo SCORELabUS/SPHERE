@@ -1,6 +1,6 @@
 import PermanentLinkService from '../services/PermanentLinkService';
 // deno-lint-ignore-file no-explicit-any
-import { createContainer, asValue, asClass, AwilixContainer } from "awilix";
+import { createContainer, asValue, asClass, asFunction, AwilixContainer } from "awilix";
 import dotenv from "dotenv";
 import process from "node:process";
 
@@ -21,6 +21,7 @@ import UserService from "../services/UserService";
 import PricingService from "../services/PricingService";
 import PricingCollectionService from "../services/PricingCollectionService";
 import CacheService from "../services/CacheService";
+import HealthService from "../services/HealthService";
 import OrganizationService from '../services/OrganizationService';
 import PermissionService from '../services/PermissionService';
 import UserSettingsService from '../services/UserSettingsService';
@@ -54,6 +55,10 @@ import MarkdownDocumentRepository from '../repositories/mongoose/MarkdownDocumen
 import PricingDatasheetService from '../services/PricingDatasheetService';
 import PricingFavoriteRepository from '../repositories/mongoose/PricingFavoriteRepository';
 import PricingFavoriteService from '../services/PricingFavoriteService';
+import UserAiModelsRepository from '../repositories/mongoose/UserAiModelsRepository';
+import { createAiProviderService } from './aiProviders';
+import CollectionImportRepository from '../repositories/mongoose/CollectionImportRepository';
+import CollectionImportService from '../services/CollectionImportService';
 
 dotenv.config();
 
@@ -91,6 +96,10 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingDatasheetService: asClass(PricingDatasheetService).singleton(),
     pricingFavoriteRepository: asValue(new PricingFavoriteRepository()),
     pricingFavoriteService: asClass(PricingFavoriteService).singleton(),
+    userAiModelsRepository: asValue(new UserAiModelsRepository()),
+    aiProviderService: asFunction(createAiProviderService).singleton(),
+    collectionImportRepository: asValue(new CollectionImportRepository()),
+    collectionImportService: asClass(CollectionImportService).singleton(),
     userRepository: asValue(userRepository),
     pricingRepository: asValue(pricingRepository),
     pricingCollectionRepository: asValue(pricingCollectionRepository),
@@ -109,6 +118,7 @@ function initContainer(databaseType: string): AwilixContainer {
     pricingService: asClass(PricingService).singleton(),
     pricingCollectionService: asClass(PricingCollectionService).singleton(),
     cacheService: asClass(CacheService).singleton(),
+    healthService: asClass(HealthService).singleton(),
     organizationService: asClass(OrganizationService).singleton(),
     organizationMemberViewService: asClass(OrganizationMemberViewService).singleton(),
     permissionService: asClass(PermissionService).singleton(),

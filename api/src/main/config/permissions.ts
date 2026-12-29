@@ -194,6 +194,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
+  // Other services' calls to users' own AI models: public because AiProviderService checks
+  // the session token itself. The settings live under /users/me/settings/** above.
+  {
+    path: '/ai-gateway/*/*/session',
+    methods: ['GET'],
+    isPublic: true,
+  },
+  {
+    path: '/ai-gateway/*/*/chat/completions',
+    methods: ['POST'],
+    isPublic: true,
+  },
+
   // The user's own favorite pricings. PricingFavoriteService applies the pricing's
   // visibility rule; this only requires login.
   {
@@ -258,6 +271,19 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   {
     path: '/collections/**',
     methods: ['POST', 'PUT', 'DELETE', 'PATCH'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+
+  // The caller's own collection uploads (ZIPs added in the background).
+  // CollectionImportService shows each user only theirs.
+  {
+    path: '/collection-imports',
+    methods: ['GET'],
+    allowedUserRoles: ['ADMIN', 'USER'],
+  },
+  {
+    path: '/collection-imports/*',
+    methods: ['GET'],
     allowedUserRoles: ['ADMIN', 'USER'],
   },
 
@@ -445,6 +471,11 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     path: '/healthcheck',
     methods: ['GET'],
     isPublic: true, // No authentication required
+  },
+  {
+    path: '/healthcheck/ready',
+    methods: ['GET'],
+    isPublic: true, // Status page and load balancers
   },
 
   // ============================================

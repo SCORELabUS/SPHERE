@@ -21,7 +21,8 @@ export type NotificationKind =
   | 'System'
   | 'CollectionShared'
   | 'PricingUpdated'
-  | 'PricingPullRequest';
+  | 'PricingPullRequest'
+  | 'CollectionImport';
 
 export type NotificationPreferences = Record<string, Record<NotificationChannel, boolean>>;
 

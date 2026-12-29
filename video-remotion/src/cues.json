@@ -1,0 +1,11 @@
+{
+  "fps": 30, "bpm": 120, "seconds": 90,
+  "scene": {
+    "dial": 0, "copies": 5, "wall": 15, "glass": 20, "editor": 25, "flow": 32.5,
+    "demo": 45, "payoff": 75, "end": 84
+  },
+  "edit": {"limit": 27, "daily": 28.5, "publish": 30.5},
+  "live": {"sync": 49.5, "daily": 53, "advanced": 59, "dark": 62.5, "premium": 66, "duration": 69.5, "play": 71.5},
+  "transitions": [5, 10, 15, 18, 20, 25, 32.5, 36.5, 40, 45, 49.5, 53, 59, 66, 75, 78, 81, 84],
+  "clicks": [2.5, 7, 11, 16.5, 27, 28.5, 30.5, 49.5, 53, 59, 62.5, 66, 69.5, 71.5]
+}
