@@ -43,7 +43,7 @@ services:
       retries: 10
 
   server:
-    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.19.0}
+    image: ghcr.io/scorelabus/sphere-api:${SPHERE_VERSION:-2.19.1}
     restart: unless-stopped
     environment:
       ENVIRONMENT: production
@@ -91,7 +91,7 @@ services:
         condition: service_healthy
 
   client:
-    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.19.0}
+    image: ghcr.io/scorelabus/sphere-client:${SPHERE_VERSION:-2.19.1}
     restart: unless-stopped
 
   nginx:
