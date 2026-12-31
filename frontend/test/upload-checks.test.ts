@@ -513,3 +513,19 @@ test('consistency errors mark the data row and skip saving', () => {
   assert.deepEqual(statuses(results), { upload: 'passed', permission: 'passed', version: 'passed', data: 'failed', saved: 'skipped' });
   assert.equal(results.find(check => check.id === 'data')?.items?.[0]?.name, 'plans.BASIC.usageLimits.maxPets');
 });
+
+test('inferred rules pass the publishing checklist without a confirmation', async () => {
+  const { box, run } = harness();
+  run.start({ title: 'Uploading', checks: pricingUploadChecks({ readsFile: false }) });
+  const text = PRICING.replace(/^    expression: .*\n/gm, '');
+  const outcome = runPricingUpload(run, {
+    text,
+    upload: async () => 1,
+    success: () => ({ summary: 'Published', done: { label: 'Continue' } }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(checkStatus(box.state, 'enforceability'), 'passed');
+  assert.equal(box.history.some(state => state.phase === 'attention'), false);
+  assert.deepEqual(box.state?.checks.find(c => c.id === 'enforceability')?.items?.map(i => i.name), ['visits', 'pets']);
+  assert.equal((await outcome).ok, true);
+});
