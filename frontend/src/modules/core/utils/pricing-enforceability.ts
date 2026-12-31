@@ -58,9 +58,7 @@ function hasComparison(clause: Expression, limit: string): boolean {
   return (usage(clause.left) && allowance(clause.right)) || (allowance(clause.left) && usage(clause.right));
 }
 
-function checkExpression(value: string | undefined, path: string[], feature: string, limits: string[]): EnforceabilityIssue | undefined {
-  if (!value?.trim()) return { path, message: 'Add an expression that checks whether this feature is enabled.' };
-
+function checkExpression(value: string, path: string[], feature: string, limits: string[]): EnforceabilityIssue | undefined {
   let clauses: Expression[];
   try {
     const { body: [statement, ...remaining] } = parse(`(${value}\n)`, { ecmaVersion: 'latest' });
@@ -80,24 +78,32 @@ function checkExpression(value: string | undefined, path: string[], feature: str
   if (missing.length > 0) return { path, message: `Require ${missing.join(' and ')} with &&.` };
 }
 
+// Match SPACE 1.10+ resolveExpression before it qualifies names with the service ID.
+// Display only. Never evaluate this string or add it to the user's document.
+function inferExpression(feature: string, limits: string[]): string | undefined {
+  if ([feature, ...limits].some(name => /['\\\r\n\u2028\u2029]/.test(name))) return;
+  return [
+    `pricingContext['features']['${feature}']`,
+    ...limits.map(limit => `subscriptionContext['${limit}'] < pricingContext['usageLimits']['${limit}']`),
+  ].join(' && ');
+}
+
 /** Reads the declared structure of either parsed YAML or a Pricing4TS document. */
-export function analyzePricingEnforceability(document: unknown): { enforceable: boolean; issues: EnforceabilityIssue[] } {
+export function analyzePricingEnforceability(document: unknown) {
   const pricing = mapOf(document);
   const features = mapOf(pricing.features);
   const issues: EnforceabilityIssue[] = [];
+  const inferred: { name: string; expression: string }[] = [];
   const trackedLimitsByFeature = new Map<string, string[]>();
   for (const [name, entry] of Object.entries(mapOf(pricing.usageLimits))) {
     const limit = mapOf(entry);
-    const type = enumName(limit.type);
-    const trackable = limit.trackable === true || enumName(limit.trackable) === 'TRUE';
-    if (type !== 'RENEWABLE' && !(type === 'NON_RENEWABLE' && trackable)) continue;
+    if (enumName(limit.valueType) !== 'NUMERIC' || (!limit.period && limit.trackable !== true)) continue;
     if (!Array.isArray(limit.linkedFeatures)) continue;
     for (const feature of new Set(limit.linkedFeatures)) {
       if (typeof feature !== 'string') continue;
-      const featureKey = feature.trim();
-      const limits = trackedLimitsByFeature.get(featureKey) ?? [];
+      const limits = trackedLimitsByFeature.get(feature) ?? [];
       limits.push(name);
-      trackedLimitsByFeature.set(featureKey, limits);
+      trackedLimitsByFeature.set(feature, limits);
     }
   }
 
@@ -116,11 +122,25 @@ export function analyzePricingEnforceability(document: unknown): { enforceable: 
       }
 
       const limits = trackedLimitsByFeature.get(name) ?? [];
-      if (feature.expression == null || typeof feature.expression === 'string') {
-        const client = checkExpression(feature.expression ?? undefined, [...path, 'expression'], name, limits);
+      const expressionPath = [...path, 'expression'];
+      if (typeof feature.expression === 'string' && feature.expression.trim()) {
+        const client = checkExpression(feature.expression, expressionPath, name, limits);
         if (client) issues.push(client);
+      } else if (feature.expression == null || typeof feature.expression === 'string') {
+        const expression = valueType === 'BOOLEAN' ? inferExpression(name, limits) : undefined;
+        if (expression) {
+          inferred.push({ name, expression });
+        } else {
+          issues.push({
+            path: expressionPath,
+            message: valueType === 'BOOLEAN'
+              ? 'SPACE cannot safely quote this feature or a linked limit name. Add an explicit expression.'
+              : 'SPACE only infers Boolean access rules. Add an explicit expression.',
+          });
+        }
       }
-      if (typeof feature.serverExpression === 'string') {
+      // A blank server override falls back to the client rule, including inference.
+      if (typeof feature.serverExpression === 'string' && feature.serverExpression.trim()) {
         const server = checkExpression(feature.serverExpression, [...path, 'serverExpression'], name, limits);
         if (server) issues.push(server);
       }
@@ -155,5 +175,5 @@ export function analyzePricingEnforceability(document: unknown): { enforceable: 
     }
   }
 
-  return { enforceable: issues.length === 0, issues };
+  return { enforceable: issues.length === 0, issues, inferred };
 }

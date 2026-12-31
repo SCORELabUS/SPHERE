@@ -295,9 +295,14 @@ export async function runPricingUpload<T>(run: ChecklistRun, options: PricingUpl
   }
   const pricing = report.pricing;
   const enforceability = await run.run(ENFORCEABILITY_CHECK.id, () => {
-    const { enforceable, issues } = analyzePricingEnforceability(pricing);
+    const { enforceable, issues, inferred } = analyzePricingEnforceability(pricing);
     return enforceable
-      ? { id: ENFORCEABILITY_CHECK.id, status: 'passed', detail: 'Ready for enforcement' }
+      ? {
+          id: ENFORCEABILITY_CHECK.id,
+          status: 'passed',
+          detail: 'Ready for enforcement',
+          items: inferred.map(({ name, expression }) => ({ name, message: expression })),
+        }
       : { id: ENFORCEABILITY_CHECK.id, status: 'warning', items: issues.map(issue => ({ name: issue.path.join('.'), message: issue.message })) };
   });
   if (enforceability.status !== 'passed') {

@@ -56,6 +56,10 @@ describe('enforceability in the editor linter', () => {
     expect(warnings(corrected)).toEqual([]);
   });
 
+  it('accepts an inferred Boolean expression with a linked daily limit', () => {
+    expect(warnings(pricing.replace(/^    (?:expression|serverExpression): .*\n/gm, ''))).toEqual([]);
+  });
+
   it('points a missing expression at the feature key and underlines a non-Boolean value type', () => {
     const text = pricing.replace('    expression: pricingContext.features["quota.read"]\n', '')
       .replace('valueType: BOOLEAN\n    defaultValue: true', 'valueType: NUMERIC\n    defaultValue: 3');

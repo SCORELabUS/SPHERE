@@ -119,6 +119,17 @@ describe('UploadChecklistModal', () => {
     for (const button of buttons(root)) expect(button.props.className).toContain('cursor-pointer');
   });
 
+  it('labels inferred expressions as rules instead of issues', () => {
+    const { root } = render(stateOf({
+      checks: [{
+        id: 'enforceability', label: 'Enforceability', group: 'file', status: 'passed',
+        items: [{ name: 'timer', message: "pricingContext['features']['timer']" }],
+      }],
+    }));
+    expect(textOf(root.findByType('summary'))).toBe('Inferred by SPACE 1.10+1 rule');
+    expect(textOf(root.findByType('details'))).toContain("pricingContext['features']['timer']");
+  });
+
   it.each([
     ['enforceability', 'warning', 12, 'Missing a limit comparison.', '12 issues'],
     ['pricings', 'warning', 1, 'A long reason. '.repeat(25), '1 file'],
