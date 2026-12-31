@@ -370,3 +370,7 @@ IMPORTANT RULE: EVERY CLICKABLE COMPONENT IN THE UI MUST HAVE A "cursor-pointer"
 - `docs/scoretech-identity.md` and `api/.env.scoretech.example` describe setup and
   rollback. `pnpm --dir api run test:e2e:identity` is separate from the ordinary
   browser suite; it needs the sibling Identity lab and the isolated scratch DB.
+
+## Enforceability in the editor and publishing checklist
+
+The frontend's `pricing-enforceability.ts` follows SPACE 1.10+ for functional Boolean features without an expression. It previews the flag and every linked numeric limit with a period or `trackable: true`. Keep it aligned with SPACE's `resolveExpression` and `mustBeTracked`. Explicit expressions replace inference and are checked separately, including server overrides. The preview never changes the YAML. This corrects a browser check only. No API, ORBIT or MCP operation changes.

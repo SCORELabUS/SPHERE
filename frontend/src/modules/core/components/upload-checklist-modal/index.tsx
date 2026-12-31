@@ -81,15 +81,17 @@ const PROGRESS_COLOR: Record<ChecklistPhase, string> = {
 
 function CheckMessage({ check }: { check: Check }) {
   if (!check.message && !check.items?.length) return null;
-  const tone =
-    check.status === 'failed'
+  const inferred = check.id === 'enforceability' && check.status === 'passed';
+  const tone = inferred
+    ? 'border-tp-hairline bg-tp-canvas'
+    : check.status === 'failed'
       ? 'border-tp-severity-error-border bg-tp-severity-error-bg'
       : 'border-tp-severity-warning-border bg-tp-severity-warning-bg';
   // A YAML error points at the line with a snippet that only lines up in monospace.
   const snippet = !!check.message && check.message.includes('\n');
   const items = check.items ?? [];
-  const compact = items.length > 4 || items.some(item => (item.message?.length ?? 0) > 240);
-  const itemKind = check.id === 'pricings' ? 'file' : 'issue';
+  const compact = inferred || items.length > 4 || items.some(item => (item.message?.length ?? 0) > 240);
+  const itemKind = inferred ? 'rule' : check.id === 'pricings' ? 'file' : 'issue';
   const itemCount = `${items.length} ${itemKind}${items.length === 1 ? '' : 's'}`;
   const list = items.length > 0 && (
     <ul className="space-y-1">
@@ -119,7 +121,7 @@ function CheckMessage({ check }: { check: Check }) {
         <details className={`group ${check.message ? 'mt-1' : ''}`}>
           <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tp-primary [&::-webkit-details-marker]:hidden">
             <FiChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" />
-            <span>Details</span>
+            <span>{inferred ? 'Inferred by SPACE 1.10+' : 'Details'}</span>
             <span className="ml-auto text-tp-slate">{itemCount}</span>
           </summary>
           <div className="mt-1 border-t border-tp-hairline pt-2">{list}</div>

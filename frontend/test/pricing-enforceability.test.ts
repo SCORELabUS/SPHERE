@@ -9,10 +9,10 @@ const seed = (expression: string, serverExpression?: string): Pricing => ({
     support: { type: 'SUPPORT', valueType: 'TEXT', defaultValue: 'Email' },
   },
   usageLimits: {
-    seats: { type: 'NON_RENEWABLE', trackable: true, linkedFeatures: ['invites'] },
-    emails: { type: 'RENEWABLE', linkedFeatures: ['invites'] },
-    depth: { type: 'NON_RENEWABLE', trackable: false, linkedFeatures: ['invites'] },
-    calls: { type: 'RENEWABLE', linkedFeatures: ['support'] },
+    seats: { type: 'NON_RENEWABLE', valueType: 'NUMERIC', trackable: true, linkedFeatures: ['invites'] },
+    emails: { type: 'RENEWABLE', valueType: 'NUMERIC', period: { unit: 'DAY', value: 1 }, linkedFeatures: ['invites'] },
+    depth: { type: 'NON_RENEWABLE', valueType: 'NUMERIC', trackable: false, linkedFeatures: ['invites'] },
+    calls: { type: 'RENEWABLE', valueType: 'NUMERIC', period: { unit: 'DAY', value: 1 }, linkedFeatures: ['support'] },
   },
 }) as Pricing;
 
@@ -41,4 +41,34 @@ test('numeric features and text functional features are reported independently o
   Object.assign(pricing.features.invites, { valueType: 'TEXT', defaultValue: 'WEEKLY' });
   Object.assign(pricing.features.support, { valueType: 'NUMERIC', defaultValue: 3 });
   assert.deepEqual(analyzePricingEnforceability(pricing).issues.map(issue => issue.path.join('.')), ['features.invites.valueType', 'features.support.valueType']);
+});
+
+test('SPACE infers a Boolean flag and all tracked numeric limits without changing the pricing', () => {
+  const pricing = seed('  ', '');
+  const before = structuredClone(pricing);
+  const report = analyzePricingEnforceability(pricing);
+  assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.inferred, [{
+    name: 'invites',
+    expression: flag + " && subscriptionContext['seats'] < pricingContext['usageLimits']['seats']" +
+      " && subscriptionContext['emails'] < pricingContext['usageLimits']['emails']",
+  }]);
+  assert.deepEqual(pricing, before);
+});
+
+test('an inferred client rule does not excuse an incomplete server override', () => {
+  const report = analyzePricingEnforceability(seed('', flag));
+  assert.deepEqual(report.issues.map(issue => issue.path.join('.')), ['features.invites.serverExpression']);
+});
+
+test('an unsafe feature or tracked limit name requires an explicit rule', () => {
+  for (const name of ["can't", 'line\nbreak', 'slash\\name', 'line\u2028separator']) {
+    const feature = { type: 'DOMAIN', valueType: 'BOOLEAN' };
+    assert.equal(analyzePricingEnforceability({ features: { [name]: feature } }).enforceable, false);
+    const limit = { valueType: 'NUMERIC', trackable: true, linkedFeatures: ['timer'] };
+    const pricing = { features: { timer: feature }, usageLimits: { [name]: limit } };
+    assert.equal(analyzePricingEnforceability(pricing).enforceable, false);
+    limit.trackable = false;
+    assert.equal(analyzePricingEnforceability(pricing).enforceable, true);
+  }
 });
