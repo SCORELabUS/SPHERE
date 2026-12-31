@@ -1,3 +1,5 @@
+import { useAuthConfig } from '../../../auth/contexts/authConfig';
+import { IdentityAvatar } from '../../../auth/components/identity-avatar/IdentityAvatar';
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../../auth/hooks/useAuth';
 
@@ -37,7 +39,8 @@ export default function Avatar({ w = 32, h = 32 }: Props) {
   const { authUser } = useAuth();
   const user = authUser.user;
 
-  const avatar = user?.avatar || '';
+  const identity = useAuthConfig().provider === 'scoretech';
+  const avatar = identity ? '' : user?.avatar || '';
   const bg = user?.settings?.avatarBgColor || '#fa520f';
   const fg = user?.settings?.avatarFgColor || '#ffffff';
   const firstName = user?.firstName || '';
@@ -59,6 +62,14 @@ export default function Avatar({ w = 32, h = 32 }: Props) {
   }, [isSvg, avatar, fg]);
 
   const style: React.CSSProperties = { width: w, height: h };
+
+  if (identity) {
+    return <IdentityAvatar
+      className="flex shrink-0 items-center justify-center rounded-full font-semibold"
+      fallback={initials}
+      style={{ ...style, backgroundColor: '#fa520f', color: '#fff', fontSize: Math.min(Number(w), Number(h)) * 0.4 }}
+    />;
+  }
 
   if (isUploaded) {
     const src = resolveAvatarUrl(avatar);

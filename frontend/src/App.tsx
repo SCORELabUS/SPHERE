@@ -1,3 +1,5 @@
+import { AvatarProvider } from './modules/auth/components/identity-avatar/AvatarProvider';
+import { useAuthConfig } from './modules/auth/contexts/authConfig';
 import SphereThemeProvider from './modules/core/theme/theme';
 import Router from './routes/router';
 import { AuthContext } from './modules/auth/contexts/authContext';
@@ -36,6 +38,7 @@ function NotificationsSSEProvider({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   useScrollToTop();
+  const identity = useAuthConfig().provider === 'scoretech';
 
   const [authUser, setAuthUser] = useState<AuthUserContext>({
     isAuthenticated: false,
@@ -48,23 +51,28 @@ export default function App() {
   return (
     <SphereThemeProvider>
       <AuthContext.Provider value={{ authUser, setAuthUser }}>
-        <OrganizationProvider>
-          <NotificationsProvider>
-            <FavoritesProvider>
-              <CollectionImportsProvider>
-                <AiModelsProvider>
-                  <ToastProvider>
-                    <NotificationsSSEProvider>
-                      <Router />
-                      <AssistantLauncher />
-                      <CollectionImportIndicator />
-                    </NotificationsSSEProvider>
-                  </ToastProvider>
-                </AiModelsProvider>
-              </CollectionImportsProvider>
-            </FavoritesProvider>
-          </NotificationsProvider>
-        </OrganizationProvider>
+        <AvatarProvider
+          account={identity && authUser.isAuthenticated ? authUser.user?.id : undefined}
+          endpoint={import.meta.env.VITE_API_URL + '/auth/identity/avatar'}
+        >
+          <OrganizationProvider>
+            <NotificationsProvider>
+              <FavoritesProvider>
+                <CollectionImportsProvider>
+                  <AiModelsProvider>
+                    <ToastProvider>
+                      <NotificationsSSEProvider>
+                        <Router />
+                        <AssistantLauncher />
+                        <CollectionImportIndicator />
+                      </NotificationsSSEProvider>
+                    </ToastProvider>
+                  </AiModelsProvider>
+                </CollectionImportsProvider>
+              </FavoritesProvider>
+            </NotificationsProvider>
+          </OrganizationProvider>
+        </AvatarProvider>
       </AuthContext.Provider>
     </SphereThemeProvider>
   );

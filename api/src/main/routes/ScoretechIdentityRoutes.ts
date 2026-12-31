@@ -7,6 +7,7 @@ export default function loadScoretechIdentityRoutes(app: express.Application) {
   app.get(base + '/identity/login', controller.login);
   app.get(base + '/identity/callback', controller.callback);
   app.post(base + '/identity/session', controller.session);
+  app.get(base + '/identity/avatar', controller.avatar);
   app.post(base + '/identity/logout', controller.logout);
   app.post(base + '/identity/link', controller.link);
 }

@@ -139,7 +139,7 @@ nginx sends `/api/v1` and `/static` to the API, `/harvey-api` to HARVEY and ever
 | [SPHERE documentation](https://sphere-docs.vercel.app/docs/2.0.1/api/sphere/introduction) | Concepts, user guide and self-hosting |
 | [API reference](api/docs/sphere-api-docs.yaml) | OpenAPI specification of the REST API |
 | [Permanent links](docs/permanent-links.md) | Permanent links, the public synchronization API and SPACE |
-| [SCORETech Identity](docs/scoretech-identity.md) | Centralized sign-in (`AUTH_PROVIDER=scoretech`), account linking and rollback |
+| [SCORETech Identity](docs/scoretech-identity.md) | Centralized sign-in (`AUTH_PROVIDER=scoretech`), private account avatars, account linking and rollback |
 | [Contributing](docs/CONTRIBUTING.md) | Development setup, tests and conventions |
 | [Releasing](docs/RELEASING.md) | How a release is made |
 | [`AGENTS.md`](AGENTS.md) | Detailed notes on the codebase for contributors and coding agents |
