@@ -28,6 +28,7 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   { path: '/auth/identity/login', methods: ['GET'], isPublic: true },
   { path: '/auth/identity/callback', methods: ['GET'], isPublic: true },
   { path: '/auth/identity/session', methods: ['POST'], isPublic: true },
+  { path: '/auth/identity/avatar', methods: ['GET'], isPublic: true },
   { path: '/auth/identity/logout', methods: ['POST'], isPublic: true },
   { path: '/auth/identity/link', methods: ['POST'], allowedUserRoles: ['USER', 'ADMIN'] },
   { path: '/.well-known/**', methods: ['GET'], isPublic: true },

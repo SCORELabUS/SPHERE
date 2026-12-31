@@ -191,13 +191,27 @@ pages also hand off to Identity. Sign-in errors offer an explicit retry without
 redirect loops. Protected-page and OAuth/MCP consent return destinations survive
 the redirect.
 
-In Identity mode, Settings → Account shows only **Open my SCORETech profile**,
+In Identity mode, Settings → Account shows the avatar and **Manage avatar and profile in SCORETech Identity**,
 which opens Account in a separate tab with `noopener noreferrer`. Account Details,
 Public Profile, Social Links and Sign-in & Security are managed through that link.
 Connected applications (SPHERE MCP grants), Notifications, Payments, Beta features
 and Danger Zone stay in SPHERE. Danger Zone deletes the SPHERE account and service
 data. Direct API writes to the SPHERE login email and local credentials are blocked
 in Identity mode. SPHERE role administration and API keys remain available.
+
+### Signed-in avatar
+
+In Identity Admin, edit the SPHERE application. Preserve its current fields
+(including Email and the name fields) and enable **Avatar design** and **Uploaded
+avatar photo** under **User data shared with this application**. Sign in again.
+The avatar refreshes on focus and every minute while visible. Permission and
+design changes apply when the OIDC session renews. Photos come from the private
+Account API through the same Identity gateway as the issuer. If using
+`SCORETECH_IDENTITY_TRANSPORT_URL`, point it at the gateway's realm URL.
+The browser gets only the current user's presentation via
+`GET /api/v1/auth/identity/avatar`. Private photos never populate member lists.
+Local uploads, deletion and color edits return 409 during centralized sign-in.
+Switching back restores the prior avatar. No import or database migration is required.
 
 ### Copy profiles after linking accounts
 

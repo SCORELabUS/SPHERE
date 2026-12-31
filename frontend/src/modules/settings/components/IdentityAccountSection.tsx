@@ -1,3 +1,4 @@
+import Avatar from '../../core/components/avatar';
 import { useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { FiExternalLink, FiShield, FiLink } from 'react-icons/fi';
@@ -60,7 +61,7 @@ export default function IdentityAccountSection({ linking = false }: { linking?: 
       )}
       <div className="rounded-xl border border-tp-hairline bg-tp-canvas p-6 sm:p-8">
         <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-tp-primary/10 text-tp-primary">
-          <FiShield size={22} />
+          {linking ? <FiShield size={22} /> : <Avatar w={44} h={44} />}
         </div>
         <h3 className="text-xl font-semibold text-tp-ink">SCORETech Identity</h3>
         <p className="mt-3 max-w-[36rem] text-sm leading-relaxed text-tp-steel">
@@ -88,7 +89,7 @@ export default function IdentityAccountSection({ linking = false }: { linking?: 
             target="_blank"
             rel="noopener noreferrer"
           >
-            Open my SCORETech profile
+            {linking ? 'Open my SCORETech profile' : 'Manage avatar and profile in SCORETech Identity'}
             <FiExternalLink size={16} />
             <span className="sr-only">(opens in a new tab)</span>
           </a>
