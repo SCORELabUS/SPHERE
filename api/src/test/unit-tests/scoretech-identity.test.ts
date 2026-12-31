@@ -33,6 +33,7 @@ let server: Server;
 let issuer: string;
 let privateKey: KeyLike;
 let jwk: JWK;
+let avatar: unknown;
 let nonce = '';
 let challenge = '';
 let badNonce = false;
@@ -67,6 +68,13 @@ beforeAll(async () => {
         })
       );
     if (req.url?.endsWith('/certs')) return res.end(JSON.stringify({ keys: [jwk] }));
+    if (req.url === '/identity/api/account/v1/avatar') {
+      if (!req.headers.authorization?.startsWith('Bearer ')) {
+        res.statusCode = 401;
+        return res.end();
+      }
+      return res.end(JSON.stringify({ subject: 'central-subject', clientId: 'sphere', photo: 'UklGRgAAAABXRUJQ' }));
+    }
     if (req.url?.endsWith('/logout')) {
       res.statusCode = 204;
       return res.end();
@@ -104,6 +112,7 @@ beforeAll(async () => {
       email: user.email,
       given_name: 'Test',
       family_name: 'Researcher',
+      scoretech_avatar: avatar,
       email_verified: true,
       roles: ['administrador'],
     })
@@ -127,7 +136,7 @@ beforeAll(async () => {
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw Error('No listener');
-  issuer = `http://127.0.0.1:${address.port}/realms/score`;
+  issuer = `http://127.0.0.1:${address.port}/identity/auth/realms/score`;
 });
 afterAll(async () => {
   process.env = env;
@@ -135,6 +144,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   vi.restoreAllMocks();
+  avatar = undefined;
   badNonce = false;
   wrongAudience = false;
   down = false;
@@ -209,9 +219,12 @@ function app() {
   value.get('/config', controller.config);
   value.get('/callback', controller.callback);
   value.get('/login', controller.login);
+  value.get('/avatar', controller.avatar);
   value.post('/session', controller.session);
   value.post('/logout', controller.logout);
   value.use(identityModePolicy);
+  value.post('/api/v1/users/me/settings/avatar', (_req, res) => res.end());
+  value.put('/api/v1/users/me/settings/avatar-colors', (_req, res) => res.end());
   value.post('/api/v1/users/login', (_req, res) => res.json({ local: true }));
   value.put('/api/v1/users/me/settings', (_req, res) => res.end());
   value.put('/api/v1/users/me/settings/profile', (_req, res) => res.end());
@@ -221,6 +234,28 @@ function app() {
   return value;
 }
 describe('SCORETech OIDC bridge', () => {
+  it('resolves only the session avatar and restores local editing in local mode', async () => {
+    const value = app();
+    avatar = { kind: 'photo', imageUrl: 'https://untrusted.invalid' };
+    const id = await connected();
+    const read = () => request(value).get('/avatar').set('Cookie', 'sphere_identity_session=' + id);
+    await request(value).get('/avatar').expect(401);
+    await read().set('Origin', 'https://untrusted.invalid').expect(403);
+    const photo = await read().expect(200).expect('Cache-Control', 'no-store');
+    expect(photo.body).toEqual({ account: user.id, avatar: { kind: 'photo', imageUrl: 'data:image/webp;base64,UklGRgAAAABXRUJQ' } });
+    for (const design of [{ kind: 'preset', assetId: 'owl' }, undefined]) {
+      avatar = design;
+      cache.get('sso:scoretech:session:' + id).accessExpiresAt = 0;
+      expect((await read().expect(200)).body.avatar).toEqual(design ?? null);
+    }
+    await request(value).post('/api/v1/users/me/settings/avatar').expect(409);
+    await request(value).put('/api/v1/users/me/settings/avatar-colors').expect(409);
+    process.env.AUTH_PROVIDER = 'local';
+    await read().expect(404);
+    await request(value).post('/api/v1/users/me/settings/avatar').expect(200);
+    await request(value).put('/api/v1/users/me/settings/avatar-colors').expect(200);
+  });
+
   it('uses PKCE, nonce, browser binding and atomic one-use state; never accepts identity roles as SPHERE roles', async () => {
     const flow = await begin();
     await expect(service.complete(flow.state, '0'.repeat(64), 'code')).rejects.toThrow('binding');

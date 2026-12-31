@@ -46,6 +46,14 @@ cd api && npx vitest --run --test-name-pattern "<pattern>"
 - Health checks, both public: `GET /healthcheck` only says the process is running; `GET /healthcheck/ready` (`HealthService`) says whether MongoDB and Redis answer, 200 `{status: "ready"}` or 503 `{status: "unavailable"}`, never which one failed (the log says it). Each check has 2 seconds, since both clients queue commands while they reconnect, and callers share one result for 5 seconds. The rate limiter skips both: its counters live in Redis. `/ready` is what a monitor outside the server should watch. Covered by `unit-tests/health.test.ts`.
 - NGINX also limits each IP (`nginx/*/nginx.conf`): 50 requests/s with bursts of 100 on `/api/v1`, and 20/s with bursts of 40 on `/harvey-api`, answering 429. It is the barrier against floods; the per-user limits are the API's.
 
+## Signed-in avatar
+
+With `AUTH_PROVIDER=scoretech`, the browser session reads its own avatar through
+`GET /auth/identity/avatar`. Local avatar writes are disabled until local mode
+is restored. Never expose the private photo or its bearer through directory
+responses, ORBIT or MCP. This is a visual, browser-session-only feature.
+See `docs/scoretech-identity.md` for the two sharing permissions.
+
 ## Every new feature supports ORBIT and MCP
 
 IMPORTANT RULE: every new feature of SPHERE gets its support in ORBIT's chat **and** in the MCP server in the same change, not in a later one. What users can do in the web, they can ask an assistant to do.

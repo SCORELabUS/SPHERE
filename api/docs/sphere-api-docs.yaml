@@ -338,6 +338,33 @@ paths:
         '403': { description: Origin not allowed. }
         '404': { description: Local mode is selected. }
         '503': { description: Temporary provider failure; existing session retained. }
+  /auth/identity/avatar:
+    get:
+      summary: Read the signed-in user's shared SCORETech avatar
+      description: Requires the application's HttpOnly Identity session cookie. Returns only this session's avatar, with Cache-Control no-store. Disabled in local mode.
+      responses:
+        '200':
+          description: The current account and an optional design or inline WebP photo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account: { type: string }
+                  avatar:
+                    type: object
+                    nullable: true
+                    properties:
+                      kind: { type: string, enum: [photo, icon, initials, preset] }
+                      assetId: { type: string }
+                      backgroundColor: { type: string }
+                      foregroundColor: { type: string }
+                      imageUrl: { type: string, description: Inline WebP data URI }
+        '401': { description: No active Identity session }
+        '403': { description: Invalid origin }
+        '404': { description: Local authentication }
+        '503': { description: Identity unavailable }
+
   /auth/identity/logout:
     post:
       summary: End the Identity-backed browser session
@@ -2152,6 +2179,8 @@ paths:
                   description: Foreground/text color for avatar (hex)
                   example: "#ffffff"
       responses:
+        '409':
+          description: Manage this avatar through SCORETech Identity in centralized mode.
         '200':
           description: Avatar uploaded successfully
           content:
@@ -2192,6 +2221,8 @@ paths:
       security:
         - ApiKeyAuth: []
       responses:
+        '409':
+          description: Manage this avatar through SCORETech Identity in centralized mode.
         '200':
           description: Avatar removed successfully
           content:
@@ -2244,6 +2275,8 @@ paths:
                   description: Foreground/text color (hex)
                   example: "#ffffff"
       responses:
+        '409':
+          description: Manage this avatar through SCORETech Identity in centralized mode.
         '200':
           description: Avatar colors updated successfully
           content:

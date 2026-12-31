@@ -1,3 +1,4 @@
+import { avatarGrant, sharedAvatar, type AvatarGrant } from './scoretech/avatar';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import container from '../config/container';
@@ -20,6 +21,7 @@ interface Flow {
   linkUserId?: string;
 }
 interface Session {
+  avatar?: AvatarGrant | null;
   userId: string;
   subject: string;
   issuer: string;
@@ -247,6 +249,7 @@ export default class ScoretechIdentityService {
     const sessionId = random();
     const session: Session = {
       userId: user.id,
+      avatar: avatarGrant(claims.scoretech_avatar, tokens.access_token),
       subject: claims.sub,
       issuer: c.issuer,
       clientId: c.clientId,
@@ -285,9 +288,10 @@ export default class ScoretechIdentityService {
           grant_type: 'refresh_token',
           refresh_token: latest.refreshToken,
         });
-        await this.verify(tokens, undefined, latest.subject);
+        const claims = await this.verify(tokens, undefined, latest.subject);
         const next = {
           ...latest,
+          avatar: avatarGrant(claims.scoretech_avatar, tokens.access_token),
           refreshToken: tokens.refresh_token,
           idToken: tokens.id_token || latest.idToken,
           accessExpiresAt: Date.now() + Math.min(tokens.expires_in, 86400) * 1000,
@@ -318,6 +322,15 @@ export default class ScoretechIdentityService {
     const session = await this.active(id);
     if (session.userId !== userId) throw Error('UNAUTHORIZED: Identity account mismatch');
   }
+  async avatar(id: string) {
+    const session = await this.active(id);
+    if (!(await this.users.findById(session.userId))) throw Error('UNAUTHORIZED: SPHERE account no longer exists');
+    return {
+      account: session.userId,
+      avatar: await sharedAvatar(session.avatar, scoretechConfig().transport || session.issuer, session.clientId, session.subject),
+    };
+  }
+
   async session(id: string) {
     const session = await this.active(id);
     const user = await this.users.findById(session.userId);

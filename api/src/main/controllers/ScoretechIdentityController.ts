@@ -111,6 +111,15 @@ export default class ScoretechIdentityController {
       );
     }
   };
+  avatar = async (req: Request, res: Response) =>
+    this.run(res, async () => {
+      if (!identityMode()) {
+        res.status(404).end();
+        return;
+      }
+      if (req.get('Origin')) this.csrf(req);
+      res.json(await this.service.avatar(cookie(req, cookieName) || ''));
+    });
   session = async (req: Request, res: Response) =>
     this.run(res, async () => {
       if (!identityMode()) {
@@ -138,6 +147,7 @@ export function identityModePolicy(req: Request, res: Response, next: NextFuncti
     path
   );
   const owned =
+    /^\/users\/me\/settings\/avatar(-colors)?$/.test(path) ||
     /^\/users\/me\/(password|identities)(\/|$)/.test(path) ||
     (path === '/users/me/settings' && req.method !== 'GET' &&
       !Object.keys(req.body || {}).every(key => ['firstName', 'lastName', 'phone'].includes(key))) ||
